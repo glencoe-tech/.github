@@ -6,7 +6,7 @@ mkdir -p "$bin"
 fetch() { # url sha256 member
   local archive
   archive="$(mktemp)"
-  curl -fsSL --retry 3 "$1" -o "$archive"
+  curl -fsSL --retry 6 --retry-all-errors "$1" -o "$archive"
   echo "$2  $archive" | sha256sum --check --strict -
   tar -xzf "$archive" -C "$bin" "$3"
   rm -f "$archive"
