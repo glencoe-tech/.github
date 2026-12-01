@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The security and quality policy behind .github/workflows/policy.yml (README.md).
 
-policy.py workflows SOURCE --base REF            check SOURCE's workflows against the rules and its contract
+policy.py workflows SOURCE --base REF            check SOURCE's workflows against its contract's locks and the rules
 policy.py secrets   SOURCE --base REF --gitleaks BIN   scan SOURCE's history, ignoring every setting SOURCE carries
 policy.py zizmor    SOURCE --zizmor BIN          audit SOURCE's workflows, ignoring every setting SOURCE carries
 policy.py quality   SOURCE --base REF            run the contract's quality commands
+policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
 The contract is SOURCE's `.github/policy/`, read from REF (the protected base branch), never from the
 commit under test. Exit codes: 0 pass, 1 refused, 2 could not check. Only 0 is a pass.
@@ -12,10 +13,10 @@ commit under test. Exit codes: 0 pass, 1 refused, 2 could not check. Only 0 is a
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,11 +29,10 @@ CONTRACT = POLICY_DIR + "/contract.json"
 IGNORED = POLICY_DIR + "/gitleaksignore"
 WORKFLOWS = ".github/workflows"
 TRIGGERS = {"pull_request", "push", "workflow_dispatch", "schedule", "workflow_call"}
-DEFAULT_PR_TYPES = {"opened", "synchronize", "reopened"}
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
 SECRETS = re.compile(r"\bsecrets\b", re.I)
-MAIN_ONLY = "github.ref == 'refs/heads/main'"
+BUMPABLE = re.compile(r"^(\s*(?:- )?uses: [\w.-]+/[\w./-]+@)[0-9a-f]{40}(?: # v[\w.]+)?$", re.M)
 
 
 class Unverifiable(Exception):
@@ -72,12 +72,10 @@ Strict.yaml_implicit_resolvers = {
 Strict.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
 
 
-def parse(path: str) -> dict:
+def parse(content: bytes) -> dict:
     try:
-        with open(path, "rb") as f:
-            text = f.read().decode("utf-8")
-        document = yaml.load(text, Strict)  # noqa: S506  a SafeLoader subclass
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        document = yaml.load(content.decode("utf-8"), Strict)  # noqa: S506  a SafeLoader subclass
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
         raise Unverifiable(f"unreadable: {e}") from e
     if not isinstance(document, dict):
         raise Unverifiable("not a mapping")
@@ -100,11 +98,11 @@ def contract(source: str, base: str) -> tuple[dict, list[str]]:
         raise Unverifiable(f"no {CONTRACT} on {base}: {e}") from e
     except json.JSONDecodeError as e:
         raise Unverifiable(f"{CONTRACT} on {base} is not JSON: {e}") from e
-    expected = {"version", "gates", "privileged", "runners", "quality"}
+    expected = {"version", "locked", "runners", "quality"}
     if not isinstance(declared, dict) or set(declared) != expected or declared["version"] != 1:
         raise Unverifiable(f"{CONTRACT} must have exactly {sorted(expected)}, version 1")
-    if not declared["gates"] or not declared["runners"] or not declared["quality"].get("commands"):
-        raise Unverifiable(f"{CONTRACT} declares no gate, no runner or no quality command: it would prove nothing")
+    if not declared["locked"] or not declared["runners"] or not declared["quality"].get("commands"):
+        raise Unverifiable(f"{CONTRACT} locks no workflow, or declares no runner or quality command: it would prove nothing")
     refused = []
     present = subprocess.run(["git", "-C", source, "rev-parse", "-q", "--verify", f"HEAD:{POLICY_DIR}"],
                              capture_output=True, text=True).stdout.strip()
@@ -161,134 +159,73 @@ def steps(job: dict) -> list[dict]:
     return found
 
 
-def check_gate(name: str, job: dict | None, on: dict, commands: list[str]) -> list[str]:
-    """A repository's own gate must run, unconditionally, on every pull request and push to main."""
-    if not isinstance(job, dict):
-        return [f"gate job {name!r} is missing"]
-    out = [f"gate job {name!r} sets `{k}`: it could be skipped or pass while failing"
-           for k in ("if", "continue-on-error", "uses", "needs", "strategy") if k in job]
-    for k in ("pull_request", "push"):
-        if k not in on:
-            out.append(f"gate job {name!r}: the workflow does not run on {k}")
-            continue
-        filters = on[k] or {}
-        allowed = {"types"} if k == "pull_request" else {"branches"}
-        extra = set(filters) - allowed
-        if extra:
-            out.append(f"gate job {name!r}: {k} is filtered by {sorted(extra)}")
-    types = (on.get("pull_request") or {}).get("types")
-    if types is not None and not DEFAULT_PR_TYPES <= set(types):
-        out.append(f"gate job {name!r}: pull_request types leave out {sorted(DEFAULT_PR_TYPES - set(types))}")
-    if "main" not in ((on.get("push") or {}).get("branches") or ["main"]):
-        out.append(f"gate job {name!r}: push does not cover main")
-    ran = []
-    for s in steps(job):
-        if "continue-on-error" in s:
-            out.append(f"gate job {name!r}: a step sets continue-on-error")
-        if "run" in s and not ({"if", "shell", "working-directory"} & set(s)):
-            ran.append(str(s["run"]).strip())
-    out += [f"gate job {name!r} does not run exactly {c!r}" for c in commands if c not in ran]
-    return out
+def digest(content: bytes) -> str:
+    """A workflow's digest, the same for any commit SHA (and its version comment) of the same pinned action."""
+    return hashlib.sha256(BUMPABLE.sub(r"\1SHA", content.decode("utf-8")).encode()).hexdigest()
 
 
-def needs_chain(jobs: dict, name: str) -> set[str]:
-    seen, queue = set(), [name]
-    while queue:
-        needs = (jobs.get(queue.pop()) or {}).get("needs") or []
-        for n in [needs] if isinstance(needs, str) else needs:
-            if n not in seen:
-                seen.add(n)
-                queue.append(n)
-    return seen
-
-
-def check_privileged(name: str, job: dict, jobs: dict, declared: dict | None, gates: set[str]) -> list[str]:
-    """A job with an environment can read production credentials."""
-    if declared is None:
-        return [f"job {name!r} uses an environment the contract does not declare"]
+def check_open(document: dict, declared: dict) -> list[str]:
+    """A workflow the contract does not lock. It must have no way to a credential."""
     out = []
-    env = job["environment"]
-    env = env.get("name") if isinstance(env, dict) else env
-    if env != declared["environment"]:
-        out.append(f"job {name!r}: environment is {env!r}, the contract declares {declared['environment']!r}")
-    if job.get("runs-on") != declared["runs-on"]:
-        out.append(f"job {name!r}: runs-on is {job.get('runs-on')!r}, the contract declares {declared['runs-on']!r}")
-    condition = str(job.get("if", ""))
-    if MAIN_ONLY not in [c.strip() for c in condition.split("&&")] or "||" in condition:
-        out.append(f"job {name!r}: `if` must be a plain && of conditions, one of them {MAIN_ONLY}")
-    if re.search(r"\b(always|failure|cancelled)\s*\(", condition, re.I):
-        out.append(f"job {name!r}: `if` would run after a failed gate")
-    if not needs_chain(jobs, name) & gates:
-        out.append(f"job {name!r} does not need a gate job")
-    out += [f"job {name!r} sets `{k}`" for k in ("container", "services", "continue-on-error", "uses") if k in job]
-    for s in steps(job):
-        action = str(s.get("uses", ""))
-        caches = [k for k in (s.get("with") or {}) if "cache" in str(k).lower()]
-        if caches or re.match(r"actions/cache[/@]", action, re.I):
-            out.append(f"job {name!r}: a step restores a cache that other runs can write")
-        if re.match(r"actions/download-artifact@", action, re.I):
-            out.append(f"job {name!r}: a step downloads an artifact another job made")
-    return out
-
-
-def check_workflow(filename: str, document: dict, declared: dict) -> list[str]:
-    out = []
-    on = triggers(document)
-    out += [f"trigger {t!r} is not allowed" for t in sorted(set(on) - TRIGGERS)]
+    out += [f"trigger {t!r} is not allowed" for t in sorted(set(triggers(document)) - TRIGGERS)]
     if "permissions" not in document:
         out.append("no top-level `permissions`")
     elif writes(document["permissions"]):
         out.append("top-level `permissions` grants write")
-    outside = {k: v for k, v in document.items() if k not in ("jobs", "on")}
-    out += [f"secrets are read outside a job ({p})" for p in reads_secrets(outside)]
+    out += [f"reads secrets ({p})" for p in reads_secrets(document)]
     jobs = document.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         raise Unverifiable("no readable `jobs`")
-    gates = declared["gates"].get(filename, {})
-    privileged = declared["privileged"].get(filename, {})
-    for name, commands in gates.items():
-        out += check_gate(name, jobs.get(name), on, commands)
-    out += [f"privileged job {n!r} is missing or lost its environment" for n in privileged
-            if not isinstance(jobs.get(n), dict) or "environment" not in jobs[n]]
     for name, job in jobs.items():
         if not isinstance(job, dict):
             raise Unverifiable(f"unreadable job {name!r}")
+        for keys in (document, job, *steps(job)):
+            out += [f"key {k!r} is not lower case: GitHub may still read it" for k in keys if k != str(k).lower()]
         if "permissions" in job and writes(job["permissions"]):
             out.append(f"job {name!r} grants write permissions")
-        if "secrets" in job:
-            out.append(f"job {name!r} passes secrets to another workflow")
-        if "environment" in job:
-            out += check_privileged(name, job, jobs, privileged.get(name), set(gates))
-        else:
-            out += [f"job {name!r} reads secrets without an environment ({p})" for p in reads_secrets(job)]
-        if "uses" not in job and (not isinstance(job.get("runs-on"), str) or job["runs-on"] not in declared["runners"]):
+        out += [f"job {name!r} sets `{k}`: only a locked workflow may" for k in ("environment", "secrets", "uses") if k in job]
+        if not isinstance(job.get("runs-on"), str) or job["runs-on"] not in declared["runners"]:
             out.append(f"job {name!r}: runs-on {job.get('runs-on')!r} is not one of {declared['runners']}")
-        called = [job["uses"]] if "uses" in job else []
-        for use in called + [s["uses"] for s in steps(job) if "uses" in s]:
-            if not PINNED_ACTION.fullmatch(str(use)):
-                out.append(f"job {name!r}: {use!r} is not pinned to a full commit SHA")
+        out += [f"job {name!r}: {s['uses']!r} is not pinned to a full commit SHA" for s in steps(job)
+                if "uses" in s and not PINNED_ACTION.fullmatch(str(s["uses"]))]
     return out
+
+
+def committed(source: str, folder: str) -> dict[str, bytes]:
+    """The regular files committed under `folder`, read from Git so no checkout setting or link changes them."""
+    found = {}
+    for entry in filter(None, git(source, "ls-tree", "-r", "-z", "HEAD", folder + "/").split("\0")):
+        meta, path = entry.split("\t", 1)
+        mode, _, blob = meta.split()
+        if mode not in ("100644", "100755"):
+            raise Unverifiable(f"{path} is not a regular file")
+        found[path] = subprocess.run(["git", "-C", source, "cat-file", "blob", blob], capture_output=True, check=True).stdout
+    return found
+
+
+def workflow_files(source: str) -> dict[str, bytes]:
+    committed(source, ".github")  # refuses a link anywhere under .github
+    files = {os.path.basename(p): c for p, c in committed(source, WORKFLOWS).items()
+             if os.path.dirname(p) == WORKFLOWS and p.lower().endswith((".yml", ".yaml"))}
+    if not files:
+        raise Unverifiable(f"no workflow in {WORKFLOWS}")
+    return files
 
 
 def check_workflows(source: str, base: str) -> list[str]:
     declared, out = contract(source, base)
-    root = os.path.join(source, ".github")
-    for folder, dirs, files in os.walk(root):
-        out += [f"{os.path.relpath(os.path.join(folder, n), source)} is a symlink" for n in dirs + files
-                if os.path.islink(os.path.join(folder, n))]
-    directory = os.path.join(source, WORKFLOWS)
-    if os.path.islink(directory) or not os.path.isdir(directory):
-        raise Unverifiable(f"no {WORKFLOWS} directory")
-    names = sorted(n for n in os.listdir(directory) if n.lower().endswith((".yml", ".yaml")))
-    for missing in sorted((set(declared["gates"]) | set(declared["privileged"])) - set(names)):
-        out.append(f"{WORKFLOWS}/{missing} is missing")
-    for n in names:
-        if os.path.islink(os.path.join(directory, n)):
-            continue  # already refused
+    files = workflow_files(source)
+    out += [f"{WORKFLOWS}/{n} is locked and missing" for n in sorted(set(declared["locked"]) - set(files))]
+    for n, content in sorted(files.items()):
         try:
-            out += [f"{WORKFLOWS}/{n}: {m}" for m in check_workflow(n, parse(os.path.join(directory, n)), declared)]
-        except Unverifiable as e:
-            out.append(f"{WORKFLOWS}/{n}: {e}")
+            if n in declared["locked"]:
+                found = [] if digest(content) == declared["locked"][n] else [
+                    f"locked, and its digest is {digest(content)}: it changes only with the contract, through the recorded bypass"]
+            else:
+                found = check_open(parse(content), declared)
+        except (Unverifiable, UnicodeDecodeError) as e:
+            found = [str(e)]
+        out += [f"{WORKFLOWS}/{n}: {m}" for m in found]
     return out
 
 
@@ -329,13 +266,22 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
 
 
 def scan_zizmor(source: str, zizmor: str) -> list[str]:
-    """Audits a copy of `.github`, offline, with the repository's own settings and ignores disabled."""
+    """Audits a copy of the workflows with the repository's own settings and ignores disabled.
+
+    With ZIZMOR_GITHUB_TOKEN the online audits run too: they refuse an action SHA that is not in the
+    action's own history (a fork's commit), which the lock's allowance for bumps would otherwise let in.
+    """
     with tempfile.TemporaryDirectory() as scratch:
         copy = os.path.join(scratch, "repository")
-        shutil.copytree(os.path.join(source, WORKFLOWS), os.path.join(copy, WORKFLOWS), symlinks=True)
+        os.makedirs(os.path.join(copy, WORKFLOWS))
+        for n, content in workflow_files(source).items():
+            with open(os.path.join(copy, WORKFLOWS, n), "wb") as f:
+                f.write(content)
         env = {"PATH": os.environ["PATH"], "HOME": scratch}
-        code = run([zizmor, "--offline", "--no-config", "--no-ignores", "--no-progress", "--color=never",
-                    "--min-severity=medium", copy], scratch, env)
+        token = os.environ.get("ZIZMOR_GITHUB_TOKEN")
+        mode = [] if token else ["--offline"]
+        code = run([zizmor, *mode, "--no-config", "--no-ignores", "--no-progress", "--color=never",
+                    "--min-severity=medium", copy], scratch, env | ({"ZIZMOR_GITHUB_TOKEN": token} if token else {}))
     if code not in (0, 11, 12, 13, 14):
         raise Unverifiable(f"zizmor exited {code}")
     return ["zizmor found a medium or high finding"] if code else []
@@ -380,13 +326,16 @@ def check_report(path: str, minimum: int) -> list[str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "quality"])
+    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "quality", "lock"])
     ap.add_argument("source")
     ap.add_argument("--base", default="")
     ap.add_argument("--gitleaks", default="")
     ap.add_argument("--zizmor", default="")
     a = ap.parse_args(argv)
     try:
+        if a.check == "lock":
+            print(json.dumps({n: digest(c) for n, c in sorted(workflow_files(a.source).items())}, indent=2))
+            return 0
         if a.check != "zizmor" and not re.fullmatch(r"[\w./-]+", a.base):
             raise Unverifiable(f"unreadable base ref {a.base!r}")
         refused = {"workflows": lambda: check_workflows(a.source, a.base),

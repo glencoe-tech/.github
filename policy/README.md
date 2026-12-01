@@ -9,7 +9,7 @@ Status: GECI-001 pilot. No ruleset requires it yet.
 
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
-| `policy security` | Never | a workflow that breaks the rules below; a secret anywhere in the history; a medium or high zizmor finding |
+| `policy security` | Never | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
 | `policy gate` | Never | anything but success from both. A skipped or cancelled job is not success |
 
@@ -23,8 +23,7 @@ contract changes only through the ruleset's recorded bypass.
 
 | Field | Meaning |
 | --- | --- |
-| `gates` | per workflow file, the jobs that must always run, and the exact `run` steps each must hold |
-| `privileged` | per workflow file, the only jobs allowed an `environment`, with that environment and runner |
+| `locked` | per workflow file, the digest (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA of an action it already pins may change |
 | `runners` | the only runner labels any job may use |
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report) and `min_tests` |
 
@@ -32,16 +31,18 @@ contract changes only through the ruleset's recorded bypass.
 
 ## Workflow rules
 
-No repository can relax these:
+A **locked** workflow must match its digest. Rules about what a release job may contain were tried first
+and could be walked around (a default shell, `BASH_ENV`, `!success()`, a bridge job, a reusable workflow),
+so nothing in such a file changes without its contract. zizmor's online audits refuse an action SHA that
+is not in that action's own history.
+
+Every other workflow must have no way to a credential, and no repository can relax this:
 
 - triggers are `pull_request`, `push`, `workflow_dispatch`, `schedule` or `workflow_call`;
 - top-level `permissions`, and no write permission at any level;
-- every action and called workflow is pinned to a full commit SHA; no local or Docker action;
-- secrets are read only in a job with a declared environment, and never passed to another workflow;
-- a gate job has no `if`, `needs`, `strategy` or `continue-on-error`, and runs on every pull request and push to `main`;
-- a job with an environment runs only on `main`, needs a gate job, cannot run after a failed gate, and
-  uses no cache, artifact, container, service or runner another job could have changed;
-- no symlink under `.github`, and no YAML alias, anchor, tag, merge key or duplicate key.
+- no `environment`, no `secrets` in any expression, no called workflow;
+- every action is pinned to a full commit SHA; no local or Docker action; only the contract's runners;
+- no YAML alias, anchor, tag, merge key, duplicate key or upper-case structural key, and no link under `.github`.
 
 Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitattributes`, `zizmor.yml`,
 inline ignores) have no effect.
@@ -50,6 +51,8 @@ inline ignores) have no effect.
 
 - A determined author can make a test pass without proving anything, and code in a pull request can
   forge its own `policy quality` result. `policy security` cannot be forged that way. A person still reviews.
+- gitleaks finds leaks made by accident, not hidden ones: its default rules skip lock files, images and
+  some other paths, and it does not read UTF-16, encrypted or archived content, or submodules.
 - It checks what would merge. A branch's own workflow runs before any merge, so a credential must also
   be unreachable from a branch: an environment that admits only `main`, and no repository or
   organization secret.

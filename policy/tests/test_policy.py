@@ -14,13 +14,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import policy  # noqa: E402
 
 SHA = "a" * 40
-CONTRACT = {
-    "version": 1,
-    "gates": {"verify.yml": {"verify": ["npm ci --ignore-scripts", "npm run verify"]}},
-    "privileged": {"verify.yml": {"release": {"environment": "production", "runs-on": "lane"}}},
-    "runners": ["lane"],
-    "quality": {"commands": [[sys.executable, "-c", "open('ran', 'w')"]]},
-}
 VERIFY = f"""\
 name: verify
 on:
@@ -53,6 +46,29 @@ jobs:
 """
 
 
+OPEN = f"""\
+name: docs
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: lane
+    steps:
+      - uses: actions/checkout@{SHA} # v7
+        with:
+          persist-credentials: false
+      - run: npm run docs
+"""
+CONTRACT = {
+    "version": 1,
+    "locked": {"verify.yml": policy.digest(VERIFY.encode())},
+    "runners": ["lane"],
+    "quality": {"commands": [[sys.executable, "-c", "open('ran', 'w')"]]},
+}
+
+
 def git(directory, *args):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
@@ -66,6 +82,7 @@ class Repository(unittest.TestCase):
         git(self.dir, "init", "-q")
         self.write(policy.CONTRACT, json.dumps(CONTRACT))
         self.write(".github/workflows/verify.yml", VERIFY)
+        self.write(".github/workflows/docs.yml", OPEN)
         self.commit("base")
         git(self.dir, "branch", "base")
 
@@ -93,9 +110,9 @@ class Repository(unittest.TestCase):
             code = policy.main(argv)
         return code, out.getvalue()
 
-    def edited(self, old, new, count=1):
-        self.assertIn(old, VERIFY)
-        self.write(".github/workflows/verify.yml", VERIFY.replace(old, new, count))
+    def edited(self, old, new, text=VERIFY, name="verify.yml"):
+        self.assertIn(old, text)
+        self.write(f".github/workflows/{name}", text.replace(old, new, 1))
         self.commit()
         return self.check()
 
@@ -106,110 +123,136 @@ class Repository(unittest.TestCase):
             self.assertIn(t, out)
 
 
-class WorkflowRules(Repository):
+class Locked(Repository):
+    """A workflow that can reach a credential. The first group passed an earlier, rule-based check."""
+
     def test_the_base_passes(self):
-        self.assertEqual(self.check()[0], 0)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+
+    def test_any_edit_is_refused(self):
+        gate, condition = "  verify:\n", "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+        for name, (old, new) in {
+            "job default shell": (gate, gate + "    defaults: {run: {shell: 'cat {0}'}}\n"),
+            "workflow default shell": ("jobs:\n", "defaults: {run: {shell: 'cat {0}'}}\njobs:\n"),
+            "workflow env": ("jobs:\n", "env: {BASH_ENV: x}\njobs:\n"),
+            "step before the gate": ("      - run: npm ci", "      - run: echo BASH_ENV=x >> $GITHUB_ENV\n      - run: npm ci"),
+            "negated branch": ("branches: [main]", "branches: [main, '!main']"),
+            "release after failure": (condition, "github.ref == 'refs/heads/main' && !success()"),
+            "bridge over a failed gate": ("  release:\n    needs: verify", "  b:\n    needs: verify\n    if: always()\n    runs-on: lane\n    steps: []\n  release:\n    needs: b"),
+            "release checks out a branch": ("    environment: production\n    steps:", "    environment: production\n    steps:\n      - run: git checkout other"),
+            "opaque reusable workflow": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n"),
+            "gate skipped": (gate, gate + "    if: false\n"),
+            "gate emptied": ("      - run: npm run verify\n", ""),
+            "gate path filter": ("  pull_request:\n", "  pull_request:\n    paths: [x]\n"),
+            "environment": ("environment: production", "environment: staging"),
+            "cache": ("- env:\n", f"- uses: actions/cache@{SHA}\n      - env:\n"),
+            "another action": ("actions/checkout@", "attacker/checkout@"),
+            "a tag": (f"actions/checkout@{SHA} # v7", "actions/checkout@v7"),
+            "a short SHA": (SHA + " # v7", "a" * 39),
+            "a comment": ("name: verify", "name: verify # x"),
+            "carriage returns": ("name: verify\n", "name: verify\r\n"),
+        }.items():
+            with self.subTest(name):
+                self.refuses(self.edited(old, new), "verify.yml: locked")
+
+    def test_an_action_bump_passes(self):
+        for new in ("b" * 40 + " # v7.0.2", "c" * 40):
+            code, out = self.edited(SHA + " # v7", new)
+            self.assertEqual(code, 0, out)
+
+    def test_missing(self):
+        git(self.dir, "rm", "-q", ".github/workflows/verify.yml")
+        self.commit()
+        self.refuses(self.check(), "verify.yml is locked and missing")
+
+    def test_lock_prints_the_contract_digest(self):
+        code, out = self.check("lock")
+        self.assertEqual((code, json.loads(out)["verify.yml"]), (0, CONTRACT["locked"]["verify.yml"]))
+
+
+class Open(Repository):
+    """A workflow the contract does not lock has no way to a credential."""
 
     def test_refused_edits(self):
-        gate, rel = "  verify:\n", "  release:\n"
-        cases = {
-            "gate skipped": (gate, gate + "    if: false\n", "sets `if`"),
-            "gate may fail": (gate, gate + "    continue-on-error: true\n", "sets `continue-on-error`"),
-            "gate renamed": (gate, "  verify2:\n", "'verify' is missing"),
-            "gate emptied": ("      - run: npm run verify\n", "", "does not run exactly 'npm run verify'"),
-            "gate neutralised": ("npm run verify", "npm run verify || true", "does not run exactly"),
-            "gate step conditional": ("- run: npm run verify", "- if: false\n        run: npm run verify", "does not run exactly"),
-            "gate step shell": ("- run: npm run verify", "- shell: cat {0}\n        run: npm run verify", "does not run exactly"),
-            "gate step may fail": ("- run: npm run verify", "- continue-on-error: true\n        run: npm run verify", "a step sets"),
-            "gate path filter": ("  pull_request:\n", "  pull_request:\n    paths: [docs/**]\n", "filtered by ['paths']"),
-            "gate branch filter": ("  pull_request:\n", "  pull_request:\n    branches: [x]\n", "filtered by ['branches']"),
-            "gate types": ("  pull_request:\n", "  pull_request:\n    types: [labeled]\n", "leave out"),
-            "gate not on PRs": ("  pull_request:\n", "", "does not run on pull_request"),
-            "gate not on push": ("  push:\n    branches: [main]\n", "", "does not run on push"),
-            "gate off main": ("branches: [main]", "branches: [x]", "push does not cover main"),
-            "bad trigger": ("  push:\n", "  pull_request_target:\n  push:\n", "'pull_request_target' is not allowed"),
-            "workflow_run": ("  push:\n", "  workflow_run:\n    workflows: [x]\n  push:\n", "'workflow_run' is not allowed"),
+        job = "  docs:\n"
+        for name, (old, new, text) in {
+            "pull_request_target": ("  pull_request:\n", "  pull_request_target:\n", "'pull_request_target' is not allowed"),
+            "workflow_run": ("  pull_request:\n", "  workflow_run: {workflows: [x]}\n", "'workflow_run' is not allowed"),
             "no permissions": ("permissions:\n  contents: read\n", "", "no top-level `permissions`"),
-            "write permissions": ("contents: read", "contents: write", "grants write"),
+            "write": ("contents: read", "contents: write", "grants write"),
             "write-all": ("permissions:\n  contents: read\n", "permissions: write-all\n", "grants write"),
             "oidc": ("contents: read", "id-token: write", "grants write"),
             "null permissions": ("permissions:\n  contents: read\n", "permissions:\n", "grants write"),
-            "job write": (gate, gate + "    permissions:\n      contents: write\n", "grants write permissions"),
+            "job write": (job, job + "    permissions: {contents: write}\n", "grants write permissions"),
+            "environment": (job, job + "    environment: production\n", "sets `environment`"),
+            "environment, quoted": (job, job + "    'environment': production\n", "sets `environment`"),
+            "environment, escaped": (job, job + '    "environ\\u006dent": production\n', "sets `environment`"),
+            "environment, upper case": (job, job + "    Environment: production\n", "'Environment' is not lower case"),
+            "step key, upper case": ("- uses: actions/checkout@" + SHA, "- Uses: actions/checkout@v7", "'Uses' is not lower case"),
+            "top-level key, upper case": ("name: docs", "Env: {}", "'Env' is not lower case"),
+            "reusable workflow": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n", "sets `uses`"),
+            "secrets inherit": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n    secrets: inherit\n", "sets `secrets`"),
+            "secret": ("- run:", "- env: {A: '${{ secrets.TOKEN }}'}\n        run:", "reads secrets"),
+            "secret, upper case": ("- run:", "- env: {A: '${{ toJSON(SECRETS) }}'}\n        run:", "reads secrets"),
+            "secret in if": ("- run:", "- if: secrets.A != ''\n        run:", "reads secrets"),
+            "secret in env": ("jobs:\n", "env: {A: '${{ secrets.A }}'}\njobs:\n", "reads secrets"),
+            "secret across lines": ("- run: npm run docs", "- run: |\n          echo ${{\n          secrets.A }}", "reads secrets"),
             "unpinned": (f"actions/checkout@{SHA}", "actions/checkout@v7", "not pinned"),
             "local action": (f"actions/checkout@{SHA}", "./action", "not pinned"),
             "docker action": (f"actions/checkout@{SHA}", "docker://alpine", "not pinned"),
-            "secret in a gate": ("- run: npm run verify", "- env: {A: '${{ secrets.TOKEN }}'}\n        run: npm run verify", "reads secrets without"),
-            "secret, upper case": ("- run: npm run verify", "- env: {A: '${{ toJSON(SECRETS) }}'}\n        run: npm run verify", "reads secrets without"),
-            "secret in if": ("- run: npm ci", "- if: secrets.A != ''\n        run: npm ci", "reads secrets without"),
-            "secret in top env": ("jobs:\n", "env: {A: '${{ secrets.A }}'}\njobs:\n", "outside a job"),
-            "secrets inherit": (gate, "  other:\n    uses: o/r/.github/workflows/x.yml@" + SHA + "\n    secrets: inherit\n" + gate, "passes secrets"),
-            "new environment job": (gate, "  x:\n    runs-on: lane\n    environment: production\n    steps: []\n" + gate, "does not declare"),
-            "other environment": ("environment: production", "environment: staging", "environment is 'staging'"),
-            "computed environment": ("environment: production", "environment: ${{ inputs.e }}", "environment is"),
-            "environment dropped": ("    environment: production\n", "", "lost its environment"),
-            "release runner": ("    runs-on: lane\n    environment", "    runs-on: other\n    environment", "the contract declares 'lane'"),
-            "unknown runner": ("    runs-on: lane\n    steps", "    runs-on: shared\n    steps", "is not one of"),
-            "runner list": ("    runs-on: lane\n    steps", "    runs-on: [self-hosted]\n    steps", "is not one of"),
-            "computed runner": ("    runs-on: lane\n    steps", "    runs-on: ${{ inputs.r }}\n    steps", "is not one of"),
-            "release off main": ("github.ref == 'refs/heads/main' && ", "", "one of them"),
-            "release or": ("!= 'pull_request'", "!= 'pull_request' || true", "plain &&"),
-            "release after failure": ("!= 'pull_request'", "!= 'pull_request' && always()", "after a failed gate"),
-            "release without gate": ("    needs: verify\n", "", "does not need a gate"),
-            "release container": (rel, rel + "    container: alpine\n", "sets `container`"),
-            "release cache": ("- env:\n", f"- uses: actions/setup-node@{SHA}\n        with: {{cache: npm}}\n      - env:\n", "restores a cache"),
-            "release cache action": ("- env:\n", f"- uses: actions/cache@{SHA}\n      - env:\n", "restores a cache"),
-            "release cache subaction": ("- env:\n", f"- uses: actions/cache/restore@{SHA}\n      - env:\n", "restores a cache"),
-            "release artifact": ("- env:\n", f"- uses: actions/download-artifact@{SHA}\n      - env:\n", "downloads an artifact"),
-            "alias": ("permissions:\n", "x: &a {}\ny: *a\npermissions:\n", "anchor is not allowed"),
-            "tag": ("name: verify", "name: !!str verify", "tag is not allowed"),
-            "duplicate key": ("name: verify\n", "name: verify\nname: again\n", "duplicate key"),
-            "not yaml": ("name: verify\n", "name: [\n", "unreadable"),
-        }
-        for name, (old, new, text) in cases.items():
+            "unknown runner": ("runs-on: lane", "runs-on: shared", "is not one of"),
+            "runner list": ("runs-on: lane", "runs-on: [self-hosted]", "is not one of"),
+            "computed runner": ("runs-on: lane", "runs-on: ${{ inputs.r }}", "is not one of"),
+            "anchor": ("permissions:\n", "x: &a {}\npermissions:\n", "anchor is not allowed"),
+            "merge key": ("permissions:\n", "x: {'<<': {a: b}}\npermissions:\n", "merge key is not allowed"),
+            "tag": ("name: docs", "name: !!str docs", "tag is not allowed"),
+            "duplicate key": ("name: docs\n", "name: docs\nName: again\n", "duplicate key"),
+            "not yaml": ("name: docs\n", "name: [\n", "unreadable"),
+            "not utf-8": ("name: docs", "name: \udcff", "unreadable"),
+        }.items():
             with self.subTest(name):
-                self.refuses(self.edited(old, new), text)
+                if name == "not utf-8":
+                    with open(os.path.join(self.dir, ".github/workflows/docs.yml"), "wb") as f:
+                        f.write(OPEN.replace(old, new).encode("utf-8", "surrogateescape"))
+                    self.commit()
+                    self.refuses(self.check(), text)
+                else:
+                    self.refuses(self.edited(old, new, OPEN, "docs.yml"), text)
 
     def test_allowed_edits(self):
         for name, (old, new) in {
-            "action bump": (f"actions/checkout@{SHA}", "actions/checkout@" + "b" * 40),
-            "extra gate step": ("- run: npm run verify", "- run: npm run lint\n      - run: npm run verify"),
-            "the word secrets": ("- run: npm ci", "- name: scan secrets\n        run: npm ci"),
-            "explicit types": ("  pull_request:\n", "  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"),
+            "action bump": (SHA, "b" * 40),
+            "the word secrets": ("- run:", "- name: scan secrets\n        run:"),
             "quoted on": ("on:\n", "'on':\n"),
-            "transitive need": ("  release:\n    needs: verify", "  mid:\n    needs: verify\n    runs-on: lane\n    steps: []\n  release:\n    needs: [mid]"),
+            "another step": ("- run:", "- run: npm ci\n      - run:"),
         }.items():
             with self.subTest(name):
-                code, out = self.edited(old, new)
+                code, out = self.edited(old, new, OPEN, "docs.yml")
                 self.assertEqual(code, 0, out)
 
-    def test_deleted_gate_workflow(self):
-        git(self.dir, "rm", "-q", ".github/workflows/verify.yml")
-        self.write(".github/workflows/other.yml", "on: push\npermissions: {}\njobs: {a: {runs-on: lane, steps: []}}\n")
-        self.commit()
-        self.refuses(self.check(), "verify.yml is missing")
-
-    def test_no_workflows_at_all(self):
-        git(self.dir, "rm", "-q", ".github/workflows/verify.yml")
-        self.commit()
-        self.assertEqual(self.check()[0], 2)
-
-    def test_second_workflow_is_held_to_the_rules(self):
+    def test_a_new_workflow_is_held_to_the_rules(self):
         self.write(".github/workflows/extra.yaml", "on: issue_comment\njobs: {a: {runs-on: lane, steps: []}}\n")
         self.commit()
         self.refuses(self.check(), "extra.yaml: trigger 'issue_comment'", "extra.yaml: no top-level")
 
-    def test_symlinked_workflow(self):
+    def test_links_under_github(self):
         os.symlink("verify.yml", os.path.join(self.dir, ".github/workflows/copy.yml"))
         self.commit()
-        self.refuses(self.check(), "is a symlink")
+        self.assertEqual(self.check()[0], 2)
+
+    def test_no_workflows(self):
+        git(self.dir, "rm", "-rq", ".github/workflows")
+        self.commit()
+        self.assertEqual(self.check()[0], 2)
 
 
 class Contract(Repository):
     def test_a_change_to_the_contract_is_refused_and_not_used(self):
         weak = copy.deepcopy(CONTRACT)
-        weak["gates"]["verify.yml"]["verify"] = ["true"]
+        weak["locked"]["verify.yml"] = policy.digest(VERIFY.replace("npm run verify", "true").encode())
         self.write(policy.CONTRACT, json.dumps(weak))
-        self.refuses(self.edited("npm run verify", "true"), "differs from base", "does not run exactly 'npm run verify'")
+        self.refuses(self.edited("npm run verify", "true"), "differs from base", "verify.yml: locked")
 
     def test_any_change_under_the_policy_directory(self):
         self.write(policy.POLICY_DIR + "/extra.mjs", "x")
@@ -229,7 +272,7 @@ class Contract(Repository):
             self.assertEqual(self.check(check)[0], 2)
 
     def test_an_empty_contract_proves_nothing(self):
-        for key in ("gates", "runners"):
+        for key in ("locked", "runners"):
             self.rebase_contract(lambda c, key=key: c.update({key: type(c[key])()}))
             self.assertEqual(self.check()[0], 2, key)
         self.rebase_contract(lambda c: c.update(quality={"commands": []}))
@@ -395,7 +438,7 @@ class Zizmor(Repository):
         return self.check("zizmor", zizmor=tool("zizmor"))
 
     def inject(self, line=INJECTION):
-        self.write(".github/workflows/verify.yml", VERIFY.replace("      - run: npm run verify\n", line))
+        self.write(".github/workflows/docs.yml", OPEN.replace("      - run: npm run docs\n", line))
         self.commit()
 
     def test_clean(self):
