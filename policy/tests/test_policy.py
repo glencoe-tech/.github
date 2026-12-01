@@ -161,6 +161,22 @@ class Locked(Repository):
             code, out = self.edited(SHA + " # v7", new)
             self.assertEqual(code, 0, out)
 
+    def test_only_a_step_action_may_change_its_sha(self):
+        line = "uses: actions/checkout@"
+        for name, old, new in (
+                ("script line", "      - run: npm run verify\n", "      - run: |\n          " + line + "{}\n"),
+                ("environment", "          TOKEN:", "          PIN: " + line.replace(": ", "=") + "{}\n          TOKEN:"),
+                ("with", "          persist-credentials: false\n", "          ref: {}\n"),
+                ("quoted", "actions/checkout@" + SHA + " # v7", "'actions/checkout@{}'"),
+                ("called workflow", "jobs:\n", "jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{}\n")):
+            with self.subTest(name):
+                a, b = (VERIFY.replace(old, new.format(c * 40), 1).encode() for c in "ab")
+                self.assertNotEqual(a, b)
+                self.assertNotEqual(policy.digest(a), policy.digest(b))
+
+    def test_a_locked_workflow_must_be_readable(self):
+        self.refuses(self.edited("name: verify\n", "name: [\n"), "verify.yml: unreadable")
+
     def test_missing(self):
         git(self.dir, "rm", "-q", ".github/workflows/verify.yml")
         self.commit()
@@ -197,6 +213,7 @@ class Open(Repository):
             "secret, upper case": ("- run:", "- env: {A: '${{ toJSON(SECRETS) }}'}\n        run:", "reads secrets"),
             "secret in if": ("- run:", "- if: secrets.A != ''\n        run:", "reads secrets"),
             "secret in env": ("jobs:\n", "env: {A: '${{ secrets.A }}'}\njobs:\n", "reads secrets"),
+            "secret after a quoted }}": ("- run:", "- env: {A: \"${{ format('}}{0}', secrets.TOKEN) }}\"}\n        run:", "reads secrets"),
             "secret across lines": ("- run: npm run docs", "- run: |\n          echo ${{\n          secrets.A }}", "reads secrets"),
             "unpinned": (f"actions/checkout@{SHA}", "actions/checkout@v7", "not pinned"),
             "local action": (f"actions/checkout@{SHA}", "./action", "not pinned"),
@@ -454,6 +471,30 @@ class Zizmor(Repository):
         self.write(".github/zizmor.yml", "rules: {template-injection: {disable: true}}\n")
         self.inject(self.INJECTION.rstrip() + " # zizmor: ignore[template-injection]\n")
         self.refuses(self.audit(), "zizmor found")
+
+
+@unittest.skipUnless(tool("zizmor") and (os.environ.get("POLICY_ZIZMOR_TOKEN") or os.environ.get("POLICY_REQUIRE_TOOLS")),
+                     "zizmor or a token is not available")
+class ActionOrigin(Repository):
+    """The online audit that a bumped SHA belongs to the action's own history."""
+
+    def audit(self, sha):
+        for n in ("verify.yml", "docs.yml"):
+            self.write(f".github/workflows/{n}", (VERIFY if n == "verify.yml" else OPEN).replace(SHA + " # v7", sha))
+        self.commit()
+        os.environ["ZIZMOR_GITHUB_TOKEN"] = os.environ["POLICY_ZIZMOR_TOKEN"]
+        self.addCleanup(os.environ.pop, "ZIZMOR_GITHUB_TOKEN", None)
+        return self.check("zizmor", zizmor=tool("zizmor"))
+
+    def test_a_released_commit_passes(self):
+        code, out = self.audit("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1")
+        self.assertEqual(code, 0, out)
+
+    def test_a_commit_outside_the_action_is_not_a_pass(self):
+        self.assertIn(self.audit(SHA)[0], (1, 2))
+
+    def test_a_fork_commit_is_refused(self):
+        self.refuses(self.audit("44c2bc1922b103805732b83abe0aac1658d22d96"), "zizmor found")
 
 
 class ZizmorMissing(Repository):

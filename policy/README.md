@@ -23,7 +23,7 @@ contract changes only through the ruleset's recorded bypass.
 
 | Field | Meaning |
 | --- | --- |
-| `locked` | per workflow file, the digest (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA of an action it already pins may change |
+| `locked` | per workflow file, the digest (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
 | `runners` | the only runner labels any job may use |
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report) and `min_tests` |
 
@@ -40,7 +40,7 @@ Every other workflow must have no way to a credential, and no repository can rel
 
 - triggers are `pull_request`, `push`, `workflow_dispatch`, `schedule` or `workflow_call`;
 - top-level `permissions`, and no write permission at any level;
-- no `environment`, no `secrets` in any expression, no called workflow;
+- no `environment`, no called workflow, and no `secrets` in any string that holds an expression;
 - every action is pinned to a full commit SHA; no local or Docker action; only the contract's runners;
 - no YAML alias, anchor, tag, merge key, duplicate key or upper-case structural key, and no link under `.github`.
 

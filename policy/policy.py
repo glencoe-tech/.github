@@ -30,9 +30,7 @@ IGNORED = POLICY_DIR + "/gitleaksignore"
 WORKFLOWS = ".github/workflows"
 TRIGGERS = {"pull_request", "push", "workflow_dispatch", "schedule", "workflow_call"}
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
-EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
 SECRETS = re.compile(r"\bsecrets\b", re.I)
-BUMPABLE = re.compile(r"^(\s*(?:- )?uses: [\w.-]+/[\w./-]+@)[0-9a-f]{40}(?: # v[\w.]+)?$", re.M)
 
 
 class Unverifiable(Exception):
@@ -129,8 +127,8 @@ def walk(node, path=""):
 def reads_secrets(node) -> list[str]:
     found = []
     for path, text in walk(node):
-        scope = text if re.search(r"\.if$", path) else " ".join(EXPRESSION.findall(text))
-        if SECRETS.search(scope):
+        # Anywhere in a string that holds an expression: where an expression ends depends on its quoting.
+        if SECRETS.search(text) and ("${{" in text or path.endswith(".if")):
             found.append(path)
     return found
 
@@ -159,9 +157,27 @@ def steps(job: dict) -> list[dict]:
     return found
 
 
+def value(node: yaml.Node | None, key: str) -> yaml.Node | None:
+    return next((v for k, v in node.value if k.value == key), None) if isinstance(node, yaml.MappingNode) else None
+
+
 def digest(content: bytes) -> str:
-    """A workflow's digest, the same for any commit SHA (and its version comment) of the same pinned action."""
-    return hashlib.sha256(BUMPABLE.sub(r"\1SHA", content.decode("utf-8")).encode()).hexdigest()
+    """The whole file's digest, the same only for another commit SHA (and ` # v…` comment) of a step's pinned action."""
+    parse(content)  # refuses what two parsers could read differently
+    text = content.decode("utf-8")
+    jobs = value(yaml.compose(text, Strict), "jobs")
+    spans = []
+    for _, job in jobs.value if isinstance(jobs, yaml.MappingNode) else []:
+        found = value(job, "steps")
+        for step in found.value if isinstance(found, yaml.SequenceNode) else []:
+            uses = value(step, "uses")
+            if isinstance(uses, yaml.ScalarNode):
+                spans.append((uses.start_mark.index, uses.end_mark.index))
+    for start, end in sorted(spans, reverse=True):
+        if PINNED_ACTION.fullmatch(text[start:end]):
+            comment = re.match(r" # v[\w.]+(?=\n)", text[end:])
+            text = text[:end - 40] + "SHA" + text[end + (comment.end() if comment else 0):]
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def check_open(document: dict, declared: dict) -> list[str]:

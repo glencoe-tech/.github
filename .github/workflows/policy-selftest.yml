@@ -35,6 +35,7 @@ jobs:
           POLICY_GITLEAKS: ${{ runner.temp }}/policy-bin/gitleaks
           POLICY_ZIZMOR: ${{ runner.temp }}/policy-bin/zizmor
           POLICY_REQUIRE_TOOLS: "1"
+          POLICY_ZIZMOR_TOKEN: ${{ github.token }}
         run: python3 -I -m unittest discover -s policy/tests -v
       - name: the policy workflow passes its own audit
         run: |
