@@ -1,0 +1,507 @@
+"""Every rule is exercised failing as well as passing, against real Git repositories."""
+import contextlib
+import copy
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import policy  # noqa: E402
+
+SHA = "a" * 40
+VERIFY = f"""\
+name: verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: lane
+    steps:
+      - uses: actions/checkout@{SHA} # v7
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: lane
+    environment: production
+    steps:
+      - uses: actions/checkout@{SHA} # v7
+        with:
+          persist-credentials: false
+      - env:
+          TOKEN: ${{{{ secrets.TOKEN }}}}
+        run: ./deploy
+"""
+
+
+OPEN = f"""\
+name: docs
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: lane
+    steps:
+      - uses: actions/checkout@{SHA} # v7
+        with:
+          persist-credentials: false
+      - run: npm run docs
+"""
+CONTRACT = {
+    "version": 1,
+    "locked": {"verify.yml": policy.digest(VERIFY.encode())},
+    "runners": ["lane"],
+    "quality": {"commands": [[sys.executable, "-c", "open('ran', 'w')"]]},
+}
+
+
+def git(directory, *args):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+                    "-c", "commit.gpgsign=false", "-C", directory, *args], check=True, capture_output=True, env=env)
+
+
+class Repository(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        git(self.dir, "init", "-q")
+        self.write(policy.CONTRACT, json.dumps(CONTRACT))
+        self.write(".github/workflows/verify.yml", VERIFY)
+        self.write(".github/workflows/docs.yml", OPEN)
+        self.commit("base")
+        git(self.dir, "branch", "base")
+
+    def write(self, path, text):
+        full = os.path.join(self.dir, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def commit(self, message="change"):
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "--allow-empty", "-m", message)
+
+    def rebase_contract(self, change):
+        c = copy.deepcopy(CONTRACT)
+        change(c)
+        self.write(policy.CONTRACT, json.dumps(c))
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+
+    def check(self, name="workflows", **tools):
+        out = io.StringIO()
+        argv = [name, self.dir, "--base", "base"] + [x for k, v in tools.items() for x in (f"--{k}", v)]
+        with contextlib.redirect_stdout(out):
+            code = policy.main(argv)
+        return code, out.getvalue()
+
+    def edited(self, old, new, text=VERIFY, name="verify.yml"):
+        self.assertIn(old, text)
+        self.write(f".github/workflows/{name}", text.replace(old, new, 1))
+        self.commit()
+        return self.check()
+
+    def refuses(self, result, *texts):
+        code, out = result
+        self.assertEqual(code, 1, out)
+        for t in texts:
+            self.assertIn(t, out)
+
+
+class Locked(Repository):
+    """A workflow that can reach a credential. The first group passed an earlier, rule-based check."""
+
+    def test_the_base_passes(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+
+    def test_any_edit_is_refused(self):
+        gate, condition = "  verify:\n", "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+        for name, (old, new) in {
+            "job default shell": (gate, gate + "    defaults: {run: {shell: 'cat {0}'}}\n"),
+            "workflow default shell": ("jobs:\n", "defaults: {run: {shell: 'cat {0}'}}\njobs:\n"),
+            "workflow env": ("jobs:\n", "env: {BASH_ENV: x}\njobs:\n"),
+            "step before the gate": ("      - run: npm ci", "      - run: echo BASH_ENV=x >> $GITHUB_ENV\n      - run: npm ci"),
+            "negated branch": ("branches: [main]", "branches: [main, '!main']"),
+            "release after failure": (condition, "github.ref == 'refs/heads/main' && !success()"),
+            "bridge over a failed gate": ("  release:\n    needs: verify", "  b:\n    needs: verify\n    if: always()\n    runs-on: lane\n    steps: []\n  release:\n    needs: b"),
+            "release checks out a branch": ("    environment: production\n    steps:", "    environment: production\n    steps:\n      - run: git checkout other"),
+            "opaque reusable workflow": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n"),
+            "gate skipped": (gate, gate + "    if: false\n"),
+            "gate emptied": ("      - run: npm run verify\n", ""),
+            "gate path filter": ("  pull_request:\n", "  pull_request:\n    paths: [x]\n"),
+            "environment": ("environment: production", "environment: staging"),
+            "cache": ("- env:\n", f"- uses: actions/cache@{SHA}\n      - env:\n"),
+            "another action": ("actions/checkout@", "attacker/checkout@"),
+            "a tag": (f"actions/checkout@{SHA} # v7", "actions/checkout@v7"),
+            "a short SHA": (SHA + " # v7", "a" * 39),
+            "a comment": ("name: verify", "name: verify # x"),
+            "carriage returns": ("name: verify\n", "name: verify\r\n"),
+        }.items():
+            with self.subTest(name):
+                self.refuses(self.edited(old, new), "verify.yml: locked")
+
+    def test_an_action_bump_passes(self):
+        for new in ("b" * 40 + " # v7.0.2", "c" * 40):
+            code, out = self.edited(SHA + " # v7", new)
+            self.assertEqual(code, 0, out)
+
+    def test_only_a_step_action_may_change_its_sha(self):
+        line = "uses: actions/checkout@"
+        for name, old, new in (
+                ("script line", "      - run: npm run verify\n", "      - run: |\n          " + line + "{}\n"),
+                ("environment", "          TOKEN:", "          PIN: " + line.replace(": ", "=") + "{}\n          TOKEN:"),
+                ("with", "          persist-credentials: false\n", "          ref: {}\n"),
+                ("quoted", "actions/checkout@" + SHA + " # v7", "'actions/checkout@{}'"),
+                ("called workflow", "jobs:\n", "jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{}\n")):
+            with self.subTest(name):
+                a, b = (VERIFY.replace(old, new.format(c * 40), 1).encode() for c in "ab")
+                self.assertNotEqual(a, b)
+                self.assertNotEqual(policy.digest(a), policy.digest(b))
+
+    def test_a_locked_workflow_must_be_readable(self):
+        self.refuses(self.edited("name: verify\n", "name: [\n"), "verify.yml: unreadable")
+
+    def test_missing(self):
+        git(self.dir, "rm", "-q", ".github/workflows/verify.yml")
+        self.commit()
+        self.refuses(self.check(), "verify.yml is locked and missing")
+
+    def test_lock_prints_the_contract_digest(self):
+        code, out = self.check("lock")
+        self.assertEqual((code, json.loads(out)["verify.yml"]), (0, CONTRACT["locked"]["verify.yml"]))
+
+
+class Open(Repository):
+    """A workflow the contract does not lock has no way to a credential."""
+
+    def test_refused_edits(self):
+        job = "  docs:\n"
+        for name, (old, new, text) in {
+            "pull_request_target": ("  pull_request:\n", "  pull_request_target:\n", "'pull_request_target' is not allowed"),
+            "workflow_run": ("  pull_request:\n", "  workflow_run: {workflows: [x]}\n", "'workflow_run' is not allowed"),
+            "no permissions": ("permissions:\n  contents: read\n", "", "no top-level `permissions`"),
+            "write": ("contents: read", "contents: write", "grants write"),
+            "write-all": ("permissions:\n  contents: read\n", "permissions: write-all\n", "grants write"),
+            "oidc": ("contents: read", "id-token: write", "grants write"),
+            "null permissions": ("permissions:\n  contents: read\n", "permissions:\n", "grants write"),
+            "job write": (job, job + "    permissions: {contents: write}\n", "grants write permissions"),
+            "environment": (job, job + "    environment: production\n", "sets `environment`"),
+            "environment, quoted": (job, job + "    'environment': production\n", "sets `environment`"),
+            "environment, escaped": (job, job + '    "environ\\u006dent": production\n', "sets `environment`"),
+            "environment, upper case": (job, job + "    Environment: production\n", "'Environment' is not lower case"),
+            "step key, upper case": ("- uses: actions/checkout@" + SHA, "- Uses: actions/checkout@v7", "'Uses' is not lower case"),
+            "top-level key, upper case": ("name: docs", "Env: {}", "'Env' is not lower case"),
+            "reusable workflow": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n", "sets `uses`"),
+            "secrets inherit": ("jobs:\n", f"jobs:\n  x:\n    uses: o/r/.github/workflows/x.yml@{SHA}\n    secrets: inherit\n", "sets `secrets`"),
+            "secret": ("- run:", "- env: {A: '${{ secrets.TOKEN }}'}\n        run:", "reads secrets"),
+            "secret, upper case": ("- run:", "- env: {A: '${{ toJSON(SECRETS) }}'}\n        run:", "reads secrets"),
+            "secret in if": ("- run:", "- if: secrets.A != ''\n        run:", "reads secrets"),
+            "secret in env": ("jobs:\n", "env: {A: '${{ secrets.A }}'}\njobs:\n", "reads secrets"),
+            "secret after a quoted }}": ("- run:", "- env: {A: \"${{ format('}}{0}', secrets.TOKEN) }}\"}\n        run:", "reads secrets"),
+            "secret across lines": ("- run: npm run docs", "- run: |\n          echo ${{\n          secrets.A }}", "reads secrets"),
+            "unpinned": (f"actions/checkout@{SHA}", "actions/checkout@v7", "not pinned"),
+            "local action": (f"actions/checkout@{SHA}", "./action", "not pinned"),
+            "docker action": (f"actions/checkout@{SHA}", "docker://alpine", "not pinned"),
+            "unknown runner": ("runs-on: lane", "runs-on: shared", "is not one of"),
+            "runner list": ("runs-on: lane", "runs-on: [self-hosted]", "is not one of"),
+            "computed runner": ("runs-on: lane", "runs-on: ${{ inputs.r }}", "is not one of"),
+            "anchor": ("permissions:\n", "x: &a {}\npermissions:\n", "anchor is not allowed"),
+            "merge key": ("permissions:\n", "x: {'<<': {a: b}}\npermissions:\n", "merge key is not allowed"),
+            "tag": ("name: docs", "name: !!str docs", "tag is not allowed"),
+            "duplicate key": ("name: docs\n", "name: docs\nName: again\n", "duplicate key"),
+            "not yaml": ("name: docs\n", "name: [\n", "unreadable"),
+            "not utf-8": ("name: docs", "name: \udcff", "unreadable"),
+        }.items():
+            with self.subTest(name):
+                if name == "not utf-8":
+                    with open(os.path.join(self.dir, ".github/workflows/docs.yml"), "wb") as f:
+                        f.write(OPEN.replace(old, new).encode("utf-8", "surrogateescape"))
+                    self.commit()
+                    self.refuses(self.check(), text)
+                else:
+                    self.refuses(self.edited(old, new, OPEN, "docs.yml"), text)
+
+    def test_allowed_edits(self):
+        for name, (old, new) in {
+            "action bump": (SHA, "b" * 40),
+            "the word secrets": ("- run:", "- name: scan secrets\n        run:"),
+            "quoted on": ("on:\n", "'on':\n"),
+            "another step": ("- run:", "- run: npm ci\n      - run:"),
+        }.items():
+            with self.subTest(name):
+                code, out = self.edited(old, new, OPEN, "docs.yml")
+                self.assertEqual(code, 0, out)
+
+    def test_a_new_workflow_is_held_to_the_rules(self):
+        self.write(".github/workflows/extra.yaml", "on: issue_comment\njobs: {a: {runs-on: lane, steps: []}}\n")
+        self.commit()
+        self.refuses(self.check(), "extra.yaml: trigger 'issue_comment'", "extra.yaml: no top-level")
+
+    def test_links_under_github(self):
+        os.symlink("verify.yml", os.path.join(self.dir, ".github/workflows/copy.yml"))
+        self.commit()
+        self.assertEqual(self.check()[0], 2)
+
+    def test_no_workflows(self):
+        git(self.dir, "rm", "-rq", ".github/workflows")
+        self.commit()
+        self.assertEqual(self.check()[0], 2)
+
+
+class Contract(Repository):
+    def test_a_change_to_the_contract_is_refused_and_not_used(self):
+        weak = copy.deepcopy(CONTRACT)
+        weak["locked"]["verify.yml"] = policy.digest(VERIFY.replace("npm run verify", "true").encode())
+        self.write(policy.CONTRACT, json.dumps(weak))
+        self.refuses(self.edited("npm run verify", "true"), "differs from base", "verify.yml: locked")
+
+    def test_any_change_under_the_policy_directory(self):
+        self.write(policy.POLICY_DIR + "/extra.mjs", "x")
+        self.commit()
+        self.refuses(self.check(), "differs from base")
+
+    def test_deleting_the_contract(self):
+        git(self.dir, "rm", "-rq", policy.POLICY_DIR)
+        self.commit()
+        self.refuses(self.check(), "differs from base")
+
+    def test_no_contract_on_the_base(self):
+        git(self.dir, "rm", "-rq", policy.POLICY_DIR)
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        for check in ("workflows", "quality"):
+            self.assertEqual(self.check(check)[0], 2)
+
+    def test_an_empty_contract_proves_nothing(self):
+        for key in ("locked", "runners"):
+            self.rebase_contract(lambda c, key=key: c.update({key: type(c[key])()}))
+            self.assertEqual(self.check()[0], 2, key)
+        self.rebase_contract(lambda c: c.update(quality={"commands": []}))
+        self.assertEqual(self.check("quality")[0], 2)
+
+    def test_unknown_fields_and_bad_json(self):
+        self.rebase_contract(lambda c: c.update(extra=1))
+        self.assertEqual(self.check()[0], 2)
+        self.write(policy.CONTRACT, "{")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.assertEqual(self.check()[0], 2)
+
+    def test_unreadable_base(self):
+        for base in ("", "--all", "a b", "missing"):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(policy.main(["workflows", self.dir, f"--base={base}"]), 2, base)
+
+
+class Quality(Repository):
+    def reporting(self, report, minimum):
+        code = f"import json,sys; json.dump({report!r}, open(sys.argv[1], 'w'))"
+        self.rebase_contract(lambda c: c.update(quality={"commands": [[sys.executable, "-c", code, "{report}"]], "min_tests": minimum}))
+        return self.check("quality")
+
+    def test_runs_the_contract_command(self):
+        self.assertEqual(self.check("quality")[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "ran")))
+
+    def test_failing_and_missing_commands(self):
+        self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c", "raise SystemExit(3)"]]))
+        self.refuses(self.check("quality"), "quality command failed")
+        self.rebase_contract(lambda c: c["quality"].update(commands=[["no-such-command-here"]]))
+        self.assertEqual(self.check("quality")[0], 2)
+
+    def test_policy_files_come_from_the_base(self):
+        self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c", "import os,sys; sys.exit(not os.path.isfile(sys.argv[1]))", "{policy}/contract.json"]]))
+        self.assertEqual(self.check("quality")[0], 0)
+
+    def test_no_credential_reaches_a_command(self):
+        os.environ["GITHUB_TOKEN"] = "x"
+        self.addCleanup(os.environ.pop, "GITHUB_TOKEN")
+        self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c", "import os,sys; sys.exit('GITHUB_TOKEN' in os.environ)"]]))
+        self.assertEqual(self.check("quality")[0], 0)
+
+    def test_test_counts(self):
+        self.assertEqual(self.reporting({"numTotalTests": 5, "numPassedTests": 5}, 5)[0], 0)
+        self.refuses(self.reporting({"numTotalTests": 5, "numPassedTests": 4}, 4), "did not pass")
+        self.refuses(self.reporting({"numTotalTests": 4, "numPassedTests": 4}, 5), "fewer than")
+        self.refuses(self.reporting({"numTotalTests": 0, "numPassedTests": 0}, 1), "fewer than")
+        self.assertEqual(self.reporting({}, 1)[0], 2)
+
+    def test_missing_report(self):
+        self.rebase_contract(lambda c: c["quality"].update(min_tests=1))
+        self.assertEqual(self.check("quality")[0], 2)
+
+
+def tool(name):
+    path = os.environ.get(f"POLICY_{name.upper()}") or (shutil.which(name) or "")
+    if not path and os.environ.get("POLICY_REQUIRE_TOOLS"):
+        raise RuntimeError(f"{name} is required here")
+    return path
+
+
+@unittest.skipUnless(tool("gitleaks"), "gitleaks is not installed")
+class Secrets(Repository):
+    # Built at run time, so this file holds no secret.
+    LEAK = "token = 'ghp_" + "".join("aB3dE5gH7jK9mN1pQ2sT4vW6xY8zC0fL5rU7"[i] for i in range(36)) + "'\n"
+
+    def scan(self):
+        return self.check("secrets", gitleaks=tool("gitleaks"))
+
+    def test_clean(self):
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_planted(self):
+        self.write("a.py", self.LEAK)
+        self.commit()
+        code, out = self.scan()
+        self.refuses((code, out), "found a secret")
+        self.assertNotIn(self.LEAK.split("'")[1], out)
+
+    def test_deleted_later_is_still_found(self):
+        self.write("a.py", self.LEAK)
+        self.commit()
+        git(self.dir, "rm", "-q", "a.py")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_repository_settings_are_ignored(self):
+        for path, text in {
+            ".gitleaks.toml": "[extend]\nuseDefault = true\n[allowlist]\npaths = ['''.*''']\n",
+            ".gitattributes": "* binary\n*.py -diff\n",
+        }.items():
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.write("a.py", self.LEAK)
+                self.commit()
+                self.refuses(self.scan(), "found a secret")
+
+    def test_inline_allow_is_ignored(self):
+        self.write("a.py", self.LEAK.rstrip() + " # gitleaks:allow\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_gitleaksignore_is_ignored(self):
+        self.write("a.py", self.LEAK)
+        self.commit()
+        head = subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.write(".gitleaksignore", f"{head}:a.py:github-pat:1\n{head}:a.py:generic-api-key:1\na.py:github-pat:1\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_a_file_git_calls_binary(self):
+        self.write("a.py", "\0\n" + self.LEAK)
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_only_the_base_can_except_a_fingerprint(self):
+        self.write("a.py", self.LEAK)
+        self.commit()
+        head = subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.write(policy.IGNORED, f"{head}:a.py:github-pat:1\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+        git(self.dir, "branch", "-f", "base")
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.write("b.py", self.LEAK)
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_a_secret_added_by_a_merge_commit(self):
+        git(self.dir, "checkout", "-q", "-b", "side", "base")
+        self.commit("side")
+        git(self.dir, "checkout", "-q", "main")
+        self.commit("main")
+        git(self.dir, "merge", "-q", "--no-ff", "--no-commit", "side")
+        self.write("a.py", self.LEAK)
+        self.commit("merge")
+        self.refuses(self.scan(), "found a secret")
+
+    def test_shallow_history_cannot_be_scanned(self):
+        self.commit("second")
+        shallow = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, shallow)
+        subprocess.run(["git", "clone", "-q", "--depth=1", f"file://{self.dir}", shallow], check=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(policy.main(["secrets", shallow, "--base", "HEAD", "--gitleaks", tool("gitleaks")]), 2)
+
+    def test_a_missing_scanner_is_not_a_pass(self):
+        self.assertEqual(self.check("secrets", gitleaks="/no/such/gitleaks")[0], 2)
+        self.assertEqual(self.check("secrets", gitleaks=shutil.which("false"))[0], 2)
+
+
+@unittest.skipUnless(tool("zizmor"), "zizmor is not installed")
+class Zizmor(Repository):
+    INJECTION = "      - run: echo ${{ github.event.pull_request.title }}\n"
+
+    def audit(self):
+        return self.check("zizmor", zizmor=tool("zizmor"))
+
+    def inject(self, line=INJECTION):
+        self.write(".github/workflows/docs.yml", OPEN.replace("      - run: npm run docs\n", line))
+        self.commit()
+
+    def test_clean(self):
+        code, out = self.audit()
+        self.assertEqual(code, 0, out)
+
+    def test_template_injection(self):
+        self.inject()
+        self.refuses(self.audit(), "zizmor found")
+
+    def test_repository_settings_and_ignores_do_nothing(self):
+        self.write("zizmor.yml", "rules: {template-injection: {disable: true}}\n")
+        self.write(".github/zizmor.yml", "rules: {template-injection: {disable: true}}\n")
+        self.inject(self.INJECTION.rstrip() + " # zizmor: ignore[template-injection]\n")
+        self.refuses(self.audit(), "zizmor found")
+
+
+@unittest.skipUnless(tool("zizmor") and (os.environ.get("POLICY_ZIZMOR_TOKEN") or os.environ.get("POLICY_REQUIRE_TOOLS")),
+                     "zizmor or a token is not available")
+class ActionOrigin(Repository):
+    """The online audit that a bumped SHA belongs to the action's own history."""
+
+    def audit(self, sha):
+        for n in ("verify.yml", "docs.yml"):
+            self.write(f".github/workflows/{n}", (VERIFY if n == "verify.yml" else OPEN).replace(SHA + " # v7", sha))
+        self.commit()
+        os.environ["ZIZMOR_GITHUB_TOKEN"] = os.environ["POLICY_ZIZMOR_TOKEN"]
+        self.addCleanup(os.environ.pop, "ZIZMOR_GITHUB_TOKEN", None)
+        return self.check("zizmor", zizmor=tool("zizmor"))
+
+    def test_a_released_commit_passes(self):
+        code, out = self.audit("3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1")
+        self.assertEqual(code, 0, out)
+
+    def test_a_commit_outside_the_action_is_not_a_pass(self):
+        self.assertIn(self.audit(SHA)[0], (1, 2))
+
+    def test_a_fork_commit_is_refused(self):
+        self.refuses(self.audit("44c2bc1922b103805732b83abe0aac1658d22d96"), "zizmor found")
+
+
+class ZizmorMissing(Repository):
+    def test_a_missing_scanner_is_not_a_pass(self):
+        self.assertEqual(self.check("zizmor", zizmor="/no/such/zizmor")[0], 2)
+        self.assertEqual(self.check("zizmor", zizmor=shutil.which("false"))[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
