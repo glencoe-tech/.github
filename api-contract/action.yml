@@ -67,7 +67,7 @@ runs:
         update-environment: false
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        node-version: "22"
+        node-version: "26"
         # No cache: the toolchain installs from its own lockfile, and a cache keyed on the
         # caller's files is not something this action should restore.
         package-manager-cache: false
