@@ -8,6 +8,12 @@
       "docs": ["README.md", "ENGINEERING-QUALITY-STANDARD.md", "CONTRIBUTING.md"]
     },
     {
+      "id": "policy-check",
+      "critical": true,
+      "paths": [".github/workflows/policy.yml", "policy/policy.py", "policy/gitleaks.toml", "policy/install-tools.sh"],
+      "docs": ["policy/README.md"]
+    },
+    {
       "id": "docs-standard-check",
       "paths": ["docs-standard/action.yml", "docs-standard/docs_standard.py"],
       "docs": ["docs-standard/README.md"]
