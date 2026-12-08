@@ -2,16 +2,21 @@
 
 The security and quality policy a repository's `main` is protected by. GitHub runs
 [`policy.yml`](../.github/workflows/policy.yml) as an organization ruleset's **required workflow**,
-pinned by commit SHA, so a pull request cannot change, skip or replace it. Merging here changes
-nothing anywhere until a ruleset's pin moves, which is a reviewed change in the Terraform that owns it.
+at the revision the ruleset names, so a pull request cannot change, skip or replace it. Every job
+refuses a revision that is not on this repository's `main`. Merging here changes nothing anywhere
+until the ruleset's reference moves, which is a reviewed change in the Terraform that owns it.
+
+The reference is a commit SHA only if GitHub accepts one there (the Terraform provider has no `sha`
+field). Otherwise it is a tag that no one may move or delete, and the daily drift check compares the
+revision recent runs used with the declared one.
 
 Status: GECI-001 pilot. No ruleset requires it yet.
 
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
-| `policy security` | Never | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding |
+| `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
-| `policy gate` | Never | anything but success from both. A skipped or cancelled job is not success |
+| `policy gate` | Never (GitHub-hosted) | anything but success from both. A skipped or cancelled job is not success |
 
 Exit code 2 means the policy could not check something. It fails the job like a refusal does.
 
@@ -49,8 +54,18 @@ inline ignores) have no effect.
 
 ## What it does not prove
 
-- A determined author can make a test pass without proving anything, and code in a pull request can
-  forge its own `policy quality` result. `policy security` cannot be forged that way. A person still reviews.
+- `policy quality` runs the pull request's own code and tools, so it can be weakened without touching
+  the contract: the repository's `tsconfig.json` decides what is type-checked, `/* v8 ignore */`
+  comments and code outside the coverage paths escape coverage, the lockfile chooses the binaries,
+  and the code can forge its own result. `policy security` runs on separate hosted machines and
+  never runs that code.
+- **Nothing here proves a person reviewed a change.** The merge ruleset controls who may merge;
+  with one engineer, review is that person's practice, not an enforced rule.
+- A locked release workflow still runs code the pull request controls (its scripts, configs and
+  dependencies) with the production credentials once merged. Only the merge control stands between
+  them.
+- An action SHA change in a locked workflow is accepted when zizmor's online audit finds the commit
+  in the action's own history. That excludes fork commits, not old or vulnerable releases.
 - gitleaks finds leaks made by accident, not hidden ones: its default rules skip lock files, images and
   some other paths, and it does not read UTF-16, encrypted or archived content, or submodules.
 - It checks what would merge. A branch's own workflow runs before any merge, so a credential must also

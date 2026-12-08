@@ -1,12 +1,15 @@
 name: policy
 
 # The security and quality policy (policy/README.md), run as an organization ruleset's required
-# workflow, pinned by commit SHA. GitHub then runs this file, not the pull request's copy of anything.
+# workflow. GitHub then runs this file at the revision the ruleset names, not the pull request's copy.
+# Every job refuses a revision that is not on this repository's protected `main`.
 # Repositories in organizations without rulesets call it instead, pinned by SHA.
 #
-# No job holds a secret or write permission. `security` never executes the repository's code.
-# `quality` does, so it trusts nothing that code could have changed: its contract and commands come
-# from the protected base branch. `gate` fails unless both ran and succeeded.
+# No job holds a secret or write permission. `security` and `gate` never execute the repository's
+# code and run on fresh GitHub-hosted machines, so code from another job cannot reach them. `quality`
+# runs the repository's code, so it trusts nothing that code could change: its contract and commands
+# come from the protected base branch. `gate` fails unless both ran and succeeded.
+# No concurrency group: another workflow joining it could cancel these runs.
 
 on:
   pull_request:
@@ -15,16 +18,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: policy-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   security:
     name: policy security
     # This repository is public and tests the policy in policy-selftest.yml, on hosted runners.
     if: github.repository != 'glencoe-tech/.github'
-    runs-on: forge-ci-k8s
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: the policy is the pinned one
@@ -38,7 +37,10 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: policy-source
+          fetch-depth: 0
           persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
@@ -83,7 +85,10 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: policy-source
+          fetch-depth: 0
           persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source
@@ -93,8 +98,11 @@ jobs:
         with:
           python-version: "3.15"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        # Only for a repository that declares a Node version; other stacks bring their own tools.
+        if: hashFiles('source/.nvmrc') != ''
         with:
           node-version-file: source/.nvmrc
+          package-manager-cache: false
       - run: |
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
       - name: the contract's quality commands
@@ -106,7 +114,7 @@ jobs:
     name: policy gate
     if: ${{ always() && github.repository != 'glencoe-tech/.github' }}
     needs: [security, quality]
-    runs-on: forge-ci-k8s
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: both ran and succeeded
