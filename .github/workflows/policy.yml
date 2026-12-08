@@ -2,7 +2,8 @@ name: policy
 
 # The security and quality policy (policy/README.md), run as an organization ruleset's required
 # workflow. GitHub then runs this file at the revision the ruleset names, not the pull request's copy.
-# Every job refuses a revision that is not on this repository's protected `main`.
+# Every job refuses a revision that is not on this repository's `main`: a guard against a mistaken
+# reference only. The ruleset's immovable reference is the control (policy/README.md).
 # Repositories in organizations without rulesets call it instead, pinned by SHA.
 #
 # No job holds a secret or write permission. `security` and `gate` never execute the repository's

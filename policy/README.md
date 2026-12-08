@@ -2,13 +2,16 @@
 
 The security and quality policy a repository's `main` is protected by. GitHub runs
 [`policy.yml`](../.github/workflows/policy.yml) as an organization ruleset's **required workflow**,
-at the revision the ruleset names, so a pull request cannot change, skip or replace it. Every job
-refuses a revision that is not on this repository's `main`. Merging here changes nothing anywhere
-until the ruleset's reference moves, which is a reviewed change in the Terraform that owns it.
+at the revision the ruleset names, so a pull request cannot change, skip or replace it. Merging
+here changes nothing anywhere until the ruleset's reference moves, which is a reviewed change in the
+Terraform that owns it.
 
-The reference is a commit SHA only if GitHub accepts one there (the Terraform provider has no `sha`
-field). Otherwise it is a tag that no one may move or delete, and the daily drift check compares the
-revision recent runs used with the declared one.
+**The ruleset's reference is the control.** It is a commit SHA only if GitHub accepts one there (the
+Terraform provider has no `sha` field; stage 1 test N9). Otherwise it is a `policy-v*` tag that no
+one may move or delete, and the daily drift check compares the revision recent runs used with the
+declared one. Each job also refuses a revision that is not on this repository's `main`: that catches
+a mistaken reference, not a deliberate one, because a revision without the check skips it, and an
+older revision on `main` passes it.
 
 Status: GECI-001 pilot. No ruleset requires it yet.
 
