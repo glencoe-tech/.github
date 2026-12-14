@@ -25,9 +25,9 @@ permissions:
 jobs:
   api-contract:
     name: api-contract (${{ matrix.check }})
-    # A private repository runs on the CI appliance (EQS §1 rule 12). A public repository, or one
-    # that accepts pull requests from forks, uses ubuntu-latest instead.
-    runs-on: [self-hosted, avenra-ci]
+    # A private repository runs on its organization's runner lane (EQS §1 rule 12). A public
+    # repository, or one that accepts pull requests from forks, uses ubuntu-latest instead.
+    runs-on: forge-ci-k8s
     timeout-minutes: 15
     strategy:
       fail-fast: false
