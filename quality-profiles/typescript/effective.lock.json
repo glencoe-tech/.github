@@ -92,6 +92,24 @@
         }
       ]
     },
+    "type-coverage": {
+      "argv": [
+        "--listFilesOnly",
+        "-p",
+        "."
+      ],
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts"
+      ],
+      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig",
+      "parser": "tsc-coverage",
+      "project": "tsconfig.json",
+      "rule": "not-type-checked",
+      "tool": "tsc"
+    },
     "types": {
       "argv": [
         "--noEmit",
@@ -152,13 +170,13 @@
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "706766b2c46fd14143900ad179e3eba7c94780730ada01ebfbb62be9c501e41e",
+    "eslint.config.mjs": "e7e57da177e79ca518414712ac791aee8257c38a9391835ad217676f3d8a5c92",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "fa7a638649bb784fe91cff2fda12b15be8b398b892cbe9fd614204d76775d77e",
+    "profile.json": "4e23731f9a2a7aeddc3bafdac2651f93f42c4d0f62bd8ebf248fa53a820b5df1",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "a6da2e3159678cace0971fac84ee329e709abdb5d064a6e06d016098c6736791",
+  "digest": "d1bbb73aec1cec493eb9a04113d6c197a155c91480ec3beebec9b1a66a1be044",
   "effective_sources": [
     {
       "argv": [
@@ -271,8 +289,10 @@
     "eslint:react-hooks/rules-of-hooks",
     "eslint:simple-import-sort/imports",
     "gecq:focused-test",
+    "gecq:not-type-checked",
     "gecq:suppression-eslint-disable",
     "gecq:suppression-prettier-ignore",
+    "gecq:suppression-ts-ignore",
     "gecq:unconditional-skip",
     "prettier:format",
     "tsc:TS2322",
@@ -5172,37 +5192,19 @@
       "ecmaFeatures": {
         "jsx": true
       },
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:test:linterOptions": {
       "reportUnusedDisableDirectives": 2
     },
     "eslint:test:parserOptions": {
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:ts:linterOptions": {
       "reportUnusedDisableDirectives": 2
     },
     "eslint:ts:parserOptions": {
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:tsx:linterOptions": {
       "reportUnusedDisableDirectives": 2
@@ -5211,13 +5213,7 @@
       "ecmaFeatures": {
         "jsx": true
       },
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "prettierignore": [
       "node_modules",

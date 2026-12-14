@@ -94,11 +94,14 @@ toolchain/               the pinned image every tool is qualified in
   and its fixture together and `classify` reports both.
 - **Maintainability ceilings, not targets.** Cyclomatic complexity 20, parameters 8, nesting 5 and 60
   statements per function (Python and TypeScript); in Go, cyclomatic 20, cognitive 30, nested-`if` complexity 8
-  and 60 statements per function. Python nesting is checked by the profile itself (`gecq:nesting-depth`,
-  counted as pylint's too-many-nested-blocks): ruff has it only as a preview rule, and preview also changes
-  stable rules (it stops `BLE001` firing on a handler that logs `exc_info`), so preview stays off. TypeScript
-  reports unreachable code (`--allowUnreachableCode false`). The TypeScript ceilings do not apply to
-  `.astro` files. The level at
+  and 60 statements per function. Python nesting is checked by the profile itself (`gecq:nesting-depth`):
+  ruff has it only as a preview rule (PLR1702), and preview also changes stable rules (it stops `BLE001`
+  firing on a handler that logs `exc_info`), so preview stays off. Every block deeper than 5 is its own
+  finding, so a new deep block is new even in a function that already has one. It counts as PLR1702 does
+  (an `elif` adds no level; blocks around a nested `def` count inside it; a class body adds none) except
+  that `match` adds a level and module-level code is checked, both stricter. TypeScript reports
+  unreachable code (`--allowUnreachableCode false`), and every TypeScript file the type check does not
+  reach (`gecq:not-type-checked`, below). The TypeScript ceilings do not apply to `.astro` files. The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
 
 ## Findings and the ratchet
@@ -195,8 +198,11 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
 
 - `tsc` checks the root `tsconfig.json` project, or, when there is none, every tracked `tsconfig.json`
   (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
-  its own directory, with findings named from the repository root. A file left out of every project is
-  linted but not type-checked, and nothing reports that yet.
+  its own directory, with findings named from the repository root. A file none of those projects
+  checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
+  directory with no TypeScript of its own, or under a solution-style tsconfig (`"files": []` with
+  `references`, which `tsc -p` does not follow). Narrowing a tsconfig therefore produces new findings
+  instead of hiding type errors.
 - Type-aware ESLint reads the repository's `tsconfig.json`; in a non-strict project several
   type-aware rules report that strict null checks are off.
 - Astro files are linted but not formatted (no Prettier plugin is installed for them).

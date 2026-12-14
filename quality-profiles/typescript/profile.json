@@ -156,6 +156,25 @@
       "per_project": "tsconfig.json"
     },
     {
+      "id": "type-coverage",
+      "tool": "tsc",
+      "parser": "tsc-coverage",
+      "argv": [
+        "--listFilesOnly",
+        "-p",
+        "."
+      ],
+      "project": "tsconfig.json",
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts"
+      ],
+      "rule": "not-type-checked",
+      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig"
+    },
+    {
       "id": "suppressions",
       "parser": "scan",
       "rules": [
@@ -376,6 +395,14 @@
     {
       "rule": "tsc:TS2322",
       "fixture": "monorepo"
+    },
+    {
+      "rule": "gecq:not-type-checked",
+      "fixture": "outside-project"
+    },
+    {
+      "rule": "gecq:suppression-ts-ignore",
+      "fixture": "type-error-suppressed"
     }
   ],
   "overlays": [

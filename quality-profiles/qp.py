@@ -200,22 +200,26 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     if check["parser"] == "python-nesting":
         return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
+    if check["parser"] == "tsc-coverage":
+        return _tsc_coverage(profile, check, directory, selected, env)
     if check.get("per_project"):
         # A tool that checks one project at a time (tsc -p .): the repository's root project when it has one,
         # otherwise every tracked project file that holds a selected file (a monorepo's packages), each run
         # from its own directory and reported with paths from the repository root.
+        # A file two projects both check (a sibling import) is reported once: a finding is dropped only
+        # when an earlier project already reported it, never within one project's own report. A file
+        # no project checks is the `tsc-coverage` check's finding.
         found: list[dict[str, Any]] = []
-        seen: set[tuple[Any, ...]] = set()
+        earlier: set[tuple[Any, ...]] = set()
         for sub in _project_dirs(directory, check["per_project"], selected):
             inner = {key: value for key, value in check.items() if key != "per_project"}
             prefix = f"{sub}/" if sub else ""
-            for item in run_check(profile, inner, directory / sub if sub else directory,
-                                  [path.removeprefix(prefix) for path in selected if path.startswith(prefix)], env,
-                                  report_root=directory):
-                key = (item["path"], item["line"], item["rule"], item["message"])
-                if key not in seen:
-                    seen.add(key)
-                    found.append(item)
+            items = run_check(profile, inner, directory / sub if sub else directory,
+                              [path.removeprefix(prefix) for path in selected if path.startswith(prefix)], env,
+                              report_root=directory)
+            keys = [(item["path"], item["line"], item["rule"], item["message"]) for item in items]
+            found.extend(item for item, key in zip(items, keys) if key not in earlier)
+            earlier.update(keys)
         return found
     argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
     # A tool that caches results by content can answer with what it found in another directory.
@@ -258,6 +262,39 @@ def _project_dirs(directory: Path, name: str, selected: Sequence[str]) -> list[s
                    if Path(path).name == name and "node_modules" not in Path(path).parts})
     used = [sub for sub in dirs if any(path.startswith(f"{sub}/") for path in selected)]
     return used or [""]
+
+
+def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                  env: Mapping[str, str] | None) -> list[dict[str, Any]]:
+    """Every selected file must be one the type check actually checks. The projects are the ones the
+    `types` check runs (`_project_dirs`), and each lists its files with the check's own argv
+    (`tsc --listFilesOnly -p .`), which follows `files`, `include`, `exclude` and imports.
+
+    A file in none of them is a finding: outside every package, excluded, in a directory whose
+    tsconfig holds no file of its own, or under a solution-style tsconfig (`"files": []` with
+    `references`, which `tsc -p` does not follow). Narrowing a tsconfig therefore produces new
+    findings; it cannot move type errors out of sight."""
+    root = directory.resolve()
+    covered: set[str] = set()
+    for sub in _project_dirs(directory, check["project"], files):
+        argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile)
+        done = subprocess.run(argv, cwd=directory / sub if sub else directory, capture_output=True, text=True,
+                              check=False, env=env)
+        if done.returncode != 0:
+            raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} could not list the files of "
+                               f"{sub or '.'}: {(done.stdout + done.stderr).strip()[:300]}")
+        for line in done.stdout.splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            if not Path(text).is_absolute():
+                raise QualityError(f"{profile['name']}/{check['id']}: unexpected output from {check['tool']}: {text[:160]}")
+            try:
+                covered.add(Path(text).resolve().relative_to(root).as_posix())
+            except ValueError:
+                continue  # the standard library and packages outside the repository
+    return [{**_finding(check["rule"], path, 1, None, check["message"]), "rule": f"gecq:{check['rule']}",
+             "check": check["id"]} for path in files if path not in covered]
 
 
 def _relative(path: str, directory: Path) -> str:
@@ -424,38 +461,45 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
 
 
 _BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)
-_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
 def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
-    """Nested blocks in one function or at module level, counted as pylint's too-many-nested-blocks
-    (ruff PLR1702) counts them: if, for, while, with, try and match each add a level; an elif does not;
-    a nested function or class starts again at 0. One finding per scope, at its deepest block, when the
-    depth exceeds `max_depth`. A file Python cannot parse is left to the linter, which reports it."""
+    """Every block nested deeper than `max_depth` is a finding of its own, at its line, so a new deep
+    block is a new finding even in a function that already has one.
+
+    Counting: if, for, while, with, try and match each add a level; an elif (an `if` alone in its
+    parent's else, in the parent's column) does not. A `def` or `class` adds no level and does not
+    reset the count: blocks around a nested function count inside it, as in ruff's PLR1702. Two
+    differences from PLR1702, both stricter: `match` adds a level, and module-level code is checked.
+    A file Python cannot parse is left to the linter, which reports it."""
     limit = int(check["max_depth"])
     out: list[dict[str, Any]] = []
 
-    def deepest(nodes: Iterable[ast.AST], depth: int) -> tuple[int, int]:
-        best = (depth, 0)
+    def visit(nodes: Iterable[ast.AST], depth: int, scope: str, path: str) -> None:
         for node in nodes:
-            if isinstance(node, _SCOPES):
+            if isinstance(node, _DEFINITIONS):
+                visit(node.body, depth, node.name, path)
                 continue
-            if isinstance(node, _BLOCKS):
-                level = depth + 1
-                best = max(best, (level, node.lineno))
-                children: list[ast.AST] = [*getattr(node, "body", []), *getattr(node, "finalbody", [])]
-                for handler in getattr(node, "handlers", []):
-                    children.extend(handler.body)
-                for case in getattr(node, "cases", []):
-                    children.extend(case.body)
-                orelse = getattr(node, "orelse", [])
-                if (isinstance(node, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
-                        and orelse[0].col_offset == node.col_offset):
-                    best = max(best, deepest(orelse, depth))  # elif (same column as its if): the same level
-                else:
-                    children.extend(orelse)
-                best = max(best, deepest(children, level))
-        return best
+            if not isinstance(node, _BLOCKS):
+                continue
+            level = depth + 1
+            if level > limit:
+                out.append({**_finding("nesting-depth", path, node.lineno, None,
+                                       f"a block in {scope} is nested {level} deep; the ceiling is {limit}"),
+                            "rule": "gecq:nesting-depth", "check": check["id"]})
+            children: list[ast.AST] = [*getattr(node, "body", []), *getattr(node, "finalbody", [])]
+            for handler in getattr(node, "handlers", []):
+                children.extend(handler.body)
+            for case in getattr(node, "cases", []):
+                children.extend(case.body)
+            orelse = getattr(node, "orelse", [])
+            if (isinstance(node, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
+                    and orelse[0].col_offset == node.col_offset):
+                visit(orelse, depth, scope, path)  # elif (same column as its if): the same level
+            else:
+                children.extend(orelse)
+            visit(children, level, scope, path)
 
     for path in files:
         try:
@@ -464,14 +508,7 @@ def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[s
             continue
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
-        scopes: list[ast.AST] = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))]
-        for scope in scopes:
-            level, line = deepest(getattr(scope, "body", []), 0)
-            if level > limit:
-                name = getattr(scope, "name", "<module>")
-                out.append({**_finding("nesting-depth", path, line, None,
-                                       f"blocks in {name} are nested {level} deep; the ceiling is {limit}"),
-                            "rule": "gecq:nesting-depth", "check": check["id"]})
+        visit(tree.body, 0, "<module>", path)
     return out
 
 

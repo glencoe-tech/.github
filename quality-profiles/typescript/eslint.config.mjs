@@ -40,11 +40,13 @@ const config = [
   },
   {
     files: TS,
-    // Tool configuration files usually sit outside the project's `include`; they are linted with the
-    // default project instead of failing the run.
+    // Every TypeScript file is linted with the project that type-checks it. A file no tsconfig includes
+    // (often a tool's `*.config.ts`) cannot be linted with types and is `gecq:not-type-checked`; the fix
+    // is to include it. A default project for such files is not used: typescript-eslint refuses any file
+    // it covers that a tsconfig also includes, which turned a correctly included config into a fatal.
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ["*.config.ts", "*.config.mts", "*.config.cts"] },
+        projectService: true,
         // The project is the repository being checked (the working directory), not this profile.
         tsconfigRootDir: process.cwd(),
       },

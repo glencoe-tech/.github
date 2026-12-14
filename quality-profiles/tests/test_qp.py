@@ -272,7 +272,7 @@ class Projects(unittest.TestCase):
 
 
 class Nesting(unittest.TestCase):
-    """gecq:nesting-depth counts nested blocks as pylint's too-many-nested-blocks does, ceiling 5."""
+    """gecq:nesting-depth: every block nested deeper than 5 is a finding, counted as ruff's PLR1702 counts."""
 
     CHECK = {"id": "nesting", "parser": "python-nesting", "max_depth": 5}
 
@@ -317,12 +317,37 @@ class Nesting(unittest.TestCase):
         )
         self.assertEqual([f["line"] for f in self.depth_findings(source)], [10])
 
-    def test_a_nested_function_starts_again_and_is_judged_on_its_own(self) -> None:
-        inner = "\n".join("    " * 4 + line for line in self.nested(6).splitlines())
+    def test_a_nested_function_continues_the_count_of_the_blocks_around_it(self) -> None:
+        # Three blocks around `def f`, three inside it: the third inner `if` is level 6, as ruff counts it.
+        inner = "\n".join("    " * 4 + line for line in self.nested(3).splitlines())
         source = "def outer(x):\n    if x:\n        if x:\n            if x:\n" + inner + "\n"
         found = self.depth_findings(source)
-        self.assertEqual(len(found), 1)
-        self.assertIn("blocks in f", str(found[0]["message"]))
+        self.assertEqual([f["line"] for f in found], [8])
+        self.assertIn("a block in f is nested 6 deep", str(found[0]["message"]))
+
+    def test_a_class_body_adds_no_level(self) -> None:
+        method = "\n".join("    " + line for line in self.nested(5).splitlines())
+        self.assertEqual(self.depth_findings("class C:\n" + method + "\n"), [])
+
+    def test_every_block_over_the_ceiling_is_its_own_finding(self) -> None:
+        self.assertEqual([f["line"] for f in self.depth_findings(self.nested(7))], [7, 8])
+        two = self.nested(6) + "\n".join(line for line in self.nested(6).splitlines()[1:]) + "\n"
+        self.assertEqual([f["line"] for f in self.depth_findings(two)], [7, 14])
+
+    def test_a_new_deep_block_in_a_function_with_a_baselined_one_fails_the_ratchet(self) -> None:
+        old = self.nested(6)
+        new = old.replace("def f(x):\n", "def f(x):\n" + "".join(
+            "    " * (level + 1) + ("for item in x:" if level == 0 else "while item.ready:" if level == 1 else "if item:") + "\n"
+            for level in range(6)) + "    " * 7 + "item.flush()\n")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "m.py").write_text(old)
+            inventory = {"findings": qp.fingerprints(qp._python_nesting(self.CHECK, Path(directory), ["m.py"]), Path(directory))}
+            self.assertEqual(qp.ratchet(inventory["findings"], inventory)["result"], "PASS")
+            (Path(directory) / "m.py").write_text(new)
+            current = qp.fingerprints(qp._python_nesting(self.CHECK, Path(directory), ["m.py"]), Path(directory))
+            verdict = qp.ratchet(current, inventory)
+        self.assertEqual(verdict["result"], "FAIL")
+        self.assertEqual([f["line"] for f in verdict["new"]], [7])
 
     def test_a_file_python_cannot_parse_is_left_to_the_linter(self) -> None:
         self.assertEqual(self.depth_findings("def f(:\n"), [])
@@ -1218,6 +1243,77 @@ class LiveProfiles(unittest.TestCase):
             self.assertEqual(len(current), len(baseline))  # one fixed, one added: the total is unchanged
             verdict = qp.ratchet(current, inventory)
             self.assertEqual((verdict["result"], len(verdict["new"]), len(verdict["resolved"])), ("FAIL", 1, 1))
+
+
+@unittest.skipUnless(LIVE, "needs the pinned tsc from the toolchain image")
+class LiveTypeCoverage(unittest.TestCase):
+    """Every TypeScript file is either type-checked or reported as not type-checked (pinned tsc)."""
+
+    CONFIG = '{"compilerOptions": {"strict": true, "skipLibCheck": true, "noEmit": true, "types": []}, "include": ["src"]}\n'
+    BAD = 'export const n: number = "x";\n'
+    GOOD = "export const n = 1;\n"
+
+    def repo(self, directory: str, files: dict[str, str]) -> Path:
+        repo = Path(directory)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for path, text in files.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        return repo
+
+    def run_ids(self, repo: Path, ids: set[str]) -> list[tuple[str, str, int]]:
+        profile = qp.load_profile("typescript", ROOT)
+        files = qp.listing(repo)[0]
+        found = []
+        for check in profile["checks"]:
+            if check["id"] in ids:
+                found += qp.run_check(profile, check, repo, files)
+        return sorted((f["rule"], f["path"], f["line"]) for f in found)
+
+    def test_a_file_outside_every_package_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"packages/app/tsconfig.json": self.CONFIG, "packages/app/src/a.ts": self.GOOD,
+                                         "scripts/build.ts": self.BAD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}),
+                             [("gecq:not-type-checked", "scripts/build.ts", 1)])
+
+    def test_a_file_only_a_project_without_files_of_its_own_includes_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.CONFIG.replace('["src"]', '["../shared"]')
+            repo = self.repo(directory, {"config/tsconfig.json": config, "shared/s.ts": self.BAD,
+                                         "app/tsconfig.json": self.CONFIG, "app/src/a.ts": self.GOOD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}),
+                             [("gecq:not-type-checked", "shared/s.ts", 1)])
+
+    def test_a_solution_style_root_reports_every_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {
+                "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}]}\n',
+                "tsconfig.app.json": self.CONFIG.replace('"types": []', '"types": [], "composite": true'),
+                "src/a.ts": self.BAD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "src/a.ts", 1)])
+
+    def test_an_excluded_file_is_reported_and_an_imported_one_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.CONFIG.replace('"include": ["src"]', '"include": ["src"], "exclude": ["src/generated"]')
+            repo = self.repo(directory, {"tsconfig.json": config, "src/generated/g.ts": self.GOOD,
+                                         "src/a.ts": 'import { n } from "../lib/b";\nexport const m: number = n;\n',
+                                         "lib/b.ts": self.BAD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}),
+                             [("gecq:not-type-checked", "src/generated/g.ts", 1), ("tsc:TS2322", "lib/b.ts", 1)])
+
+    def test_a_project_tsc_cannot_read_stops_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": "{ not json\n", "src/a.ts": self.GOOD})
+            with self.assertRaisesRegex(qp.QualityError, "could not list the files"):
+                self.run_ids(repo, {"type-coverage"})
+
+    def test_two_identical_errors_on_one_line_are_both_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG,
+                                         "src/a.ts": 'export const a: number = "x", b: number = "x";\n'})
+            self.assertEqual(self.run_ids(repo, {"types"}), [("tsc:TS2322", "src/a.ts", 1)] * 2)
 
 
 class CommandLine(unittest.TestCase):
