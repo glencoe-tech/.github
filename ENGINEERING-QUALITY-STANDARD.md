@@ -47,8 +47,8 @@ lifecycle class.
    first, delete second.
 7. **Pull requests, not pushes.** Default branches are protected, and changes reach them by pull
    request with its checks passing; the only other route is the CTO's attributable override
-   (section 2), which is never recorded as a pass. Applies and deploys that change production run only from the
-   default branch, through a `production` environment that admits only that branch.
+   (section 2), which is never recorded as a pass. Applies and deploys that change production run
+   only from the default branch, through a `production` environment that admits only that branch.
 8. **Report honestly.** A merge is not a delivery; a plan is not an apply; absence of a finding is
    not proof. Claims about live systems carry evidence, in the states the Agent Operating Standard
    defines.
@@ -115,7 +115,8 @@ The contract of section 1 applies in every case. The class decides only what is 
 bypassed.
 
 Until its quality profiles are in force, a repository keeps the gates version 1.0.0 asked of its
-surface, whatever its class and whether or not the class is confirmed:
+surface, whatever its class and whether or not the class is confirmed. The surface is stated in
+the repository's README:
 
 - A product, service or application: build, type check or lint, and tests on every pull request;
   secret scanning; a pinned toolchain; production deploys authorized by the CTO.
@@ -128,7 +129,8 @@ it with a GitHub-hosted runner (rule 12).
 
 ## 4. Managed organizations
 
-The managed organizations are listed in the governance repository's policy. Landing in a managed
+The managed organizations are listed in the governance repository's policy (the file section 3
+names, added by governance pull request 152 and not merged yet). Landing in a managed
 organization is opting into this standard. What can be enforced differs by organization plan, and
 this standard does not describe a control as enforced where the platform cannot enforce it.
 
