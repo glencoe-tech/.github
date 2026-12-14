@@ -283,11 +283,55 @@ class Contract(Repository):
         self.refuses(self.check(), "in a pull request of its own", "src/app.ts")
 
     def test_a_contract_only_change_passes_and_is_flagged(self):
-        self.write(policy.CONTRACT, json.dumps(self.weakened()))
+        c = copy.deepcopy(CONTRACT)
+        c["locked"]["verify.yml"] = [CONTRACT["locked"]["verify.yml"], self.weakened()["locked"]["verify.yml"]]
+        self.write(policy.CONTRACT, json.dumps(c))
         self.commit()
         code, out = self.check()
         self.assertEqual(code, 0, out)
         self.assertIn("title=Contract change", out)
+
+    def test_a_contract_the_current_tree_fails_cannot_merge(self):
+        """Merged, it would refuse every later pull request, its own repair included."""
+        for name, change in {
+            "digest swapped instead of listed": lambda c: c.update(locked=self.weakened()["locked"]),
+            "runner typo": lambda c: c.update(runners=["lnae"]),
+        }.items():
+            c = copy.deepcopy(CONTRACT)
+            change(c)
+            self.write(policy.CONTRACT, json.dumps(c))
+            self.commit()
+            self.refuses(self.check(), "under the proposed contract")
+            git(self.dir, "reset", "-q", "--hard", "HEAD~1")
+
+    def test_a_contract_whose_commands_fail_cannot_merge(self):
+        c = copy.deepcopy(CONTRACT)
+        c["quality"]["commands"] = [[sys.executable, "-c", "raise SystemExit(1)"]]
+        self.write(policy.CONTRACT, json.dumps(c))
+        self.commit()
+        self.refuses(self.check("quality"), "under the proposed contract: quality command failed")
+
+    def test_a_contract_that_drops_a_file_its_commands_use_cannot_merge(self):
+        self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c",
+                             "import sys; open(sys.argv[1]).close()", "{policy}/helper.mjs"]]))
+        self.write(policy.POLICY_DIR + "/helper.mjs", "x")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.assertEqual(self.check("quality")[0], 0)
+        git(self.dir, "rm", "-q", policy.POLICY_DIR + "/helper.mjs")
+        self.commit()
+        self.refuses(self.check("quality"), "under the proposed contract")
+
+    def test_field_types_are_checked(self):
+        for broken in ({"runners": "lane"}, {"runners": [""]}, {"locked": []}, {"quality": {"commands": "npm test"}},
+                       {"quality": {"commands": [[]]}}, {"quality": {"commands": [["npm", 1]]}},
+                       {"quality": {"commands": [["true"]], "min_tests": "690"}},
+                       {"quality": {"commands": [["true"]], "min_tests": True}},
+                       {"quality": {"commands": [["true"]], "extra": 1}}):
+            self.write(policy.CONTRACT, json.dumps({**CONTRACT, **broken}))
+            self.commit()
+            self.refuses(self.check(), "proposed contract is not valid")
+            git(self.dir, "reset", "-q", "--hard", "HEAD~1")
 
     def test_the_contract_only_change_is_not_used_by_its_own_pull_request(self):
         self.write(policy.CONTRACT, json.dumps(self.weakened()))
@@ -470,13 +514,38 @@ class Secrets(Repository):
         head = subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         self.write(policy.IGNORED, f"{head}:a.py:github-pat:1\n")
         self.commit()
-        self.refuses(self.scan(), "found a secret")
+        self.refuses(self.scan(), "in a pull request of its own")
         git(self.dir, "branch", "-f", "base")
         code, out = self.scan()
         self.assertEqual(code, 0, out)
         self.write("b.py", self.LEAK)
         self.commit()
         self.refuses(self.scan(), "found a secret")
+
+    def test_a_contract_only_change_cannot_except_its_own_leak(self):
+        self.write(policy.POLICY_DIR + "/vitest.config.mjs", self.LEAK)
+        self.commit()
+        head = subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.write(policy.IGNORED, f"{head}:{policy.POLICY_DIR}/vitest.config.mjs:github-pat:1\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_after_a_squash_merge_a_contract_only_change_records_the_fingerprint(self):
+        # A finding already on the base, under a commit no fingerprint names (a squash merge's new commit).
+        self.write("a.py", self.LEAK)
+        self.commit("squashed")
+        squashed = subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        git(self.dir, "branch", "-f", "base")
+        self.refuses(self.scan(), "found a secret")  # every ordinary pull request now fails the full scan
+        self.write(policy.IGNORED, f"{squashed}:a.py:github-pat:1\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)  # the repair is an ordinary contract-only pull request
+        git(self.dir, "branch", "-f", "base")
+        self.write("c.py", "x = 1\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)  # and once merged, ordinary pull requests pass again
 
     def test_a_secret_added_by_a_merge_commit(self):
         git(self.dir, "checkout", "-q", "-b", "side", "base")

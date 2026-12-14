@@ -29,11 +29,16 @@ Each repository holds `.github/policy/contract.json`, read from its **protected 
 from the pull request.
 
 **Changing the contract is ordinary maintenance, not a bypass.** A pull request that changes only
-`.github/policy/` passes when the proposed contract is valid, and is flagged "Contract change" on the
-pull request. It is still checked by the base's contract, so it cannot loosen the rules it is checked
-by. Whoever may merge to the base (today the admin, through the merge ruleset) merges it, and it applies
-to every pull request after it. A pull request that changes `.github/policy/` together with anything
-else is refused.
+`.github/policy/` is flagged "Contract change" on the pull request and must pass under **both** the
+base's contract and the one it proposes. Under the base's, it cannot loosen the rules it is checked by.
+Under its own, it cannot leave a contract that every later pull request fails, its own repair included.
+Whoever may merge to the base (today the admin, through the merge ruleset) merges it, and it applies to
+every pull request after it. A pull request that changes `.github/policy/` together with anything else
+is refused.
+
+Its secret scan covers only its own commits, still with the base's exceptions. That is how a repository
+records a fingerprint for a finding already on its base: after a squash merge, the base holds a new
+commit that no fingerprint names, and every full scan refuses until a contract-only pull request adds one.
 
 To change a locked workflow: first a contract-only pull request lists the new digest beside the old one
 (`"verify.yml": ["<old>", "<new>"]`, from `policy.py lock`), then the workflow change, then optionally a

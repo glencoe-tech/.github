@@ -100,8 +100,21 @@ def load(source: str, ref: str) -> dict:
     expected = {"version", "locked", "runners", "quality"}
     if not isinstance(declared, dict) or set(declared) != expected or declared["version"] != 1:
         raise Unverifiable(f"{CONTRACT} on {ref} must have exactly {sorted(expected)}, version 1")
-    if not declared["locked"] or not declared["runners"] or not declared["quality"].get("commands"):
-        raise Unverifiable(f"{CONTRACT} on {ref} locks no workflow, or declares no runner or quality command: it would prove nothing")
+    where = f"{CONTRACT} on {ref}"
+    if not isinstance(declared["locked"], dict) or not declared["locked"]:
+        raise Unverifiable(f"{where}: `locked` must be a non-empty object: it would prove nothing")
+    runners = declared["runners"]
+    if not isinstance(runners, list) or not runners or not all(isinstance(r, str) and r for r in runners):
+        raise Unverifiable(f"{where}: `runners` must be a non-empty list of runner labels")
+    spec = declared["quality"]
+    if not isinstance(spec, dict) or not set(spec) <= {"commands", "min_tests"}:
+        raise Unverifiable(f"{where}: `quality` must be an object with `commands` and, optionally, `min_tests`")
+    commands = spec.get("commands")
+    if not isinstance(commands, list) or not commands or not all(
+            isinstance(c, list) and c and all(isinstance(a, str) and a for a in c) for c in commands):
+        raise Unverifiable(f"{where}: `quality.commands` must be a non-empty list of commands, each a non-empty list of strings")
+    if "min_tests" in spec and (type(spec["min_tests"]) is not int or spec["min_tests"] < 1):
+        raise Unverifiable(f"{where}: `quality.min_tests` must be a whole number of at least 1")
     for name, allowed in declared["locked"].items():
         digests = [allowed] if isinstance(allowed, str) else allowed
         if not isinstance(digests, list) or not digests or not all(isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in digests):
@@ -110,32 +123,38 @@ def load(source: str, ref: str) -> dict:
     return declared
 
 
-def contract(source: str, base: str) -> tuple[dict, list[str]]:
-    """The base branch's contract, and the refusals for how the change under test touches it.
+def changed_paths(source: str, base: str) -> tuple[str, list[str]]:
+    """The merge base, and the paths the change under test touches since it."""
+    merge_base = git(source, "merge-base", base, "HEAD")
+    return merge_base, [p for p in git(source, "diff", "--name-only", "--no-renames", "-z", merge_base, "HEAD").split("\0") if p]
 
-    The commit under test is always checked against the base's contract, never its own. A change to the
-    contract is an ordinary pull request of its own: nothing else may change with it, so a pull request
-    cannot loosen the rules it is itself checked by. Whoever may merge to the base merges it, and it applies
-    to the pull requests after it. The ruleset's bypass is for when the policy cannot run, not for this.
+
+def contract(source: str, base: str) -> tuple[dict, dict | None, list[str]]:
+    """The base's contract, the proposed one for a contract-only change (else None), and the refusals.
+
+    The commit under test is always checked against the base's contract. A change to the contract is an
+    ordinary pull request of its own: nothing else may change with it, so a pull request cannot loosen the
+    rules it is itself checked by. It must also pass under the contract it proposes, so it cannot leave
+    the repository with a contract every later pull request fails, its own repair included. Whoever may
+    merge to the base merges it. The ruleset's bypass is for when the policy cannot run, not for this.
     """
     declared = load(source, base)
-    changed = [p for p in git(source, "diff", "--name-only", "--no-renames", "-z",
-                                git(source, "merge-base", base, "HEAD"), "HEAD").split("\0") if p]
+    _, changed = changed_paths(source, base)
     own = [p for p in changed if p.startswith(POLICY_DIR + "/")]
     if not own:
-        return declared, []
+        return declared, None, []
     if len(own) != len(changed):
         others = sorted(set(changed) - set(own))
-        return declared, [f"{POLICY_DIR}/ changes together with {len(others)} other file(s), {', '.join(others[:3])}"
-                          f"{' …' if len(others) > 3 else ''}: change the contract in a pull request of its own, "
-                          "merged before the change it allows"]
+        return declared, None, [f"{POLICY_DIR}/ changes together with {len(others)} other file(s), {', '.join(others[:3])}"
+                                f"{' …' if len(others) > 3 else ''}: change the contract in a pull request of its own, "
+                                "merged before the change it allows"]
     try:
-        load(source, "HEAD")
+        proposed = load(source, "HEAD")
     except Unverifiable as e:
-        return declared, [f"the proposed contract is not valid, and every later pull request would fail on it: {e}"]
+        return declared, None, [f"the proposed contract is not valid, and every later pull request would fail on it: {e}"]
     print(f"::warning title=Contract change::this pull request changes only {POLICY_DIR}/ ({', '.join(own)}). "
           "Merging it changes the rules every later pull request is checked against. Read the diff before merging.")
-    return declared, []
+    return declared, proposed, []
 
 
 # --- workflows -----------------------------------------------------------------------------------
@@ -256,10 +275,8 @@ def workflow_files(source: str) -> dict[str, bytes]:
     return files
 
 
-def check_workflows(source: str, base: str) -> list[str]:
-    declared, out = contract(source, base)
-    files = workflow_files(source)
-    out += [f"{WORKFLOWS}/{n} is locked and missing" for n in sorted(set(declared["locked"]) - set(files))]
+def workflows_under(declared: dict, files: dict[str, bytes]) -> list[str]:
+    out = [f"{WORKFLOWS}/{n} is locked and missing" for n in sorted(set(declared["locked"]) - set(files))]
     for n, content in sorted(files.items()):
         try:
             if n in declared["locked"]:
@@ -270,6 +287,15 @@ def check_workflows(source: str, base: str) -> list[str]:
         except (Unverifiable, UnicodeDecodeError) as e:
             found = [str(e)]
         out += [f"{WORKFLOWS}/{n}: {m}" for m in found]
+    return out
+
+
+def check_workflows(source: str, base: str) -> list[str]:
+    declared, proposed, out = contract(source, base)
+    files = workflow_files(source)
+    out += workflows_under(declared, files)
+    if proposed is not None:
+        out += [f"under the proposed contract: {m}" for m in workflows_under(proposed, files)]
     return out
 
 
@@ -301,9 +327,15 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
         with open(ignored, "w", encoding="utf-8") as f:
             if git(source, "ls-tree", base, IGNORED):
                 f.write(git(source, "show", f"{base}:{IGNORED}") + "\n")
+        # A contract-only change scans only its own commits: it is how a repository records a fingerprint
+        # for a finding already on the base (after a squash merge, say), which a full scan would refuse first.
+        _, proposed, refused = contract(source, base)
+        if refused:
+            return refused
+        scope = f"{changed_paths(source, base)[0]}..refs/heads/scan" if proposed is not None else "--full-history refs/heads/scan"
         code = run([gitleaks, "git", bare, "--gitleaks-ignore-path", ignored, "--config", os.path.join(HERE, "gitleaks.toml"), "--redact=100", "--no-banner",
                     "--no-color", "--verbose", "--ignore-gitleaks-allow", "--exit-code", "9",
-                    "--log-opts=--text --remerge-diff --full-history refs/heads/scan"], scratch, env)
+                    f"--log-opts=--text --remerge-diff {scope}"], scratch, env)
     if code not in (0, 9):
         raise Unverifiable(f"gitleaks exited {code}")
     return ["gitleaks found a secret in the history"] if code else []
@@ -333,13 +365,21 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
 
 # --- quality -------------------------------------------------------------------------------------
 def quality(source: str, base: str) -> list[str]:
-    declared, out = contract(source, base)
+    declared, proposed, out = contract(source, base)
     if out:
         return out
-    spec = declared["quality"]
+    out = quality_under(source, base, declared)
+    if proposed is not None and not out:
+        out = [f"under the proposed contract: {m}" for m in quality_under(source, "HEAD", proposed)]
+    return out
+
+
+def quality_under(source: str, ref: str, declared: dict) -> list[str]:
+    """Runs the contract's commands, with `{policy}` the `.github/policy/` committed at `ref`."""
+    spec, out = declared["quality"], []
     with tempfile.TemporaryDirectory() as scratch:
         tar = os.path.join(scratch, "policy.tar")
-        git(source, "archive", "--format=tar", "-o", tar, base, POLICY_DIR)
+        git(source, "archive", "--format=tar", "-o", tar, ref, POLICY_DIR)
         subprocess.run(["tar", "-xf", tar, "-C", scratch], check=True)
         report = os.path.join(scratch, "tests.json")
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "RUNNER_TEMP") if k in os.environ} | {"CI": "true"}
