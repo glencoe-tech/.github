@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import policy  # noqa: E402
@@ -629,6 +630,242 @@ class ZizmorMissing(Repository):
     def test_a_missing_scanner_is_not_a_pass(self):
         self.assertEqual(self.check("zizmor", zizmor="/no/such/zizmor")[0], 2)
         self.assertEqual(self.check("zizmor", zizmor=shutil.which("false"))[0], 2)
+
+
+FAKE_OSV = """\
+#!{python}
+# A stand-in for osv-scanner: each `deps.txt` line "package id score" is a finding in that file.
+import json, os, sys
+args = sys.argv[1:]
+root, report = args[-1], args[args.index("--output-file") + 1]
+ignored = open(args[args.index("--config") + 1]).read()
+mode = {mode!r}
+if mode == "logs-an-error":
+    print("Failed to parse lockfile", file=sys.stderr)
+if mode in ("exit-127", "exit-129"):
+    sys.exit(int(mode[5:]))
+if mode == "base-fails" and os.path.basename(root) == "base":
+    sys.exit(129)
+results = []
+for d, _, files in os.walk(root):
+    if "deps.txt" in files:
+        packages = []
+        for line in open(os.path.join(d, "deps.txt")):
+            name, vid, score = line.split()
+            hit = vid not in ignored
+            packages.append({{"package": {{"name": name, "version": "1", "ecosystem": "npm"}},
+                             "vulnerabilities": [{{"id": vid}}] if hit else [],
+                             "groups": [{{"ids": [vid], "max_severity": "" if score == "-" else score}}] if hit else []}})
+        results.append({{"source": {{"path": os.path.join(d, "deps.txt"), "type": "lockfile"}}, "packages": packages}})
+if mode != "no-report":
+    json.dump({{"results": results}}, open(report, "w"))
+found = any(p["vulnerabilities"] for r in results for p in r["packages"])
+sys.exit(0 if mode == "exit-0-anyway" else 1 if found else 0)
+"""
+
+
+class Vulnerabilities(Repository):
+    """The new-vulnerability check, against a stand-in scanner: what is trusted, what is new, what is excepted."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("deps.txt", "lodash GHSA-old 7.2\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+
+    def scanner(self, mode="normal"):
+        if not hasattr(self, "bin"):
+            self.bin = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, self.bin)
+        path = os.path.join(self.bin, f"osv-{mode}")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(FAKE_OSV.format(python=sys.executable, mode=mode))
+        os.chmod(path, 0o755)
+        return path
+
+    def scan(self, mode="normal"):
+        return self.check("vulnerabilities", **{"osv-scanner": self.scanner(mode)})
+
+    def test_an_unchanged_finding_is_existing_not_new(self):
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Existing vulnerabilities", out)
+        self.assertIn("GHSA-old (high 7.2) in npm lodash, deps.txt", out)
+
+    def test_a_new_finding_is_refused_at_any_severity(self):
+        for score, label in (("9.8", "critical 9.8"), ("2.0", "low 2"), ("-", "unknown severity")):
+            with self.subTest(score):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write("deps.txt", f"lodash GHSA-old 7.2\nminimist GHSA-new {score}\n")
+                self.commit()
+                self.refuses(self.scan(), f"adds GHSA-new ({label}) in npm minimist, deps.txt")
+
+    def test_a_fix_passes_and_is_reported(self):
+        self.write("deps.txt", "")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixed: GHSA-old", out)
+
+    def test_the_same_package_in_a_new_file_is_new(self):
+        self.write("service/deps.txt", "lodash GHSA-old 7.2\n")
+        self.commit()
+        self.refuses(self.scan(), "adds GHSA-old (high 7.2) in npm lodash, service/deps.txt")
+
+    def test_repository_files_cannot_hide_a_finding(self):
+        for path, text in {".gitattributes": "deps.txt export-ignore\nnew/** export-ignore\n",
+                           "osv-scanner.toml": "[[IgnoredVulns]]\nid = 'GHSA-new'\n"}.items():
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.write("new/deps.txt", "minimist GHSA-new 9.8\n")
+                self.commit()
+                self.refuses(self.scan(), "adds GHSA-new")
+
+    def test_an_untrustworthy_scan_is_not_a_pass(self):
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        for mode in ("logs-an-error", "exit-127", "exit-129", "no-report", "exit-0-anyway"):
+            with self.subTest(mode):
+                self.assertEqual(self.scan(mode)[0], 2)
+        self.assertEqual(self.check("vulnerabilities", **{"osv-scanner": "/no/such/osv-scanner"})[0], 2)
+        self.assertEqual(self.check("vulnerabilities", **{"osv-scanner": shutil.which("false")})[0], 2)
+
+    def test_an_unscannable_base_makes_every_finding_new(self):
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan("base-fails")
+        self.refuses((code, out), "No vulnerability baseline", "adds GHSA-old")
+
+    def except_new(self, entry):
+        self.write(policy.OSV_IGNORED, entry)
+        self.commit()
+        return self.scan()
+
+    def test_a_contract_only_change_records_an_exception_and_then_admits_the_finding(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        code, out = self.except_new(f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'no fixed release'\nignoreUntil = {until}\n")
+        self.assertEqual(code, 0, out)
+        git(self.dir, "branch", "-f", "base")
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_an_exception_in_the_change_itself_does_not_apply(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\nignoreUntil = {until}\n")
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        self.refuses(self.scan(), "change the contract in a pull request of its own")
+
+    def test_exceptions_must_be_explained_and_expire(self):
+        far = date.fromordinal(date.today().toordinal() + policy.OSV_MAX_DAYS + 1).isoformat()
+        for entry, text in (("[[IgnoredVulns]]\nid = 'GHSA-new'\nignoreUntil = 2027-01-01\n", "must have exactly"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n", "must have exactly"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = ''\nignoreUntil = {far}\n", "non-empty id and reason"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\nignoreUntil = '2027-01-01'\n", "unquoted ignoreUntil"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\nignoreUntil = {far}\n", "days ahead"),
+                            ("[[PackageOverrides]]\nname = 'minimist'\nignore = true\n", "only [[IgnoredVulns]]"),
+                            ("not toml [", "is not TOML")):
+            with self.subTest(text):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.refuses(self.except_new(entry), text)
+
+    def test_an_invalid_exception_file_on_the_base_is_not_a_pass(self):
+        self.write(policy.OSV_IGNORED, "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        self.assertEqual(self.scan()[0], 2)
+
+    def test_an_expired_exception_on_the_base_still_reads(self):
+        self.write(policy.OSV_IGNORED, "[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\nignoreUntil = 2020-01-01\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+
+LOCK = """{{"name": "t", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {{
+  "": {{"name": "t", "version": "1.0.0", "dependencies": {{{deps}}}}},
+  {entries}}}}}
+"""
+
+
+def lockfile(**versions):
+    deps = ", ".join(f'"{n}": "{v}"' for n, v in versions.items())
+    entries = ",\n  ".join(f'"node_modules/{n}": {{"version": "{v}", "resolved": "https://registry.npmjs.org/{n}/-/{n}-{v}.tgz"}}'
+                           for n, v in versions.items())
+    return LOCK.format(deps=deps, entries=entries)
+
+
+@unittest.skipUnless(tool("osv-scanner"), "osv-scanner is not installed")
+class OsvScanner(Repository):
+    """The real pinned scanner and the OSV database: the stand-in's assumptions hold for it."""
+
+    def scan(self):
+        return self.check("vulnerabilities", **{"osv-scanner": tool("osv-scanner")})
+
+    def test_no_dependencies(self):
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("head: 0 packages", out)
+
+    def test_a_clean_dependency(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.8"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("head: 1 packages, 0 vulnerabilities", out)
+
+    def test_a_vulnerable_dependency_is_refused_and_an_existing_one_is_not(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        self.refuses(self.scan(), "in npm minimist, package-lock.json")
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_the_fix_passes(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("package-lock.json", lockfile(minimist="1.2.8"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixed: ", out)
+
+    def test_repository_files_cannot_hide_a_finding(self):
+        for path, text in {".gitattributes": "package-lock.json export-ignore\n",
+                           ".gitignore": "package-lock.json\n",
+                           "osv-scanner.toml": "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n",
+                           ".osv-scanner.toml": "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n"}.items():
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.write("package-lock.json", lockfile(minimist="1.2.5"))
+                git(self.dir, "add", "-f", "package-lock.json")
+                self.commit()
+                self.refuses(self.scan(), "in npm minimist, package-lock.json")
+
+    def test_a_base_exception_is_honoured(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\nignoreUntil = {until}\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

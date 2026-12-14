@@ -18,7 +18,7 @@ no default branch requires it yet.
 
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
-| `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding |
+| `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding; a dependency vulnerability the pull request adds |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
 | `policy gate` | Never (GitHub-hosted) | anything but success from both. A skipped or cancelled job is not success |
 
@@ -56,6 +56,30 @@ the route for routine maintenance.
 
 `.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
 
+`.github/policy/osv-scanner.toml` holds exceptions to the vulnerability check, in osv-scanner's own
+format and only as `[[IgnoredVulns]]` entries, each with an `id`, a `reason` and an unquoted
+`ignoreUntil` date no more than 366 days ahead. No exception is silent or indefinite.
+
+## Dependency vulnerabilities
+
+osv-scanner (pinned, checksum-verified) scans the files committed at the pull request's head and at its
+merge base, in the same job, against the same OSV data. A finding is a vulnerability in a package in a
+file: `(file, ecosystem, package, vulnerability)`.
+
+- **New findings are refused, at any severity**, unrated ones included. A version change that keeps
+  a vulnerability is not new; the same vulnerable package in another file is.
+- **Existing findings never refuse.** An advisory published today for a dependency already on the base
+  is not the pull request's. Critical, high and unrated ones are listed as a warning on every run.
+  Renovate raises a security pull request for each one with a fix, and its Dependency Dashboard lists
+  them all, with or without a fix.
+- **An untrustworthy scan is not a pass** (exit 2): osv-scanner exiting anything but 0 or 1, logging
+  any error, writing no complete report, or a report that disagrees with its exit code. If only the base
+  cannot be scanned, the baseline is empty and every finding counts as new: stricter, never looser.
+- A repository that must take a vulnerability with no fix records an exception first, in a
+  contract-only pull request. That pull request is checked only for a valid exception file.
+- Call analysis is off: for Go it would build the pull request's code. A vulnerable module whose
+  vulnerable code is never called is still a finding.
+
 ## Workflow rules
 
 A **locked** workflow must match its digest. Rules about what a release job may contain were tried first
@@ -71,8 +95,8 @@ Every other workflow must have no way to a credential, and no repository can rel
 - every action is pinned to a full commit SHA; no local or Docker action; only the contract's runners;
 - no YAML alias, anchor, tag, merge key, duplicate key or upper-case structural key, and no link under `.github`.
 
-Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitattributes`, `zizmor.yml`,
-inline ignores) have no effect.
+Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitattributes`, `.gitignore`,
+`zizmor.yml`, `osv-scanner.toml`, inline ignores) have no effect.
 
 ## Operating it
 
@@ -111,9 +135,13 @@ inline ignores) have no effect.
 - It checks what would merge. A branch's own workflow runs before any merge, so a credential must also
   be unreachable from a branch: an environment that admits only `main`, and no repository or
   organization secret.
+- The vulnerability check sees only what osv-scanner extracts: lockfiles and manifests it supports, not
+  vendored or copied code, binaries, or container images. It refuses what the OSV database knew at the
+  time of the run.
 - Whoever can change the ruleset, its bypass or its pin can remove it.
 
 ## Self-test
 
-`python3 -I -m unittest discover -s policy/tests` (PyYAML from `requirements.txt`; gitleaks and zizmor
-tests skip when the tool is absent, except in CI).
+`python3 -I -m unittest discover -s policy/tests` (PyYAML from `requirements.txt`; gitleaks, zizmor
+and osv-scanner tests skip when the tool is absent, except in CI. The vulnerability rules also run against
+a stand-in scanner everywhere).

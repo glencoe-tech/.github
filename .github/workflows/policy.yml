@@ -25,7 +25,7 @@ jobs:
     # This repository is public and tests the policy in policy-selftest.yml, on hosted runners.
     if: github.repository != 'glencoe-tech/.github'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: the policy is the pinned one
         env:
@@ -69,6 +69,11 @@ jobs:
           # Read-only, and no step in this job runs the repository's code. For the impostor-commit audit.
           ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I policy-source/policy/policy.py zizmor source --zizmor "$RUNNER_TEMP/policy-bin/zizmor"
+      - name: dependency vulnerabilities
+        if: ${{ !cancelled() }}
+        env:
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: python3 -I policy-source/policy/policy.py vulnerabilities source --base "$BASE" --osv-scanner "$RUNNER_TEMP/policy-bin/osv-scanner"
 
   quality:
     name: policy quality

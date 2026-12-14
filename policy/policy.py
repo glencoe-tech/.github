@@ -4,6 +4,7 @@
 policy.py workflows SOURCE --base REF            check SOURCE's workflows against its contract's locks and the rules
 policy.py secrets   SOURCE --base REF --gitleaks BIN   scan SOURCE's history, ignoring every setting SOURCE carries
 policy.py zizmor    SOURCE --zizmor BIN          audit SOURCE's workflows, ignoring every setting SOURCE carries
+policy.py vulnerabilities SOURCE --base REF --osv-scanner BIN   refuse dependency vulnerabilities the change adds
 policy.py quality   SOURCE --base REF            run the contract's quality commands
 policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
@@ -21,6 +22,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
+from datetime import date
 
 import yaml
 
@@ -28,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 POLICY_DIR = ".github/policy"
 CONTRACT = POLICY_DIR + "/contract.json"
 IGNORED = POLICY_DIR + "/gitleaksignore"
+OSV_IGNORED = POLICY_DIR + "/osv-scanner.toml"
 WORKFLOWS = ".github/workflows"
 TRIGGERS = {"pull_request", "push", "workflow_dispatch", "schedule", "workflow_call"}
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
@@ -363,6 +367,153 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
     return ["zizmor found a medium or high finding"] if code else []
 
 
+# --- vulnerabilities -----------------------------------------------------------------------------
+OSV_FIELDS = {"id", "reason", "ignoreUntil"}
+OSV_MAX_DAYS = 366
+OSV_TIMEOUT = 300
+
+
+def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, list[str]]:
+    """The base's exceptions for the vulnerability check, and the refusals for a proposed set.
+
+    osv-scanner's own config format, restricted to `[[IgnoredVulns]]` entries that each carry an `id`, a
+    `reason` and an `ignoreUntil` date, so no exception is silent or indefinite. A proposed set may not
+    reach more than OSV_MAX_DAYS ahead; one already on the base is never refused for the time passed.
+    """
+    if not git(source, "ls-tree", ref, OSV_IGNORED):
+        return "", []
+    text = git(source, "show", f"{ref}:{OSV_IGNORED}")
+    where = f"{OSV_IGNORED} on {ref}"
+    try:
+        entries = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return text, [f"{where} is not TOML: {e}"]
+    out = []
+    if set(entries) - {"IgnoredVulns"}:
+        out.append(f"{where} may hold only [[IgnoredVulns]] entries, not {sorted(set(entries) - {'IgnoredVulns'})}")
+    for n, e in enumerate(entries.get("IgnoredVulns", [])):
+        if not isinstance(e, dict) or set(e) != OSV_FIELDS:
+            out.append(f"{where}: entry {n + 1} must have exactly {sorted(OSV_FIELDS)}")
+        elif not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["ignoreUntil"], date):
+            out.append(f"{where}: entry {n + 1} needs a non-empty id and reason and an unquoted ignoreUntil date")
+        elif proposed and (e["ignoreUntil"] if type(e["ignoreUntil"]) is date else e["ignoreUntil"].date()).toordinal() \
+                > date.today().toordinal() + OSV_MAX_DAYS:
+            out.append(f"{where}: entry {n + 1} ({e['id']}) is ignored until {e['ignoreUntil']}, more than {OSV_MAX_DAYS} days ahead")
+    return text, out
+
+
+def export(source: str, rev: str, dest: str) -> None:
+    """The files committed at `rev`, every one of them.
+
+    Not `git archive`: it leaves out what a committed `.gitattributes` marks `export-ignore`, even with
+    GIT_ATTR_SOURCE set (git 2.51). A throwaway index and `checkout-index` have no such attribute, and
+    the empty attribute tree and the config without system or global files leave no filter to run.
+    """
+    env = {"PATH": os.environ["PATH"], "HOME": os.path.dirname(dest), "GIT_INDEX_FILE": dest + ".index",
+           "GIT_ATTR_SOURCE": git(source, "hash-object", "-t", "tree", "-w", "/dev/null"),
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    os.makedirs(dest)
+    for args in (["read-tree", rev], ["checkout-index", "--all", "--force", f"--prefix={dest}/"]):
+        done = subprocess.run(["git", "-C", source, *args], capture_output=True, text=True, env=env)
+        if done.returncode:
+            raise Unverifiable(f"cannot export {rev}: git {args[0]}: {done.stderr.strip()}")
+    os.remove(dest + ".index")
+
+
+def severity(score: str) -> tuple[float, str]:
+    try:
+        s = float(score)
+    except (TypeError, ValueError):
+        return 11.0, "unknown severity"  # sorts first: an unrated finding is never assumed low
+    return s, ("critical" if s >= 9 else "high" if s >= 7 else "medium" if s >= 4 else "low") + f" {s:g}"
+
+
+def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int]:
+    """Every (file, ecosystem, package, vulnerability) osv-scanner reports under `root`, and the package count.
+
+    Trusted only when osv-scanner exits 0 (none) or 1 (some), logged no error and wrote a complete report.
+    Its exit 1 outranks a logged error (cmd/osv-scanner/internal/cmd/run.go), so with --verbosity=error any
+    output on stderr is an error and the scan is not trusted. Call analysis is off: it builds the code.
+    """
+    report = os.path.join(scratch, os.path.basename(root) + ".json")
+    command = [osv, "scan", "source", "--recursive", "--no-ignore", "--allow-no-lockfiles", "--all-packages",
+               "--no-call-analysis=all", "--config", config, "--format", "json", "--output-file", report,
+               "--verbosity", "error", root]
+    print("+", " ".join(command), flush=True)
+    done = subprocess.run(command, cwd=scratch, env={"PATH": os.environ["PATH"], "HOME": scratch},
+                          capture_output=True, text=True, timeout=OSV_TIMEOUT)
+    if done.returncode not in (0, 1) or done.stderr.strip():
+        raise Unverifiable(f"osv-scanner exited {done.returncode}: {done.stderr.strip()[-2000:] or 'no message'}")
+    try:
+        with open(report, encoding="utf-8") as f:
+            results = json.load(f)["results"]
+    except (OSError, ValueError, KeyError) as e:
+        raise Unverifiable(f"osv-scanner wrote no readable report: {e!r}") from e
+    found, packages = {}, 0
+    for r in results:
+        path = os.path.relpath(r["source"]["path"], root)
+        for p in r["packages"]:
+            packages += 1
+            groups = p.get("groups") or []
+            if p.get("vulnerabilities") and not groups:
+                raise Unverifiable(f"osv-scanner reported vulnerabilities without groups for {p['package']['name']}")
+            for g in groups:
+                found[(path, p["package"]["ecosystem"], p["package"]["name"], min(g["ids"]))] = g.get("max_severity", "")
+    if (done.returncode == 1) != bool(found):
+        raise Unverifiable(f"osv-scanner exited {done.returncode} but reported {len(found)} vulnerabilities")
+    return found, packages
+
+
+def describe(key: tuple, score: str) -> str:
+    path, ecosystem, name, vid = key
+    return f"{vid} ({severity(score)[1]}) in {ecosystem} {name}, {path}"
+
+
+def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
+    """Refuses every known vulnerability the change adds to its dependencies, at any severity.
+
+    The baseline is the merge base, scanned in the same job against the same database, so an advisory
+    published today for a dependency already on the base is not this change's: it is reported as
+    existing. A finding is a (file, ecosystem, package, vulnerability); changing a version keeps it.
+    If the base cannot be scanned, the baseline is empty and every finding counts as new: a stricter
+    check, never a looser one. Exceptions are the base's OSV_IGNORED; a contract-only change, which adds
+    no dependency, is checked only for a valid set of exceptions.
+    """
+    _, proposed, refused = contract(source, base)
+    if refused:
+        return refused
+    if proposed is not None:
+        return osv_ignores(source, "HEAD", proposed=True)[1]
+    ignores, invalid = osv_ignores(source, base)
+    if invalid:
+        raise Unverifiable("; ".join(invalid))
+    merge_base, _ = changed_paths(source, base)
+    with tempfile.TemporaryDirectory() as scratch:
+        config = os.path.join(scratch, "osv-scanner.toml")
+        with open(config, "w", encoding="utf-8") as f:
+            f.write(ignores)
+        export(source, "HEAD", os.path.join(scratch, "head"))
+        head, packages = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
+        print(f"head: {packages} packages, {len(head)} vulnerabilities")
+        export(source, merge_base, os.path.join(scratch, "base"))
+        try:
+            before, packages = osv_scan(osv, os.path.join(scratch, "base"), config, scratch)
+            print(f"base {merge_base[:12]}: {packages} packages, {len(before)} vulnerabilities")
+        except Unverifiable as e:
+            print(f"::warning title=No vulnerability baseline::the base could not be scanned ({e}). Every finding counts as new.")
+            before = {}
+    order = lambda k: (-severity(head.get(k, before.get(k)))[0], k)  # noqa: E731
+    existing = [k for k in sorted(head.keys() & before.keys(), key=order) if severity(head[k])[0] >= 7]
+    if existing:
+        print(f"::warning title=Existing vulnerabilities::{len(existing)} critical, high or unrated vulnerabilities are "
+              "already on the base. Not this change's; Renovate's Dependency Dashboard tracks them.")
+        for k in existing:
+            print(f"  existing: {describe(k, head[k])}")
+    for k in sorted(before.keys() - head.keys(), key=order):
+        print(f"  fixed: {describe(k, before[k])}")
+    return [f"adds {describe(k, head[k])}" for k in sorted(head.keys() - before.keys(), key=order)]
+
+
 # --- quality -------------------------------------------------------------------------------------
 def quality(source: str, base: str) -> list[str]:
     declared, proposed, out = contract(source, base)
@@ -411,11 +562,12 @@ def check_report(path: str, minimum: int) -> list[str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "quality", "lock"])
+    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "vulnerabilities", "quality", "lock"])
     ap.add_argument("source")
     ap.add_argument("--base", default="")
     ap.add_argument("--gitleaks", default="")
     ap.add_argument("--zizmor", default="")
+    ap.add_argument("--osv-scanner", default="")
     a = ap.parse_args(argv)
     try:
         if a.check == "lock":
@@ -426,6 +578,7 @@ def main(argv=None) -> int:
         refused = {"workflows": lambda: check_workflows(a.source, a.base),
                    "secrets": lambda: scan_secrets(a.source, a.base, a.gitleaks),
                    "zizmor": lambda: scan_zizmor(a.source, a.zizmor),
+                   "vulnerabilities": lambda: scan_vulnerabilities(a.source, a.base, a.osv_scanner),
                    "quality": lambda: quality(a.source, a.base)}[a.check]()
     except (Unverifiable, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as e:
         print(f"::error::policy {a.check}: could not check: {e}")

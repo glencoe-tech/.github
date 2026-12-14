@@ -18,7 +18,7 @@ jobs:
   tests:
     name: policy self-test
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +34,7 @@ jobs:
         env:
           POLICY_GITLEAKS: ${{ runner.temp }}/policy-bin/gitleaks
           POLICY_ZIZMOR: ${{ runner.temp }}/policy-bin/zizmor
+          POLICY_OSV_SCANNER: ${{ runner.temp }}/policy-bin/osv-scanner
           POLICY_REQUIRE_TOOLS: "1"
           POLICY_ZIZMOR_TOKEN: ${{ github.token }}
         run: python3 -I -m unittest discover -s policy/tests -v
