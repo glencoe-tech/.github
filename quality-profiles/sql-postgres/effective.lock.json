@@ -30,10 +30,10 @@
     }
   },
   "configuration": {
-    "profile.json": "8f6bb772938890af993fc9a4f7c952a589cb939a64872bf8fa3e24b5af928966",
+    "profile.json": "917aa55b2e009e3673f6dde03000f84cd127274c6751b90ff2aa26cdbb817a19",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "e3b1f5cce1573fe42e4e6b7275a1dc204b6a8d84d44b2957649053495220843a",
+  "digest": "54d8c46d3cf39caf6a7d58500001502ac235e6018d9f298f29fba5ec374c1a73",
   "effective_sources": [
     {
       "file": "squawk.toml",
@@ -47,6 +47,9 @@
     "squawk:ban-drop-column",
     "squawk:require-concurrent-index-creation",
     "squawk:require-timeout-settings"
+  ],
+  "not_analysed": [
+    "squawk:syntax-error"
   ],
   "overlays": [],
   "profile": "sql-postgres",
@@ -72,5 +75,5 @@
   "tools": {
     "squawk": "2.43.0"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

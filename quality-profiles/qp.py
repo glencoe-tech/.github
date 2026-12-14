@@ -643,8 +643,7 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
             settings[source["file"]] = {"toml": tomllib.loads, "json": json.loads, "ini": _ini, "text": _normal_text}[kind](text)
             continue
         argv = _expand(profile["tools"][source["tool"]]["argv"] + source["argv"], profile)
-        done = subprocess.run(argv, cwd=base / source.get("cwd", "."), capture_output=True, text=True, check=False,
-                              env={**os.environ, **(source.get("env") or {})})
+        done = _run(argv, cwd=base / source.get("cwd", "."), env={**os.environ, **(source.get("env") or {})})
         if done.returncode != 0:
             raise QualityError(f"{profile['name']}: {' '.join(argv[:3])} exited {done.returncode}: {done.stderr.strip()[:300]}")
         tool = source["tool"]
@@ -713,6 +712,7 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         # The rest of profile.json, so that every field of it is in the lock by value.
         "always_on_tools": sorted(profile.get("always_on_tools", [])),
         "effective_sources": profile["effective"],
+        "not_analysed": sorted(profile.get("not_analysed", [])),
     }
     lock["digest"] = digest(lock)
     return lock
@@ -812,6 +812,12 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
             add("review", f"threshold changed: {key}")
     if old.get("overlays", []) != new.get("overlays", []):
         add("review", "overlays changed")
+    # A rule meaning "this file was not analysed" can never be carried as debt: declaring one more is a
+    # strengthening, dropping one lets that gap into an inventory again.
+    for rule in sorted(set(new.get("not_analysed", [])) - set(old.get("not_analysed", []))):
+        add("strengthening", f"not-analysed rule added: {rule}")
+    for rule in sorted(set(old.get("not_analysed", [])) - set(new.get("not_analysed", []))):
+        add("weakening", f"not-analysed rule removed: {rule}")
     if old.get("always_on_tools", []) != new.get("always_on_tools", []):
         add("review", "always-on tools changed: which tools need no rule entry")
     if old.get("effective_sources", []) != new.get("effective_sources", []):
@@ -916,19 +922,28 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         if found:
             failures.append(f"pass/{fixture.name}: expected no finding, got {sorted({f['rule'] for f in found})}")
     covered: set[str] = set()
+    produced: set[str] = set()
     for item in profile.get("material_rules", []):
         fixture = fixtures / "fail" / item["fixture"]
         if not fixture.is_dir():
             failures.append(f"material rule {item['rule']}: fixture fail/{item['fixture']} is missing")
             continue
         rules = {f["rule"] for f in run_profile(name, fixture, root)}
+        produced.update(rules)
         if item["rule"] not in rules:
             failures.append(f"material rule {item['rule']}: fail/{item['fixture']} did not fail with it (got {sorted(rules) or 'nothing'})")
         covered.add(item["fixture"])
     extra = sorted(p.name for p in (fixtures / "fail").iterdir() if p.is_dir() and p.name not in covered) if (fixtures / "fail").is_dir() else []
     for fixture in extra:
-        if not run_profile(name, fixtures / "fail" / fixture, root):
+        rules = {f["rule"] for f in run_profile(name, fixtures / "fail" / fixture, root)}
+        produced.update(rules)
+        if not rules:
             failures.append(f"fail/{fixture}: expected a finding, got none")
+    for rule in profile.get("not_analysed", []):
+        if rule.split(":", 1)[0] not in profile["tools"]:
+            failures.append(f"not-analysed rule {rule}: names no tool of this profile")
+        elif rule not in produced:
+            failures.append(f"not-analysed rule {rule}: no fail fixture produces it, so the tool may report the gap another way")
     return failures
 
 
@@ -966,8 +981,8 @@ def qualify(root: Path = ROOT) -> dict[str, Any]:
         entry["result"] = "PASS" if not entry.get("error") and not entry.get("selftest_failures") else "FAIL"
         ok = ok and entry["result"] == "PASS"
         record["profiles"][name] = entry
-    done = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", str(root / "tests")],
-                          capture_output=True, text=True, check=False, env={**os.environ, "QP_LIVE": "1", "QP_REQUIRE_LIVE": "1"})
+    done = _run([sys.executable, "-I", "-m", "unittest", "discover", "-s", str(root / "tests")],
+                env={**os.environ, "QP_LIVE": "1", "QP_REQUIRE_LIVE": "1"})
     tail = done.stderr.strip().splitlines()[-4:]
     ran = re.search(r"Ran (\d+) tests?", done.stderr)
     count = lambda label: int(found.group(1)) if (found := re.search(rf"{label}=(\d+)", done.stderr)) else 0  # noqa: E731
@@ -1081,20 +1096,38 @@ def fingerprints(findings: Sequence[Mapping[str, Any]], directory: Path) -> list
     return out
 
 
+def not_analysed_rules(root: Path = ROOT) -> frozenset[str]:
+    """Rules, across every profile, by which a tool says it did not analyse a file at all (a parse
+    error, a package that does not type-check). Each profile declares its own in `not_analysed`."""
+    return frozenset(rule for name in profile_names(root) for rule in load_profile(name, root).get("not_analysed", []))
+
+
+def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
+    """A file a tool could not analyse is a gap to fix, never debt to carry: no inventory may hold one."""
+    gaps = sorted({f"{item['rule']} {item['path']}" for item in findings if item.get("rule") in not_analysed_rules(root)})
+    if gaps:
+        shown = "; ".join(gaps[:10]) + (f"; and {len(gaps) - 10} more" if len(gaps) > 10 else "")
+        raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed and cannot be inventoried as debt; "
+                           f"fix them first: {shown}")
+
+
 def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], exceptions: Mapping[str, Any] | None = None,
-            today: dt.date | None = None) -> dict[str, Any]:
+            today: dt.date | None = None, not_analysed: Iterable[str] | None = None) -> dict[str, Any]:
     """Compare findings with the remediation inventory by fingerprint, never by count.
 
-    new: in neither the inventory nor a live exception. These fail.
+    new: in neither the inventory nor a live exception, or a finding that says the file was not
+    analysed (`not_analysed_rules`), which neither the inventory nor an exception can cover. These fail.
     resolved: inventory entries no longer found. `shrink` (the CLI's `ratchet --write`) removes them;
     once the shrunk inventory is committed they cannot return.
     """
     today = today or dt.date.today()
-    known = {entry["fingerprint"] for entry in inventory.get("findings", [])}
+    gaps = frozenset(not_analysed_rules() if not_analysed is None else not_analysed)
+    known = {entry["fingerprint"] for entry in inventory.get("findings", []) if entry.get("rule") not in gaps}
     entries = exception_entries(exceptions, today)
     live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}
     present = {finding["fingerprint"] for finding in current}
-    new = [finding for finding in current if finding["fingerprint"] not in known and finding["fingerprint"] not in live]
+    new = [finding for finding in current
+           if finding["rule"] in gaps or (finding["fingerprint"] not in known and finding["fingerprint"] not in live)]
     used = [entry for entry in entries if entry["fingerprint"] in present and entry["fingerprint"] not in known]
     used_live = [entry for entry in used if entry["_expires"] >= today]
     # A finding let through by an exception is an override, attributable to whoever approved it. It
@@ -1213,12 +1246,14 @@ def _dispatch(options: argparse.Namespace) -> int:
     directory = Path(args[0]).resolve()
     current = collect(directory)
     if options.command == "inventory":
+        refuse_not_analysed(current, "inventory")
         inventory = {"kind": "gecq-remediation-inventory", "created": dt.date.today().isoformat(),
                      "findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"], "path": f["path"]} for f in current]}
         (options.output or Path("inventory.json")).write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
         print(f"inventory: {len(current)} findings")
         return 0
     inventory = json.loads(options.inventory.read_text()) if options.inventory else {"findings": []}
+    refuse_not_analysed(inventory.get("findings", []), f"inventory {options.inventory}")
     exceptions = json.loads(options.exceptions.read_text()) if options.exceptions else None
     verdict = ratchet(current, inventory, exceptions)
     if options.write:

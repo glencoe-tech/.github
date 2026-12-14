@@ -36,7 +36,8 @@ Seventy material rules in all. No profile exists for a technology the estate doe
 
 ```text
 <profile>/
-  profile.json           name, version, pinned tools, the checks, material rules, exclusions, thresholds
+  profile.json           name, version, pinned tools, the checks, material rules, exclusions, thresholds,
+                         the rules that mean a file was not analysed
   <tool configuration>   passed to the tool explicitly; the target's own configuration is not read
   effective.lock.json    what the profile enforces (generated, never edited)
   fixtures/pass/<case>   correct code: must produce no finding
@@ -115,6 +116,15 @@ that enclose it (class, function). Line numbers and neighbouring statements are 
 a live exception is new and fails, whatever the totals are. `ratchet --write` writes the inventory
 back without the entries that are resolved; it never adds one. A resolved finding can return
 unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
+
+Some findings say a tool did not analyse a file at all: a parse error, or a package that does not
+type-check. Each profile lists those rules in `not_analysed` (for example `eslint:fatal`,
+`golangci-lint:typecheck`, `hadolint:DL1000`, `squawk:syntax-error`), and its self-test requires a
+fail fixture that produces each one. Such a finding is a gap to fix, never debt to carry: `inventory`
+refuses to write an inventory holding one, `ratchet` refuses an inventory that lists one, and the
+ratchet counts it as new whatever an inventory or exception says. Declaring a rule there is a
+strengthening; removing one is a weakening. The other profiles stop the run (exit 2) when a file
+cannot be parsed, so nothing of theirs can be inventoried either.
 
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only

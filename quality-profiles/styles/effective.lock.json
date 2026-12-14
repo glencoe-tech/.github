@@ -72,7 +72,7 @@
     "profile.json": "50812854022c5ede20da851cafe436b1aa224a901276f3a21ccf42e50f631459",
     "stylelint.config.mjs": "1e06a42825e5e39bc27f994fcfbc129508ff182727d0d7f4262927f97f4429c9"
   },
-  "digest": "f34e7c17a50661f6ae00c4774fc7bc8d1eb91f5a6dafaef0d41d08068665f195",
+  "digest": "e6ce1fce0b5466ca8bffa793767abf4ed4f40ff73d999697d119502a8ff52f72",
   "effective_sources": [
     {
       "argv": [
@@ -119,6 +119,7 @@
     "stylelint:declaration-property-value-no-unknown",
     "stylelint:property-no-unknown"
   ],
+  "not_analysed": [],
   "overlays": [],
   "profile": "styles",
   "rules": {

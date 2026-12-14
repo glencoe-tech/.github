@@ -113,7 +113,7 @@
     "profile.json": "ac868e3e49c5fe2edbd5340bae698b3a1a8aa0348c347235688a3021feb33288",
     "ruff.toml": "7c825e471340b2138eebdb940bec7df2a63a2a516955c58999fdd57c91d461e8"
   },
-  "digest": "2793183c90f0a25176b7cec714ed56f331dfebe5baf049d0e1f1d5cfe7b9d7ec",
+  "digest": "fc836fe698bc53aa32c03d3adabb3db984bce0645fcd230280422cda5c60d562",
   "effective_sources": [
     {
       "argv": [
@@ -160,6 +160,7 @@
     "ruff:S608",
     "ruff:format"
   ],
+  "not_analysed": [],
   "overlays": [],
   "profile": "python",
   "rules": {

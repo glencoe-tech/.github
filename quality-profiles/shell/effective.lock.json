@@ -51,7 +51,7 @@
   "configuration": {
     "profile.json": "4af4ca5c43bd059736acf2232cc2d67d92231f2020efa50c1ee39c7748050687"
   },
-  "digest": "c18ad8f4cc0c35ec87a2245e5581a34f6c77d21f44aa276eb87b3e9051a2a3a4",
+  "digest": "4af90db31101271a4ce967bbcb1c44a0f1eb441fabe78254ba68d42166e8e660",
   "effective_sources": [],
   "exclusions": [],
   "material_rules": [
@@ -60,6 +60,7 @@
     "shellcheck:SC2086",
     "shfmt:format"
   ],
+  "not_analysed": [],
   "overlays": [],
   "profile": "shell",
   "rules": {},

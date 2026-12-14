@@ -610,6 +610,15 @@ class LockClassification(unittest.TestCase):
         self.assertTrue(verdict["allowed"])
         self.assertFalse(verdict["weakens"])
 
+    def test_declaring_a_not_analysed_rule_strengthens_and_dropping_one_weakens(self) -> None:
+        base = {**copy.deepcopy(self.BASE), "not_analysed": ["eslint:fatal"]}
+        more = qp.classify(base, {**copy.deepcopy(base), "not_analysed": ["eslint:fatal", "ruff:syntax-error"]})
+        self.assertEqual((more["allowed"], more["changes"]),
+                         (True, [{"direction": "strengthening", "change": "not-analysed rule added: ruff:syntax-error"}]))
+        fewer = qp.classify(base, {**copy.deepcopy(base), "not_analysed": []})
+        self.assertFalse(fewer["allowed"])
+        self.assertIn({"direction": "weakening", "change": "not-analysed rule removed: eslint:fatal"}, fewer["changes"])
+
     def test_each_weakening_is_named(self) -> None:
         lowered = copy.deepcopy(self.BASE["rules"])
         lowered["ruff:F401"]["severity"] = "warn"
@@ -908,6 +917,24 @@ class Ratchet(unittest.TestCase):
         self.assertEqual((verdict["result"], len(verdict["new"])), ("FAIL", 2))
 
 
+    def test_a_finding_that_a_file_was_not_analysed_is_new_whatever_covers_it(self) -> None:
+        """A parse failure cannot be carried as debt: neither an inventory entry nor an exception covers it."""
+        current = self.findings(self.SOURCE, rule="eslint:fatal")
+        today = dt.date(2026, 12, 13)
+        exceptions = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+        verdict = qp.ratchet(current, self.inventory(current), exceptions, today, not_analysed={"eslint:fatal"})
+        self.assertEqual((verdict["result"], len(verdict["new"]), verdict["remaining"]), ("FAIL", 2, 0))
+        control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
+        self.assertEqual(control["result"], "PASS")
+
+    def test_every_declared_not_analysed_rule_is_loaded_from_the_profiles(self) -> None:
+        self.assertEqual(qp.not_analysed_rules(ROOT), {"eslint:fatal", "golangci-lint:typecheck", "hadolint:DL1000",
+                                                       "hadolint:SC1072", "squawk:syntax-error"})
+        verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
+                             self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
+        self.assertEqual(verdict["result"], "FAIL")
+
+
 class Qualification(unittest.TestCase):
     """A development run may skip the tool-dependent tests. A release qualification may not."""
 
@@ -1042,6 +1069,17 @@ class SelfTestRefusals(unittest.TestCase):
     def test_a_material_fixture_that_fails_with_another_rule_is_a_failure(self) -> None:
         failures = self.failures(lambda fixture, material: [] if fixture.parent.name == "pass" else [{"rule": "shellcheck:SC9999"}])
         self.assertTrue(any("did not fail with it" in failure for failure in failures), failures)
+
+    def test_a_not_analysed_rule_no_fixture_produces_or_no_tool_owns_is_a_failure(self) -> None:
+        real = qp.load_profile("shell", ROOT)
+        for declared, message in ((["shellcheck:SC1072"], "no fail fixture produces it"), (["eslint:fatal"], "names no tool")):
+            with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": declared}):
+                failures = self.failures(self.honest)
+            self.assertTrue(any(message in failure for failure in failures), failures)
+        with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": ["shellcheck:SC1072"]}):
+            produced = self.failures(lambda fixture, material: self.honest(fixture, material)
+                                     + ([{"rule": "shellcheck:SC1072"}] if fixture.name == "unquoted" else []))
+        self.assertEqual(produced, [])
 
     def test_a_lock_that_differs_from_what_the_tools_report_is_a_failure(self) -> None:
         profile = qp.load_profile("shell", ROOT)
@@ -1379,6 +1417,21 @@ class LiveTypeCoverage(unittest.TestCase):
                 self.assertEqual((verdict["result"], [(f["rule"], f["path"]) for f in verdict["new"]]),
                                  ("FAIL", [(rule, path)]))
 
+    def test_a_file_eslint_could_not_parse_cannot_be_baselined(self) -> None:
+        """.github#51: a directory tsconfig ESLint cannot use stops it on every file there, while tsc's root
+        project still types them. The fatal fails the ratchet, and no inventory may carry it."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/b.ts": self.GOOD,
+                                         "src/sub/tsconfig.json": '{"files": []}\n', "src/sub/a.ts": self.GOOD})
+            current = qp.collect(repo, ROOT)
+            self.assertEqual([(f["rule"], f["path"]) for f in current], [("eslint:fatal", "src/sub/a.ts")])
+            verdict = qp.ratchet(current, {"findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"]} for f in current]})
+            self.assertEqual((verdict["result"], len(verdict["new"])), ("FAIL", 1))
+            with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["inventory", str(repo), "-o", str(repo / "inventory.json")]), 2)
+            self.assertIn("not analysed", err.getvalue())
+            self.assertFalse((repo / "inventory.json").exists())
+
     def test_thousands_of_untyped_files_are_linted(self) -> None:
         """The untyped list goes through a file: 3,100 long paths (over 128 KiB) are not an environment limit."""
         names = [f"tools/generated/a-module-with-a-rather-long-generated-name-{n:04}.ts" for n in range(3100)]
@@ -1450,6 +1503,39 @@ class CommandLine(unittest.TestCase):
                 code = qp.main(["run", "t", directory])
         self.assertEqual(code, 2)
         self.assertIn("could not be started", err.getvalue())
+
+    def test_a_lock_or_qualification_whose_tool_cannot_start_is_an_error_exit(self) -> None:
+        import errno
+        refused = OSError(errno.ENOENT, "No such file or directory")
+        profile = qp.load_profile("typescript", ROOT)
+        with mock.patch.object(qp.subprocess, "run", side_effect=refused), \
+                self.assertRaisesRegex(qp.QualityError, "could not be started"):
+            qp.effective(profile)
+        with mock.patch.object(qp, "profile_names", return_value=[]), mock.patch.object(qp.subprocess, "run", side_effect=refused), \
+                contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(qp.main(["qualify"]), 2)
+        self.assertIn("could not be started", err.getvalue())
+
+    def test_a_file_that_was_not_analysed_cannot_enter_an_inventory(self) -> None:
+        fatal = {"rule": "eslint:fatal", "path": "src/a.ts", "line": 1, "end_line": 1, "message": "Parsing error",
+                 "fingerprint": "f" * 32}
+        ordinary = {**fatal, "rule": "eslint:eqeqeq", "fingerprint": "e" * 32}
+        with tempfile.TemporaryDirectory() as directory:
+            written = Path(directory) / "inventory.json"
+            with mock.patch.object(qp, "collect", return_value=[ordinary, fatal]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 2)
+            self.assertIn("eslint:fatal src/a.ts", err.getvalue())
+            self.assertFalse(written.exists())
+            with mock.patch.object(qp, "collect", return_value=[ordinary]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 0)   # the control
+            carried = json.loads(written.read_text())
+            carried["findings"].append({"fingerprint": "f" * 32, "rule": "eslint:fatal", "path": "src/a.ts"})
+            written.write_text(json.dumps(carried))
+            with mock.patch.object(qp, "collect", return_value=[ordinary, fatal]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(written)]), 2)
+            self.assertIn("cannot be inventoried as debt", err.getvalue())
 
     def test_classify_exits_non_zero_on_a_refused_change(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

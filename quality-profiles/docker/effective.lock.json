@@ -49,9 +49,9 @@
   },
   "configuration": {
     "hadolint.yaml": "14099f477c00a08d85b799aaee95c9644ca5a120e30956efa6fb9849f77b27f3",
-    "profile.json": "ea8c59b7a3f1c480ec8879193ad284f1c836be6f6f0d7566575470af3f87d466"
+    "profile.json": "eca1ac6a29a537e52355b556731dd7a7d072ec406862f82526c7f104d86359bc"
   },
-  "digest": "b36aa3b89a0375f2e14fc9fd26e58ee32a19457bdbd4a2788927f88924df8a0e",
+  "digest": "f33f969675acc3257f9fbfd00ec1afae9750ac7e8df04b1098e9aa2c652e33c2",
   "effective_sources": [
     {
       "file": "hadolint.yaml",
@@ -68,6 +68,10 @@
     "hadolint:DL3007",
     "hadolint:DL3020",
     "hadolint:DL4006"
+  ],
+  "not_analysed": [
+    "hadolint:DL1000",
+    "hadolint:SC1072"
   ],
   "overlays": [],
   "profile": "docker",
@@ -95,5 +99,5 @@
   "tools": {
     "hadolint": "2.16.1"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

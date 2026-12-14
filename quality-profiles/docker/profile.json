@@ -1,6 +1,7 @@
 {
   "name": "docker",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "not_analysed": ["hadolint:DL1000", "hadolint:SC1072"],
   "applies": [
     "Dockerfile",
     "*/Dockerfile",

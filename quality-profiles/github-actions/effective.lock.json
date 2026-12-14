@@ -64,7 +64,7 @@
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
     "profile.json": "3344b5ff00d77c4ac4d592768a8f25ba97e692b8241b342ddcd0f8919a850c70"
   },
-  "digest": "d13c465d68388594ef77c42641ff4339b554783acd28ccd59ef5b5b3c86f2270",
+  "digest": "ed37496c1443f280b34633f6983acffbbc8ebaf3b730ee42e765f0e775d61b60",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -82,6 +82,7 @@
     "zizmor:excessive-permissions",
     "zizmor:unpinned-uses"
   ],
+  "not_analysed": [],
   "overlays": [],
   "profile": "github-actions",
   "rules": {},
