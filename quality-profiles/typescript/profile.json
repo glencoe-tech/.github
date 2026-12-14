@@ -96,7 +96,11 @@
         "--format",
         "json",
         "{files}"
-      ]
+      ],
+      "untyped_retry": {
+        "fatal": "was not found by the project service",
+        "env": "GECQ_UNTYPED_FILE"
+      }
     },
     {
       "id": "types",
@@ -142,6 +146,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--skipDefaultLibCheck",
+        "false",
         "--strictBuiltinIteratorReturn",
         "true",
         "--allowUnreachableCode",

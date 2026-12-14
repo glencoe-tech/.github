@@ -97,8 +97,11 @@ def listing(directory: Path) -> tuple[list[str], list[dict[str, Any]]]:
       listed file, a submodule, a nested repository and a special file are each reported as
       `gecq:path-not-checked`;
     - a regular file that cannot be read is an error."""
-    listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                            capture_output=True, check=False)
+    try:
+        listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                capture_output=True, check=False)
+    except OSError as error:
+        raise QualityError(f"git could not be started: {error}") from error
     if listed.returncode != 0 or not listed.stdout.strip(b"\0"):
         skip = {".git", "node_modules", ".venv", "__pycache__", ".terraform"}
         return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
@@ -163,13 +166,22 @@ def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, s
     return env
 
 
+def _run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    """Run a tool. A tool that cannot be started (missing, or an argument or environment too large for the
+    system) is an error exit (2), never a traceback that reads as findings (1)."""
+    try:
+        return subprocess.run(list(argv), capture_output=True, text=True, check=False, **options)
+    except OSError as error:
+        raise QualityError(f"{Path(str(argv[0])).name} could not be started: {error}") from error
+
+
 def tool_version(profile: Mapping[str, Any], tool: str) -> str:
     """The version the tool reports. It must contain the version the profile pins."""
     spec = profile["tools"][tool]
     argv = _expand(spec["version_argv"], profile)
     if shutil.which(argv[0]) is None and not Path(argv[0]).exists():
         raise QualityError(f"{profile['name']}: tool {tool!r} is not installed ({argv[0]})")
-    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    done = _run(argv)
     reported = (done.stdout + done.stderr).strip()
     first = reported.splitlines()[0] if reported else "nothing"
     if done.returncode != 0:
@@ -221,22 +233,13 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
             found.extend(item for item, key in zip(items, keys) if key not in earlier)
             earlier.update(keys)
         return found
-    argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
-    # A tool that caches results by content can answer with what it found in another directory.
-    # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
-    with tempfile.TemporaryDirectory(prefix="qp-cache-") as cache:
-        run_env = {**(env if env is not None else os.environ), **{name: cache for name in check.get("fresh_cache_env", [])}}
-        done = subprocess.run(argv, cwd=directory, capture_output=True, text=True, check=False, env=run_env)
-    if done.returncode not in check.get("ok_exit", [0, 1]):
-        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
-                           f"{(done.stderr or done.stdout).strip()[:400]}")
-    try:
-        found = PARSERS[check["parser"]](done, {**check, "_files": selected, "_directory": directory})
-    except (ValueError, KeyError, TypeError) as error:
-        raise QualityError(f"{profile['name']}/{check['id']}: output of {check['tool']} could not be read ({error})") from error
-    if done.returncode != 0 and not found and not check.get("exit_without_findings_ok"):
-        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode} but no finding "
-                           f"was read: {(done.stderr or done.stdout).strip()[:300]}")
+    base_env = dict(env if env is not None else os.environ)
+    retry = check.get("untyped_retry")
+    if retry:
+        base_env.pop(retry["env"], None)  # the profile names the untyped files; a caller cannot
+    found = _run_tool(profile, check, directory, selected, base_env)
+    if retry:
+        found = _untyped_retry(profile, check, directory, found, base_env, retry)
     for item in found:
         item["path"] = _relative(item["path"], directory)
         if report_root is not None and not Path(item["path"]).is_absolute():
@@ -248,6 +251,51 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
                                f"being checked: {item['path']}")
         item["rule"] = f"{check['tool']}:{item['rule']}"
         item["check"] = check["id"]
+    return found
+
+
+def _untyped_retry(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, found: list[dict[str, Any]],
+                   env: Mapping[str, str], retry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Lint again, without type information, only the files the linter could not type.
+
+    typescript-eslint answers a file no tsconfig it finds includes with one fatal message (`retry["fatal"]`)
+    and lints nothing else in it. Those files, and only those, are linted a second time with every rule
+    that needs no type information; the file naming them is passed in `retry["env"]`, never on the command
+    line or in the environment, which have size limits. Every other file keeps its type-aware findings.
+    Whether the type check reaches a file is the `tsc-coverage` check's question, not this one."""
+    untyped = sorted({_relative(item["path"], directory) for item in found
+                      if item["rule"] == "fatal" and retry["fatal"] in item["message"]})
+    if not untyped:
+        return found
+    if "{files}" not in check["argv"]:
+        raise QualityError(f"{profile['name']}/{check['id']}: untyped_retry needs a check that takes {{files}}")
+    with tempfile.TemporaryDirectory(prefix="qp-untyped-") as scratch:
+        listed = Path(scratch) / "untyped.json"
+        listed.write_text(json.dumps(untyped), encoding="utf-8")
+        again = _run_tool(profile, check, directory, untyped, {**env, retry["env"]: str(listed)})
+    names = set(untyped)
+    return [item for item in found if _relative(item["path"], directory) not in names] + again
+
+
+def _run_tool(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, selected: Sequence[str],
+              env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Run the check's tool on `selected` and read its findings, with paths as the tool wrote them."""
+    argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
+    # A tool that caches results by content can answer with what it found in another directory.
+    # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
+    with tempfile.TemporaryDirectory(prefix="qp-cache-") as cache:
+        run_env = {**env, **{name: cache for name in check.get("fresh_cache_env", [])}}
+        done = _run(argv, cwd=directory, env=run_env)
+    if done.returncode not in check.get("ok_exit", [0, 1]):
+        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
+                           f"{(done.stderr or done.stdout).strip()[:400]}")
+    try:
+        found = PARSERS[check["parser"]](done, {**check, "_files": selected, "_directory": directory})
+    except (ValueError, KeyError, TypeError) as error:
+        raise QualityError(f"{profile['name']}/{check['id']}: output of {check['tool']} could not be read ({error})") from error
+    if done.returncode != 0 and not found and not check.get("exit_without_findings_ok"):
+        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode} but no finding "
+                           f"was read: {(done.stderr or done.stdout).strip()[:300]}")
     return found
 
 
@@ -270,8 +318,7 @@ DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
 
 def _tsc_output(profile: Mapping[str, Any], check: Mapping[str, Any], argv: Sequence[str], where: Path,
                 env: Mapping[str, str] | None, sub: str) -> str:
-    done = subprocess.run(_expand(profile["tools"][check["tool"]]["argv"] + list(argv), profile), cwd=where,
-                          capture_output=True, text=True, check=False, env=env)
+    done = _run(_expand(profile["tools"][check["tool"]]["argv"] + list(argv), profile), cwd=where, env=env)
     if done.returncode != 0:
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} could not read the project in "
                            f"{sub or '.'}: {(done.stdout + done.stderr).strip()[:300]}")
@@ -315,8 +362,7 @@ def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], director
     A file it does not check is a finding: outside every package, excluded, in a directory whose
     tsconfig holds no file of its own, under a solution-style tsconfig (`"files": []` with
     `references`, which `tsc -p` does not follow), or a declaration file under `skipLibCheck`. Narrowing
-    a tsconfig therefore produces new findings. Such a file is still linted, without type information
-    (`GECQ_UNTYPED`, set by `run_profile`)."""
+    a tsconfig therefore produces new findings. The linter types files on its own (`_untyped_retry`)."""
     covered = _tsc_covered(profile, check, directory, files, env)
     out = []
     for path in files:
@@ -325,22 +371,6 @@ def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], director
         message = check["declaration_message"] if DECLARATION.search(path) else check["message"]
         out.append({**_finding(check["rule"], path, 1, None, message), "rule": f"gecq:{check['rule']}", "check": check["id"]})
     return out
-
-
-def untyped_env(profile: Mapping[str, Any], directory: Path, files: Sequence[str], env: dict[str, str]) -> dict[str, str]:
-    """The files the type check does not reach, for the linter (`GECQ_UNTYPED`, a JSON list of paths).
-    It lints them with every rule that needs no type information; without it, typescript-eslint could not
-    parse them and they would not be linted at all. The profile computes the list; a repository cannot set it."""
-    env = {key: value for key, value in env.items() if key != "GECQ_UNTYPED"}  # never taken from the caller
-    for check in profile["checks"]:
-        if check["parser"] != "tsc-coverage":
-            continue
-        env["GECQ_UNTYPED"] = "[]"
-        selected = _selected(check, files)
-        if selected:
-            covered = _tsc_covered(profile, check, directory, selected, env)
-            env = {**env, "GECQ_UNTYPED": json.dumps(sorted(path for path in selected if path not in covered))}
-    return env
 
 
 def _relative(path: str, directory: Path) -> str:
@@ -583,7 +613,7 @@ def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[s
     for tool in profile["tools"]:
         tool_version(profile, tool)
     findings: list[dict[str, Any]] = list(unchecked)
-    env = untyped_env(profile, directory, listed, overlay_env(profile, files if files is not None else listed))
+    env = overlay_env(profile, files if files is not None else listed)
     for check in profile["checks"]:
         findings.extend(run_check(profile, check, directory, listed, env))
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))

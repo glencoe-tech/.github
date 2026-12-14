@@ -60,7 +60,11 @@
         "{files}"
       ],
       "parser": "eslint-json",
-      "tool": "eslint"
+      "tool": "eslint",
+      "untyped_retry": {
+        "env": "GECQ_UNTYPED_FILE",
+        "fatal": "was not found by the project service"
+      }
     },
     "suppressions": {
       "parser": "scan",
@@ -151,6 +155,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--skipDefaultLibCheck",
+        "false",
         "--strictBuiltinIteratorReturn",
         "true",
         "--allowUnreachableCode",
@@ -178,13 +184,13 @@
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "2d6e90890bd91d42f8fe524656037e7fee379bf698cc0b5497c578c6035213d8",
+    "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "7df73cb400238a4a63a61c913554d53ff09684b09ca18a6e93ba39005fdb355b",
+    "profile.json": "ba21da2e3aea0af4b53d3e6144ed7cd62541df9db06507bd23f5cebc64945f11",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "31f53dab7bc92bc0f8ca14bc651c27bf79f455b828f04c6ba89925362916b2b9",
+  "digest": "d8aef4ae77f95c095bc3aaf59f2c3f1d5d8ab0730134f33e13498e62a96cb5b1",
   "effective_sources": [
     {
       "argv": [

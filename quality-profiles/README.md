@@ -203,10 +203,14 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
   directory with no TypeScript of its own, under a solution-style tsconfig (`"files": []` with
   `references`, which `tsc -p` does not follow), or a declaration file (`.d.ts`) under `skipLibCheck`.
-  Such a file is still linted, with every rule that needs no type information. Narrowing a tsconfig or
-  setting `skipLibCheck` therefore adds `gecq:not-type-checked` findings, which the ratchet refuses as new.
-  The strict options are forced from the command line, `strictBuiltinIteratorReturn` included; a
-  tsconfig cannot turn them off. `@ts-nocheck`, `@ts-ignore` and `@ts-expect-error` are findings in any
+  Narrowing a tsconfig or setting `skipLibCheck` therefore adds `gecq:not-type-checked` findings, which
+  the ratchet refuses as new. Linting is separate from this: ESLint types every file a tsconfig it finds
+  includes (a solution-style root's references and a package's own tsconfig count), so a file `tsc` does
+  not check still gets the type-aware rules. Only a file ESLint cannot type ("not found by the project
+  service") is linted a second time, with every rule that needs no type information; the runner passes
+  that list in a file (`GECQ_UNTYPED_FILE`), which a repository cannot set. The strict options are forced
+  from the command line, `strictBuiltinIteratorReturn`, `noCheck` and `skipDefaultLibCheck` included; a
+  tsconfig cannot turn them off. A tool that cannot be started is an error exit (2). `@ts-nocheck`, `@ts-ignore` and `@ts-expect-error` are findings in any
   letter case.
 - Type-aware ESLint reads the repository's `tsconfig.json`; in a non-strict project several
   type-aware rules report that strict null checks are off.

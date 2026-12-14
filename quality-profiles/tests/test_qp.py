@@ -1335,21 +1335,66 @@ class LiveTypeCoverage(unittest.TestCase):
 
     def test_a_file_outside_every_tsconfig_is_linted_without_types_and_ratcheted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
+            odd = ("vite.config.ts", "app/[id]/page.ts", "#x.ts", "#dir/x.ts")
             repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD,
-                                         "vite.config.ts": "export default { base: 1 };\n",
-                                         "app/[id]/page.ts": "export const page = 1;\n"})
+                                         **{path: "export const page = 1;\n" for path in odd}})
             inventory = self.inventory(repo)
             rules = sorted((f["rule"], f["path"]) for f in inventory["findings"])  # type: ignore[union-attr]
-            self.assertEqual(rules, [("gecq:not-type-checked", "app/[id]/page.ts"), ("gecq:not-type-checked", "vite.config.ts")],
+            self.assertEqual(rules, sorted(("gecq:not-type-checked", path) for path in odd),
                              "linted without types: no eslint:fatal")
-            for path in ("vite.config.ts", "app/[id]/page.ts"):
+            for path in odd:
                 with (repo / path).open("a") as handle:
                     handle.write('export const same = Number("1") == 1;\n')
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
         self.assertEqual(verdict["result"], "FAIL")
-        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]),
-                         [("eslint:eqeqeq", "app/[id]/page.ts"), ("eslint:eqeqeq", "vite.config.ts")])
+        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]), sorted(("eslint:eqeqeq", path) for path in odd))
+
+    ASYNC = "export async function f(): Promise<number> {\n  return await Promise.resolve(1);\n}\n"
+    LAYOUTS = {
+        "solution-style root": ({
+            "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}]}\n',
+            "tsconfig.app.json": CONFIG.replace('"types": []', '"types": [], "composite": true')},
+            "src/a.ts", ASYNC, "f();\n", "eslint:@typescript-eslint/no-floating-promises"),
+        "package tsconfig under a root one": ({
+            "tsconfig.json": CONFIG, "src/b.ts": GOOD, "packages/p/tsconfig.json": CONFIG},
+            "packages/p/src/a.ts", ASYNC, "f();\n", "eslint:@typescript-eslint/no-floating-promises"),
+        "declaration under skipLibCheck": ({"tsconfig.json": CONFIG, "src/b.ts": GOOD},
+            "src/env.d.ts", "export declare const v: number;\n", "export type T = string | string;\n",
+            "eslint:@typescript-eslint/no-duplicate-type-constituents"),
+    }
+
+    def test_a_file_tsc_does_not_check_keeps_type_aware_lint(self) -> None:
+        """Not being type-checked (a finding) never also costs a file the lint rules that need types."""
+        for layout, (files, path, text, added, rule) in self.LAYOUTS.items():
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as directory:
+                repo = self.repo(directory, {**files, path: text})
+                inventory = self.inventory(repo)
+                self.assertIn(("gecq:not-type-checked", path),
+                              [(f["rule"], f["path"]) for f in inventory["findings"]])  # type: ignore[union-attr]
+                with (repo / path).open("a") as handle:
+                    handle.write(added)
+                subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+                verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
+                self.assertEqual((verdict["result"], [(f["rule"], f["path"]) for f in verdict["new"]]),
+                                 ("FAIL", [(rule, path)]))
+
+    def test_thousands_of_untyped_files_are_linted(self) -> None:
+        """The untyped list goes through a file: 3,100 long paths (over 128 KiB) are not an environment limit."""
+        names = [f"tools/generated/a-module-with-a-rather-long-generated-name-{n:04}.ts" for n in range(3100)]
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD,
+                                         **{name: f'export const v{n} = Number("1") == 1;\n' for n, name in enumerate(names)}})
+            self.assertGreater(len(json.dumps(names)), 128 * 1024)
+            found = self.run_ids(repo, {"lint"})
+        self.assertEqual(found, sorted(("eslint:eqeqeq", name, 1) for name in names))
+
+    def test_a_tsconfig_cannot_skip_a_file_with_no_default_lib(self) -> None:
+        config = self.CONFIG.replace('"strict": true', '"strict": true, "skipDefaultLibCheck": true')
+        source = '/// <reference no-default-lib="true"/>\n/// <reference lib="es2022" />\nexport const a: number = "x";\n'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": config, "src/a.ts": source})
+            self.assertEqual(self.run_ids(repo, {"types"}), [("tsc:TS2322", "src/a.ts", 3)])
 
     def test_a_declaration_file_under_skip_lib_check_is_reported_and_otherwise_checked(self) -> None:
         declaration = "export declare const v: Missing;\n"
@@ -1370,10 +1415,14 @@ class LiveTypeCoverage(unittest.TestCase):
 
     def test_a_caller_cannot_mark_files_untyped(self) -> None:
         profile = qp.load_profile("typescript", ROOT)
+        lint = next(check for check in profile["checks"] if check["id"] == "lint")
         with tempfile.TemporaryDirectory() as directory:
-            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD})
-            env = qp.untyped_env(profile, repo, ["src/a.ts"], {**os.environ, "GECQ_UNTYPED": '["src/a.ts"]'})
-        self.assertEqual(env["GECQ_UNTYPED"], "[]")
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.ASYNC + "f();\n"})
+            listed = Path(directory) / "untyped.json"
+            listed.write_text('["src/a.ts"]')
+            found = qp.run_check(profile, lint, repo, qp.listing(repo)[0], {**os.environ, "GECQ_UNTYPED_FILE": str(listed)})
+        self.assertIn(("eslint:@typescript-eslint/no-floating-promises", "src/a.ts"), [(f["rule"], f["path"]) for f in found],
+                      "linted with types although the caller's file named it untyped")
 
     def test_two_identical_errors_on_one_line_are_both_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1385,6 +1434,22 @@ class LiveTypeCoverage(unittest.TestCase):
 class CommandLine(unittest.TestCase):
     def run_tool(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, "-I", str(ROOT / "qp.py"), *args], capture_output=True, text=True)
+
+    def test_a_tool_that_cannot_start_is_an_error_exit_not_findings(self) -> None:
+        """E2BIG (an argument or environment too large) or a missing binary exits 2, never 1 with a traceback."""
+        import errno
+        profile = {"name": "t", "dir": str(ROOT), "tools": {"x": {"version": "1.0.0", "argv": [sys.executable],
+                                                                   "version_argv": [sys.executable, "--version"]}},
+                   "checks": [{"id": "c", "tool": "x", "parser": "eslint-json", "argv": ["{files}"]}], "applies": ["*"]}
+        refused = OSError(errno.E2BIG, "Argument list too long")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "a.ts").write_text("x\n")
+            with mock.patch.object(qp, "load_profile", return_value=profile), \
+                    mock.patch.object(qp.subprocess, "run", side_effect=refused), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                code = qp.main(["run", "t", directory])
+        self.assertEqual(code, 2)
+        self.assertIn("could not be started", err.getvalue())
 
     def test_classify_exits_non_zero_on_a_refused_change(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
