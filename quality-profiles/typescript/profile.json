@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "applies": [
     "*.ts",
     "*.tsx",
@@ -142,6 +142,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--allowUnreachableCode",
+        "false",
         "--noCheck",
         "false"
       ],
@@ -361,6 +363,14 @@
     {
       "rule": "tsc:TS7006",
       "fixture": "type-check-switched-off"
+    },
+    {
+      "rule": "tsc:TS7027",
+      "fixture": "unreachable-code"
+    },
+    {
+      "rule": "eslint:max-statements",
+      "fixture": "long-function"
     }
   ],
   "overlays": [

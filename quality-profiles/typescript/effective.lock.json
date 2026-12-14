@@ -127,6 +127,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--allowUnreachableCode",
+        "false",
         "--noCheck",
         "false"
       ],
@@ -149,13 +151,13 @@
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "b9d0ef0f229201751f5c50321909baf3264d8f49ed3d91469564590ccbb69d80",
+    "eslint.config.mjs": "706766b2c46fd14143900ad179e3eba7c94780730ada01ebfbb62be9c501e41e",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "b4054578c91004b196991723d3b08845d3cdcd871e82527e6259cf7a8af823a1",
+    "profile.json": "d7361f56d49d5620b8efc8c6098763701942c29b71afad986747bce1267dd34e",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "447ae8199405bfb3b7575e851834ccf11b6d3f77bb7e301b8e20af91936f32c3",
+  "digest": "fef94f45b297141c2ed28db0ed46d13a9731facb7b9737b4284cdc636a4e50d2",
   "effective_sources": [
     {
       "argv": [
@@ -263,6 +265,7 @@
     "eslint:@typescript-eslint/no-unused-vars",
     "eslint:astro/no-conflict-set-directives",
     "eslint:jsx-a11y/alt-text",
+    "eslint:max-statements",
     "eslint:no-unused-vars",
     "eslint:react-hooks/rules-of-hooks",
     "eslint:simple-import-sort/imports",
@@ -273,7 +276,8 @@
     "prettier:format",
     "tsc:TS2532",
     "tsc:TS7006",
-    "tsc:TS7006"
+    "tsc:TS7006",
+    "tsc:TS7027"
   ],
   "overlays": [
     {
@@ -3367,6 +3371,36 @@
       ],
       "severity": "error"
     },
+    "eslint:max-statements@js": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@next-tsx": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@test": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@ts": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@tsx": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
     "eslint:no-async-promise-executor@astro": {
       "options": [],
       "severity": "error"
@@ -5254,5 +5288,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "0.2.0"
+  "version": "1.0.0"
 }

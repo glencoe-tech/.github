@@ -71,10 +71,10 @@
     }
   },
   "configuration": {
-    "golangci.json": "ffeebe78359e78a0f932cf92cf2093ad652a3308f22ab5ac126fd33a4c93133a",
-    "profile.json": "f6e54773a97facb37c5827d469fcf00ca0e54e214e27491bd1496dcafc580d2e"
+    "golangci.json": "ab1dd4d6008b6ff0a7edb7585e0ce1435e61f222fb4cfbc185fb8684ff69931a",
+    "profile.json": "797d652e7eadf2613e05ad08c6d9ddf0e700286e90759db0e95c30eab9327a36"
   },
-  "digest": "ea034598c599ca34c21a236b416c5b91ac3c04510b771b6e06c35b1049a9d8ed",
+  "digest": "4b61c10b2a8c6c44c851c8f8afb12a264209268e0e9b5bb1c9c89fceb7ec2f57",
   "effective_sources": [
     {
       "argv": [
@@ -103,7 +103,10 @@
     "golangci-lint:errcheck",
     "golangci-lint:errcheck",
     "golangci-lint:errorlint",
+    "golangci-lint:funlen",
+    "golangci-lint:gocognit",
     "golangci-lint:gosec",
+    "golangci-lint:nestif",
     "golangci-lint:noctx"
   ],
   "overlays": [],
@@ -124,6 +127,12 @@
     "golangci-lint:exhaustive": {
       "severity": "error"
     },
+    "golangci-lint:funlen": {
+      "severity": "error"
+    },
+    "golangci-lint:gocognit": {
+      "severity": "error"
+    },
     "golangci-lint:gocyclo": {
       "severity": "error"
     },
@@ -137,6 +146,9 @@
       "severity": "error"
     },
     "golangci-lint:misspell": {
+      "severity": "error"
+    },
+    "golangci-lint:nestif": {
       "severity": "error"
     },
     "golangci-lint:noctx": {
@@ -173,9 +185,12 @@
           "contextcheck",
           "errorlint",
           "exhaustive",
+          "funlen",
+          "gocognit",
           "gocyclo",
           "gosec",
           "misspell",
+          "nestif",
           "noctx",
           "nolintlint",
           "predeclared",
@@ -195,8 +210,18 @@
           ]
         },
         "settings": {
+          "funlen": {
+            "lines": -1,
+            "statements": 60
+          },
+          "gocognit": {
+            "min-complexity": 30
+          },
           "gocyclo": {
             "min-complexity": 20
+          },
+          "nestif": {
+            "min-complexity": 8
           },
           "nolintlint": {
             "require-explanation": true,
@@ -211,7 +236,10 @@
     }
   },
   "thresholds": {
-    "complexity_ceiling": 20
+    "cognitive_complexity_ceiling": 30,
+    "complexity_ceiling": 20,
+    "function_statements_ceiling": 60,
+    "nested_if_complexity_ceiling": 8
   },
   "tool_commands": {
     "go": {
@@ -247,5 +275,5 @@
     "gofmt": "go1.26.5",
     "golangci-lint": "2.12.2"
   },
-  "version": "0.2.0"
+  "version": "1.0.0"
 }

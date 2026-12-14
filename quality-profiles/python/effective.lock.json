@@ -103,10 +103,10 @@
   },
   "configuration": {
     "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
-    "profile.json": "f7dcc3f5a28560f3915efc48998b7b0081dc37f43351b85d089f47fb38abb0d7",
-    "ruff.toml": "d7a96d5060231b27a75cd6f5b4cc13f4c76559c88048b50155ded849c7d4b064"
+    "profile.json": "6b868a0615fc2adbaa7a8a59aa359386c51c9aaaca0f343ca69efc2078d4d390",
+    "ruff.toml": "7523a2da99511a8b5c0b480af6c1e105834365a1930dcac0f888fc5bcbe115eb"
   },
-  "digest": "e5db16f988e172da51852cc6ae1f7ca275aaaca9b95e3e34db61135392ad1e8f",
+  "digest": "9d255179f0709250b4a2fecad35817a51bc80202b468d6d7a59f6ec76ba8f4b6",
   "effective_sources": [
     {
       "argv": [
@@ -150,6 +150,7 @@
     "ruff:BLE001",
     "ruff:F401",
     "ruff:I001",
+    "ruff:PLR1702",
     "ruff:S608",
     "ruff:format"
   ],
@@ -847,6 +848,9 @@
       "severity": "error"
     },
     "ruff:PLR0915": {
+      "severity": "error"
+    },
+    "ruff:PLR1702": {
       "severity": "error"
     },
     "ruff:PLR1704": {
@@ -1645,6 +1649,7 @@
     "ruff.toml": {
       "line-length": 100,
       "lint": {
+        "explicit-preview-rules": true,
         "mccabe": {
           "max-complexity": 20
         },
@@ -1662,6 +1667,7 @@
             "PLR2004"
           ]
         },
+        "preview": true,
         "pylint": {
           "max-args": 8,
           "max-branches": 20,
@@ -1690,7 +1696,8 @@
           "ASYNC",
           "TC",
           "PT",
-          "ERA"
+          "ERA",
+          "PLR1702"
         ]
       },
       "respect-gitignore": false
@@ -1732,5 +1739,5 @@
     "mypy": "2.2.0",
     "ruff": "0.15.20"
   },
-  "version": "0.2.0"
+  "version": "1.0.0"
 }

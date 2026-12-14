@@ -1,6 +1,6 @@
 {
   "name": "python",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "applies": [
     "*.py"
   ],
@@ -215,6 +215,10 @@
     {
       "rule": "gecq:suppression-no-type-check",
       "fixture": "no-type-check"
+    },
+    {
+      "rule": "ruff:PLR1702",
+      "fixture": "deep-nesting"
     }
   ]
 }

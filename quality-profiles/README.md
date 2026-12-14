@@ -92,7 +92,11 @@ toolchain/               the pinned image every tool is qualified in
   off and `lock` refuses for tools that report their rules; for the others the self-test fails
   (`lock --write` still writes a lock in that case, and qualification rejects it). Drop the rule
   and its fixture together and `classify` reports both.
-- **Maintainability ceilings, not targets.** Complexity 20, parameters 8, nesting 5. The level at
+- **Maintainability ceilings, not targets.** Cyclomatic complexity 20, parameters 8, nesting 5 and 60
+  statements per function (Python and TypeScript); in Go, cyclomatic 20, cognitive 30, nested-`if` complexity 8
+  and 60 statements per function. Python's nesting rule (`PLR1702`) is a ruff preview rule, so preview is on
+  for exactly the rules selected by code (`explicit-preview-rules`). TypeScript reports unreachable code
+  (`--allowUnreachableCode false`). The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
 
 ## Findings and the ratchet

@@ -35,6 +35,7 @@ const config = [
       complexity: ["error", 20],
       "max-depth": ["error", 5],
       "max-params": ["error", 8],
+      "max-statements": ["error", 60],
     },
   },
   {

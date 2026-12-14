@@ -5,6 +5,10 @@ line-length = 100
 respect-gitignore = false
 
 [lint]
+# Preview is on only for rules selected by their exact code (explicit-preview-rules): today PLR1702, the
+# nesting ceiling below, which ruff ships only as a preview rule. Without it max-nested-blocks has no effect.
+preview = true
+explicit-preview-rules = true
 select = [
   "E", "W", "F",   # pycodestyle, pyflakes
   "I",             # import order
@@ -19,6 +23,7 @@ select = [
   "TC",            # type-only imports
   "PT",            # pytest style
   "ERA",           # commented-out code
+  "PLR1702",       # nesting ceiling (preview rule, selected by exact code)
 ]
 
 [lint.mccabe]
