@@ -18,21 +18,21 @@ around it.
 ## Hard rules
 
 - **No dashboard infrastructure.** If you need a DNS record, tunnel, bucket, domain binding, or
-  Access rule: PR to the owning Terraform repo (`glencoe-infra`, `axentra-infra`, or
-  `AvenraCloud/avenra-infra` for platform surfaces). Standard §1 rule 11.
+  Access rule: PR to the owning Terraform repo (`glencoe-infra`, or `serenoty-labs/edge` for
+  Serenoty edge and domain resources). Standard §1 rule 11.
 - **No secrets in repos, ever** — including pasted tokens in issues/PR bodies. A leaked
   credential is rotated first and cleaned up second.
 - **No legacy left behind.** Migrations reproduce properly, cut over, then delete — never rename
   or band-aid.
-- **No `ubuntu-latest` in a private repo.** New jobs declare `runs-on: [self-hosted, avenra-ci]`.
-  The org's Actions budget is pinned at `$0`, so a GitHub-hosted job does not just cost money —
-  it dies in seconds with zero steps executed. Standard §2, *Where those gates run*, lists the
-  handful of real exceptions (public repos, fork-PR arms, `harden-runner`).
+- **Do not choose a runner for cost or convenience.** Where a job runs follows its trust class:
+  which lanes exist, which jobs may hold a credential, and which stay on GitHub-hosted runners are
+  defined by GECI-001 and the infrastructure owner. Standard §1 rule 12.
 
 ## Getting a repo into contract
 
-Add the tier declaration + minimum workflow (PR build + secret scan) from the standard's §2/§4.
-When in doubt about a gate, copy the closest in-contract repo of the same tier.
+Follow the standard's §7: confirm the repository's lifecycle class, then add the minimum workflow
+(PR build + secret scan, `repo-minimum-gates.yml`). When in doubt about a gate, copy the closest
+in-contract repository of the same lifecycle class.
 
 New or copied workflows also need `.github/actionlint.yaml` declaring the runner label, or
 actionlint fails the PR with `label "avenra-ci" is unknown`:
