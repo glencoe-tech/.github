@@ -188,13 +188,32 @@ def _selected(check: Mapping[str, Any], files: Sequence[str]) -> list[str]:
 
 
 def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
-              env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+              env: Mapping[str, str] | None = None, report_root: Path | None = None) -> list[dict[str, Any]]:
+    """Run one check in `directory`. Paths are reported from `report_root` (the repository) when the tool
+    runs in a subdirectory of it, and a path outside the repository is an error."""
     selected = _selected(check, files)
     if check.get("files") and not selected:
         return []
     if check["parser"] == "scan":
         return _scan(check, directory, selected)
     tool_version(profile, check["tool"])
+    if check.get("per_project"):
+        # A tool that checks one project at a time (tsc -p .): the repository's root project when it has one,
+        # otherwise every tracked project file that holds a selected file (a monorepo's packages), each run
+        # from its own directory and reported with paths from the repository root.
+        found: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        for sub in _project_dirs(directory, check["per_project"], selected):
+            inner = {key: value for key, value in check.items() if key != "per_project"}
+            prefix = f"{sub}/" if sub else ""
+            for item in run_check(profile, inner, directory / sub if sub else directory,
+                                  [path.removeprefix(prefix) for path in selected if path.startswith(prefix)], env,
+                                  report_root=directory):
+                key = (item["path"], item["line"], item["rule"], item["message"])
+                if key not in seen:
+                    seen.add(key)
+                    found.append(item)
+        return found
     argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
     # A tool that caches results by content can answer with what it found in another directory.
     # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
@@ -213,12 +232,29 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
                            f"was read: {(done.stderr or done.stdout).strip()[:300]}")
     for item in found:
         item["path"] = _relative(item["path"], directory)
+        if report_root is not None and not Path(item["path"]).is_absolute():
+            # A project in a subdirectory can report a file it imports from a sibling (`../domain/x.ts`):
+            # it is named from the repository root, and only a path outside the repository is refused.
+            item["path"] = Path(os.path.relpath(os.path.normpath(directory / item["path"]), report_root)).as_posix()
         if item["path"].startswith("../") or Path(item["path"]).is_absolute():
             raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} reported a file outside the directory "
                                f"being checked: {item['path']}")
         item["rule"] = f"{check['tool']}:{item['rule']}"
         item["check"] = check["id"]
     return found
+
+
+def _project_dirs(directory: Path, name: str, selected: Sequence[str]) -> list[str]:
+    """The directories to run a per-project check in: "" when the root holds the project file, else every
+    tracked directory holding one (never under node_modules) that contains a selected file. With no
+    project file at all the root is returned, and the tool reports that itself."""
+    tracked = listing(directory)[0]
+    if name in tracked:
+        return [""]
+    dirs = sorted({str(Path(path).parent) for path in tracked
+                   if Path(path).name == name and "node_modules" not in Path(path).parts})
+    used = [sub for sub in dirs if any(path.startswith(f"{sub}/") for path in selected)]
+    return used or [""]
 
 
 def _relative(path: str, directory: Path) -> str:

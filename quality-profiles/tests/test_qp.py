@@ -240,6 +240,37 @@ class Tree(unittest.TestCase):
             self.assertEqual([(f["rule"], f["path"], f["line"]) for f in found], [("gecq:tofu-file-not-linted", "a.tofu", 1)])
 
 
+class Projects(unittest.TestCase):
+    """A per-project check (tsc -p .) runs at the root project, or in each package of a monorepo."""
+
+    def tracked(self, directory: str, paths: list[str]) -> Path:
+        repo = Path(directory)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for path in paths:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("{}\n")
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        return repo
+
+    def test_a_root_project_is_the_only_one_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.tracked(directory, ["tsconfig.json", "packages/a/tsconfig.json", "packages/a/x.ts"])
+            self.assertEqual(qp._project_dirs(repo, "tsconfig.json", ["packages/a/x.ts"]), [""])
+
+    def test_a_monorepo_runs_each_package_that_holds_a_selected_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.tracked(directory, ["packages/a/tsconfig.json", "packages/a/x.ts", "packages/b/tsconfig.json",
+                                            "packages/b/y.ts", "packages/c/tsconfig.json", "packages/c/z.css",
+                                            "vendor/node_modules/d/tsconfig.json"])
+            self.assertEqual(qp._project_dirs(repo, "tsconfig.json", ["packages/a/x.ts", "packages/b/y.ts"]),
+                             ["packages/a", "packages/b"])
+
+    def test_no_project_runs_at_the_root_and_the_tool_reports_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.tracked(directory, ["src/x.ts"])
+            self.assertEqual(qp._project_dirs(repo, "tsconfig.json", ["src/x.ts"]), [""])
+
+
 class Parsers(unittest.TestCase):
     """Each parser on output recorded from the real tool."""
 

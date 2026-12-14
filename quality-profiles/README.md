@@ -161,13 +161,13 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
 
 ## Known limits
 
-- **The profiles have only been run on their own fixtures.** The TypeScript, Python (mypy) and Go
-  profiles need the target's dependencies installed, and TypeScript needs a `tsconfig.json` at the
-  root: without them an ordinary repository gets import and type-resolution findings or an error
-  (a monorepo with no root `tsconfig.json`, an import of a package that is not installed). The
-  qualification image holds no target dependencies and has no network. How the profiles behave on
-  real repositories is what the first canaries are for; nothing here should be made a merge
-  control before that calibration.
+- **Real repositories need their own dependencies installed first.** The TypeScript, Python (mypy) and Go
+  profiles resolve imports against the target's installed dependencies; the qualification image holds
+  none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
+  before running a profile. With that, the typescript, styles, config-files and github-actions profiles
+  were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
+  2026-12-14: baselines of 131 and 24 findings, each repository passing `ratchet` against its own baseline,
+  and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
@@ -191,8 +191,10 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   `ratchet --write` produces. Run without `--write`, or with the result discarded, the old inventory
   still admits the finding.
 
-- `tsc` checks the files the repository's `tsconfig.json` includes. A file left out of every project
-  is linted but not type-checked, and nothing reports that yet.
+- `tsc` checks the root `tsconfig.json` project, or, when there is none, every tracked `tsconfig.json`
+  (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
+  its own directory, with findings named from the repository root. A file left out of every project is
+  linted but not type-checked, and nothing reports that yet.
 - Type-aware ESLint reads the repository's `tsconfig.json`; in a non-strict project several
   type-aware rules report that strict null checks are off.
 - Astro files are linted but not formatted (no Prettier plugin is installed for them).

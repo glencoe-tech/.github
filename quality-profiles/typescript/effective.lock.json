@@ -145,6 +145,7 @@
       ],
       "parser": "regex-lines",
       "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
+      "per_project": "tsconfig.json",
       "tool": "tsc"
     }
   },
@@ -154,10 +155,10 @@
     "eslint.config.mjs": "706766b2c46fd14143900ad179e3eba7c94780730ada01ebfbb62be9c501e41e",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "d7361f56d49d5620b8efc8c6098763701942c29b71afad986747bce1267dd34e",
+    "profile.json": "fa7a638649bb784fe91cff2fda12b15be8b398b892cbe9fd614204d76775d77e",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "fef94f45b297141c2ed28db0ed46d13a9731facb7b9737b4284cdc636a4e50d2",
+  "digest": "a6da2e3159678cace0971fac84ee329e709abdb5d064a6e06d016098c6736791",
   "effective_sources": [
     {
       "argv": [
@@ -274,6 +275,7 @@
     "gecq:suppression-prettier-ignore",
     "gecq:unconditional-skip",
     "prettier:format",
+    "tsc:TS2322",
     "tsc:TS2532",
     "tsc:TS7006",
     "tsc:TS7006",

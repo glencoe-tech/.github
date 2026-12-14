@@ -152,7 +152,8 @@
         "*.tsx",
         "*.mts",
         "*.cts"
-      ]
+      ],
+      "per_project": "tsconfig.json"
     },
     {
       "id": "suppressions",
@@ -371,6 +372,10 @@
     {
       "rule": "eslint:max-statements",
       "fixture": "long-function"
+    },
+    {
+      "rule": "tsc:TS2322",
+      "fixture": "monorepo"
     }
   ],
   "overlays": [
