@@ -15,7 +15,7 @@ const JS = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
 const TESTS = ["**/*.test.*", "**/*.spec.*", "**/test/**", "**/tests/**", "**/e2e/**"];
 
 const config = [
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/.open-next/**", "**/.wrangler/**", "**/.astro/**", "**/coverage/**"] },
+  { ignores: ["**/node_modules/**", "**/.next/**", "**/.open-next/**", "**/.wrangler/**", "**/.astro/**"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,

@@ -1,9 +1,7 @@
 node_modules
-dist
 .next
 .open-next
 .wrangler
-coverage
 pnpm-lock.yaml
 package-lock.json
 AGENTS.md

@@ -1,4 +1,8 @@
 {
+  "always_on_tools": [
+    "actionlint",
+    "zizmor"
+  ],
   "applies": [
     ".github/workflows/*.yml",
     ".github/workflows/*.yaml"
@@ -60,7 +64,13 @@
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
     "profile.json": "21f60be47d42daece4ebbb54ece781b3ed304a4e414cbe5c10af34550fe12fd0"
   },
-  "digest": "705a73327691f30d14f45a327a279335792bee016c75c478fac4c7322894abdf",
+  "digest": "15775f59dfff2fa695458909b5663b4847200ed7d3fa47bc0810709d90be42a3",
+  "effective_sources": [
+    {
+      "file": "actionlint.yaml",
+      "kind": "text"
+    }
+  ],
   "exclusions": [
     "actionlint's pyflakes integration is switched off explicitly: Python in run steps is not linted by this profile"
   ],

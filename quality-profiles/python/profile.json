@@ -1,6 +1,6 @@
 {
   "name": "python",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
     "*.py"
   ],
@@ -118,8 +118,13 @@
         },
         {
           "rule": "unconditional-skip",
-          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@unittest\\.skip\\(",
+          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@(?:unittest\\.)?skip\\(|pytestmark\\s*=.*\\bmark\\.skip\\b(?!if)|^pytest\\.skip\\(",
           "message": "an unconditional skip hides a test; use skipif or skipUnless with a real condition and a reason"
+        },
+        {
+          "rule": "suppression-no-type-check",
+          "pattern": "\\bno_type_check(?:_decorator)?\\b",
+          "message": "no_type_check switches the type checker off for a function or class"
         }
       ]
     }
@@ -206,6 +211,10 @@
     {
       "rule": "gecq:suppression-format-off",
       "fixture": "format-switched-off"
+    },
+    {
+      "rule": "gecq:suppression-no-type-check",
+      "fixture": "no-type-check"
     }
   ]
 }

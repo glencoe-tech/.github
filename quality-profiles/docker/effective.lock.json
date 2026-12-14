@@ -1,10 +1,20 @@
 {
+  "always_on_tools": [
+    "hadolint"
+  ],
   "applies": [
     "Dockerfile",
     "*/Dockerfile",
     "Dockerfile.*",
     "*/Dockerfile.*",
-    "*.Dockerfile"
+    "Dockerfile-*",
+    "*/Dockerfile-*",
+    "*.Dockerfile",
+    "*.dockerfile",
+    "Containerfile",
+    "*/Containerfile",
+    "Containerfile.*",
+    "*/Containerfile.*"
   ],
   "checks": {
     "lint": {
@@ -33,9 +43,15 @@
   },
   "configuration": {
     "hadolint.yaml": "14099f477c00a08d85b799aaee95c9644ca5a120e30956efa6fb9849f77b27f3",
-    "profile.json": "0b73c810d602ba654ce950cff8c3f656f3e67245cf6e6ba757b6c6d071cfe43f"
+    "profile.json": "e4e6d03ece194ab109ea7f5556d32293fae0f5212a3fdef1df754a6b507a6cd1"
   },
-  "digest": "c9187d618b94235abb510f345fde92beae167a21ca1d635507b7c6bc7d1b4211",
+  "digest": "b26ea5b09776076a6236a34bed2af6a3e71a6876dcc43cc1f260c3a02970b6cc",
+  "effective_sources": [
+    {
+      "file": "hadolint.yaml",
+      "kind": "text"
+    }
+  ],
   "exclusions": [
     "hadolint:DL3008 and hadolint:DL3018 (pin every apt and apk package version): impractical, the base image is pinned instead"
   ],
@@ -73,5 +89,5 @@
   "tools": {
     "hadolint": "2.16.1"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

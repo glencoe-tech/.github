@@ -27,7 +27,7 @@
       }
     },
     "exclusions": {
-      "generated": "strict",
+      "generated": "disable",
       "rules": [
         {
           "path": "_test\\.go",

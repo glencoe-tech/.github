@@ -1,6 +1,6 @@
 {
   "name": "config-files",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
     "*.json",
     "*.jsonc",
@@ -43,7 +43,7 @@
         "{profile}/prettierignore",
         "--no-editorconfig",
         "--no-error-on-unmatched-pattern",
-        "**/*.{json,jsonc,yaml,yml}"
+        "{files}"
       ],
       "quiet": [
         "^Checking formatting\\.\\.\\.$",
@@ -62,7 +62,7 @@
     }
   ],
   "exclusions": [
-    "lock files and build output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, dist, .next, .open-next, .wrangler, coverage, .terraform"
+    "lock files and framework output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, .next, .open-next, .wrangler, .terraform"
   ],
   "thresholds": {},
   "material_rules": [

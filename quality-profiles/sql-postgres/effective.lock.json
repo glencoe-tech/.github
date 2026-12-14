@@ -1,4 +1,7 @@
 {
+  "always_on_tools": [
+    "squawk"
+  ],
   "applies": [
     "migrations/*.sql",
     "*/migrations/*.sql"
@@ -30,7 +33,13 @@
     "profile.json": "e394ac5ddf83a743e72115f9126746638ebb2821300edfbe4f4e68e8c7d0235e",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "6a6ca5e503bc55aa45fa8e8d0136e9865825eb080fbaff6ee1acafa4b1e9f510",
+  "digest": "d0eea8bd189cb97aa7d51c4777bee9a34a4a9467a94ec03c4a5d461435b7a052",
+  "effective_sources": [
+    {
+      "file": "squawk.toml",
+      "kind": "toml"
+    }
+  ],
   "exclusions": [],
   "material_rules": [
     "gecq:suppression-squawk-ignore",

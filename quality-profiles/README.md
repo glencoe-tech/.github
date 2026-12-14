@@ -17,13 +17,13 @@ uncalibrated: it has not been tuned against real repositories and must not be wi
 | Next.js | `typescript`, overlay `next` | `@next/eslint-plugin-next` 16.5.1, on only where the tree holds a `next.config.*` | included above |
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
-| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 11 |
-| Go | `go` | golangci-lint 2.12.2, gofmt (Go 1.26.5) | 6 |
-| OpenTofu and Terraform | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 5 |
+| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 12 |
+| Go | `go` | golangci-lint 2.12.2 (generated files included), gofmt and `go list` (Go 1.26.5) | 10 |
+| OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 | 6 |
-| Dockerfiles | `docker` | hadolint 2.16.1 | 6 |
+| Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
 | CSS and SCSS | `styles` | Stylelint 18.2.0 (standard and standard-scss), Prettier | 6 |
 | JSON and YAML | `config-files` | Prettier 3.10.2: must parse, and one format | 3 |
 | Markdown and MDX | none here | GEDS-001 `docs-standard/` already checks documentation; no second control | |
@@ -47,29 +47,47 @@ toolchain/               the pinned image every tool is qualified in
 
 ## Rules a profile follows
 
-- **Central configuration only.** Each tool is run with the profile's configuration and an explicit
-  file list or ignore file. A repository's own configuration, its `.gitignore` and its ignore files
-  do not decide what is checked. TypeScript strictness is forced flag by flag on the command line,
+- **Central configuration only.** Each tool is run with the profile's configuration. A repository's
+  own configuration and its ignore files do not decide what is checked.
+- **What is checked is what Git lists.** Every tracked file, and every untracked file Git does not
+  ignore, read NUL-separated so that no file name is dropped. Linters and formatters are given that
+  list, not a glob, so a tracked file under `dist/` or `coverage/` is checked and ignored build
+  output is never read. A listed path that is not a readable regular file (a submodule, a nested
+  repository) is an error. A Go file outside every package the linter loads (a build constraint, a
+  nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
   including against `"noCheck": true`.
 - **A switch-off directive is a finding.** `# noqa`, `# type: ignore`, `# mypy:` comments,
   `# fmt: off`, `eslint-disable`, `@ts-ignore`, `prettier-ignore`, `//nolint`, `# shellcheck disable`,
   `tflint-ignore`, `squawk-ignore`, `stylelint-disable`, `hadolint ignore`, `zizmor: ignore`,
-  `continue-on-error: true` and `|| true` are reported whether or not the tool honoured them.
-- **Fail closed.** A missing tool, a tool at another version (matched as a whole token, and the
-  version command must succeed), an unexpected exit status, an empty or misshapen report, an output
+  `continue-on-error: true`, `|| true` and `@no_type_check` are reported whether or not the tool
+  honoured them. So are unconditional skips (`@skip(`, `pytestmark = pytest.mark.skip`, `xit(`,
+  `it.todo(`) and focused tests.
+- **Fail closed.** A missing tool, a tool at another version (matched as a whole token, so a
+  pre-release is another version, and the version command must succeed; every tool the profile
+  names is verified on every run, not only the one a check starts), an unexpected exit status, an empty or misshapen report, an output
   line the check does not recognize, a finding outside the checked directory, or no file to check is
   an error (exit 2), never "no findings".
 - **Tools declare what they depend on.** actionlint's ShellCheck integration is pinned and passed
   explicitly; its pyflakes integration is switched off explicitly. golangci-lint gets a fresh cache
   for every run, because its cache can return findings from another directory.
 - **The lock records what is enforced.** Rule identity, severity and options where the tool can
-  report them; every check's invocation; how each tool is started; which files the profile covers;
-  the exclusions; and the content hash of every file of the profile. `classify` compares two locks
-  and names each difference. A removed rule is a weakening even if another appears beside it. A
-  weakening, or any change to options, invocations, tool commands, coverage or a configuration
-  file, is refused unless the profile's major version rises.
+  report them (ESLint, Ruff, golangci-lint and Stylelint); every field of `profile.json`; the parsed
+  content of each structured configuration file; the content hash of every file of the profile;
+  and, for the profiles that use the shared Node toolchain, the hashes of `package.json` and
+  `package-lock.json`. Shell, SQL, workflow, container, OpenTofu and JSON/YAML tools have no rule
+  list to report, so those locks hold configuration and invocations only.
+- **`classify` says which way each difference points.** A removed rule is a weakening even if
+  another appears beside it. In a parsed configuration, an entry added to a list that switches
+  rules on (`select`, `enable`) is a strengthening; an entry added under a key that switches
+  checking off (`ignore`, `per-file-ignores`, `exclude`, an ignore file) is a weakening. A tool or
+  dependency version change is recorded and allowed; any rule it drops is still a weakening. A
+  changed value, a changed invocation or tool command, or a change to a configuration file the lock
+  cannot parse (`*.mjs`) needs review. A weakening or a review item is refused unless the profile's
+  major version rises. The comparison applies from the first lock that is merged.
 - **Material rules are proven.** Each has a fixture that must fail with that rule. Switch the rule
-  off and no lock can be produced; drop the rule and its fixture together and `classify` reports both.
+  off and `lock` refuses for tools that report their rules; for the others the self-test fails
+  (`lock --write` still writes a lock in that case, and qualification rejects it). Drop the rule
+  and its fixture together and `classify` reports both.
 - **Maintainability ceilings, not targets.** Complexity 20, parameters 8, nesting 5. The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
 
@@ -80,11 +98,18 @@ and gives each finding a fingerprint: its rule, its file, the flagged text and t
 that enclose it (class, function). Line numbers and neighbouring statements are not part of it.
 
 `ratchet` compares fingerprints with a remediation inventory. A finding in neither the inventory nor
-a live exception is new and fails, whatever the totals are. `shrink` removes resolved entries from
-the inventory and never adds one.
+a live exception is new and fails, whatever the totals are. `ratchet --write` writes the inventory
+back without the entries that are resolved; it never adds one. A resolved finding can return
+unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
+
+An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
+and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only
+because of an exception reports `PASS WITH EXCEPTIONS` and lists who approved what: an override is
+attributable and is never reported as a clean pass.
 
 Limits: renaming a file or the enclosing function makes its findings new; replacing a statement
-with an identical one in the same block cannot be seen; a finding whose file cannot be read is an
+with an identical one in the same block, or moving it between two blocks with identical headers in
+the same function (two `if flag:` blocks), cannot be seen; a finding whose file cannot be read is an
 error. The false-new rate on real repositories has not been measured.
 
 This is a prototype. It is not wired to any merge control: today it reports, it prevents nothing.
@@ -95,13 +120,16 @@ Two kinds of run, and only one of them qualifies a release.
 
 | Run | Command | Tools | Result |
 |---|---|---|---|
-| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed | 46 tests run, 8 are skipped and say so. **Not a qualification** |
-| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, every profile passes its self-test and all 54 tests run with none skipped |
+| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed (Git) | 79 tests run, 13 are skipped and say so. **Not a qualification** |
+| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, the installed Node packages are the locked ones, every profile passes its self-test and all 92 tests run with none skipped, none marked as an expected failure and none failing |
 
 `toolchain/Dockerfile` builds the image: each binary by exact URL and SHA-256 for linux/arm64 and
 linux/amd64 (`toolchain/assets.txt`), the Python tools by version and wheel hash
 (`toolchain/requirements.txt`), the Node toolchain from the committed lockfile. The qualification
-container has no network and the checkout is mounted read-only.
+container has no network and the checkout is mounted read-only. The record carries the commit,
+the image id, the hash of `qp.py` and one hash over every profile file, so it says what it
+qualified. Operating-system packages in the image (`git` among them) come from the base image's
+distribution at build time and are not pinned individually.
 
 ```sh
 docker build -f quality-profiles/toolchain/Dockerfile -t gecq-qp-toolchain quality-profiles
@@ -120,10 +148,20 @@ python3 -I quality-profiles/qp.py run       python path/to/repo       # findings
 python3 -I quality-profiles/qp.py lock      python --check            # is the committed lock current?
 python3 -I quality-profiles/qp.py classify  old.lock.json new.lock.json
 python3 -I quality-profiles/qp.py inventory path/to/repo -o inventory.json
-python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.json
+python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.json [--exceptions exceptions.json] [--write]
 ```
 
 ## Known limits
+
+- **The profiles have only been run on their own fixtures.** The TypeScript, Python (mypy) and Go
+  profiles need the target's dependencies installed, and TypeScript needs a `tsconfig.json` at the
+  root: without them an ordinary repository gets import and type-resolution findings or an error
+  (a monorepo with no root `tsconfig.json`, an import of a package that is not installed). The
+  qualification image holds no target dependencies and has no network. How the profiles behave on
+  real repositories is what the first canaries are for; nothing here should be made a merge
+  control before that calibration.
+- A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
+  `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked.
 
 - `tsc` checks the files the repository's `tsconfig.json` includes. A file left out of every project
   is linted but not type-checked, and nothing reports that yet.

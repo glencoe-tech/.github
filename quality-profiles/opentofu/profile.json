@@ -1,8 +1,9 @@
 {
   "name": "opentofu",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
-    "*.tf"
+    "*.tf",
+    "*.tofu"
   ],
   "tools": {
     "tofu": {
@@ -36,7 +37,7 @@
       "parser": "regex-lines",
       "rule": "format",
       "message": "tofu fmt would change this file",
-      "pattern": "^(?P<path>.+\\.tf)$",
+      "pattern": "^(?P<path>.+\\.(?:tf|tofu))$",
       "ok_exit": [
         0,
         3
@@ -72,6 +73,13 @@
           "rule": "suppression-tflint-ignore",
           "pattern": "tflint-ignore",
           "message": "a tflint-ignore annotation is a finding; relief is a dated exception"
+        },
+        {
+          "rule": "tofu-file-not-linted",
+          "every_file": [
+            "*.tofu"
+          ],
+          "message": "tflint does not read .tofu files; this file is formatted but not linted. Name it .tf, or accept it by a dated exception"
         }
       ]
     }
@@ -104,6 +112,10 @@
     {
       "rule": "gecq:suppression-tflint-ignore",
       "fixture": "suppressed"
+    },
+    {
+      "rule": "gecq:tofu-file-not-linted",
+      "fixture": "tofu-file"
     }
   ]
 }

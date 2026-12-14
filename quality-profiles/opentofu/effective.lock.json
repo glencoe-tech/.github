@@ -1,6 +1,10 @@
 {
+  "always_on_tools": [
+    "tflint"
+  ],
   "applies": [
-    "*.tf"
+    "*.tf",
+    "*.tofu"
   ],
   "checks": {
     "format": {
@@ -16,7 +20,7 @@
         3
       ],
       "parser": "regex-lines",
-      "pattern": "^(?P<path>.+\\.tf)$",
+      "pattern": "^(?P<path>.+\\.(?:tf|tofu))$",
       "rule": "format",
       "tool": "tofu"
     },
@@ -42,18 +46,32 @@
           "message": "a tflint-ignore annotation is a finding; relief is a dated exception",
           "pattern": "tflint-ignore",
           "rule": "suppression-tflint-ignore"
+        },
+        {
+          "every_file": [
+            "*.tofu"
+          ],
+          "message": "tflint does not read .tofu files; this file is formatted but not linted. Name it .tf, or accept it by a dated exception",
+          "rule": "tofu-file-not-linted"
         }
       ]
     }
   },
   "configuration": {
-    "profile.json": "e46c41fa8e62e13e414b0e80d997573751e2106bfedd3cf73b791a4dc30bdec2",
+    "profile.json": "efc64b2b397e327c162c59ebf1037daa1ae2081f88631d4e58c1c76998d5f1fe",
     "tflint.hcl": "2865616df7d609f7c67687404ead6bddec30c0885328915ae6bfd73e7f6eda71"
   },
-  "digest": "6c9c9ea035fa44d5666f5bab83ffe9e9d8b6ada96c926f4dd8afad39b582bb04",
+  "digest": "9140b3da7b3ce4d3417f1c28072842d4c97ba98e860dac6d307a340493c447d7",
+  "effective_sources": [
+    {
+      "file": "tflint.hcl",
+      "kind": "text"
+    }
+  ],
   "exclusions": [],
   "material_rules": [
     "gecq:suppression-tflint-ignore",
+    "gecq:tofu-file-not-linted",
     "tflint:terraform_required_providers",
     "tflint:terraform_required_version",
     "tflint:terraform_unused_declarations",
@@ -95,5 +113,5 @@
     "tflint": "0.63.1",
     "tofu": "1.11.5"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

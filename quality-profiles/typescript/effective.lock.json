@@ -1,4 +1,7 @@
 {
+  "always_on_tools": [
+    "tsc"
+  ],
   "applies": [
     "*.ts",
     "*.tsx",
@@ -20,7 +23,17 @@
         "{profile}/prettierignore",
         "--no-editorconfig",
         "--no-error-on-unmatched-pattern",
-        "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+        "{files}"
+      ],
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts",
+        "*.js",
+        "*.jsx",
+        "*.mjs",
+        "*.cjs"
       ],
       "message": "prettier would change this file",
       "parser": "regex-lines",
@@ -44,7 +57,7 @@
         "--no-warn-ignored",
         "--format",
         "json",
-        "."
+        "{files}"
       ],
       "parser": "eslint-json",
       "tool": "eslint"
@@ -69,7 +82,7 @@
         },
         {
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test",
-          "pattern": "\\b(?:it|test|describe)\\.skip\\(",
+          "pattern": "\\b(?:it|test|describe)\\.skip\\(|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
           "rule": "unconditional-skip"
         },
         {
@@ -134,15 +147,111 @@
     }
   },
   "configuration": {
-    "eslint.config.mjs": "36952150589dd315baee1b4f95b4c33f4c6893ac246e2b63e53972cd9c2acf2e",
+    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
+    "eslint.config.mjs": "b9d0ef0f229201751f5c50321909baf3264d8f49ed3d91469564590ccbb69d80",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
-    "prettierignore": "ff113fdf94a66c154626b4d0bd294b1717d8b23e8b733d52932e8f1a877c2228",
-    "profile.json": "c3f46fbd4dc40cb798302bf8f90c0c5a7ca6f2bbfd5227553c32e784beb67750",
+    "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
+    "profile.json": "b4054578c91004b196991723d3b08845d3cdcd871e82527e6259cf7a8af823a1",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "211f9b9b0b1825e2ee4d7eb95c060873dd59113babb7e99080dfe01bd6a1dce2",
+  "digest": "447ae8199405bfb3b7575e851834ccf11b6d3f77bb7e301b8e20af91936f32c3",
+  "effective_sources": [
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/money.ts"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "ts",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Total.tsx"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "tsx",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/money.test.ts"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "test",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/util.js"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "js",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Card.astro"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "astro",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Total.tsx"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "env": {
+        "GECQ_NEXT": "1"
+      },
+      "kind": "eslint-print-config",
+      "label": "next-tsx",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--showConfig",
+        "-p",
+        "{profile}/tsconfig.base.json"
+      ],
+      "kind": "tsc-showconfig",
+      "tool": "tsc"
+    },
+    {
+      "file": "prettierignore",
+      "kind": "text"
+    },
+    {
+      "file": "../package.json",
+      "kind": "json"
+    }
+  ],
   "exclusions": [
-    "build output and dependency directories: node_modules, dist, .next, .open-next, .wrangler, coverage",
+    "dependency and framework output directories: node_modules, .next, .open-next, .wrangler; files are taken from the tree, so ignored build output is never read",
     "eslint:@typescript-eslint/unbound-method in test files: matchers are passed unbound by design",
     "type-aware rules are off for *.js, *.jsx, *.mjs, *.cjs and *.astro: there is no type information to check them against"
   ],
@@ -5076,11 +5185,9 @@
     },
     "prettierignore": [
       "node_modules",
-      "dist",
       ".next",
       ".open-next",
       ".wrangler",
-      "coverage",
       "pnpm-lock.yaml",
       "package-lock.json",
       "AGENTS.md",
@@ -5147,5 +5254,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

@@ -1,6 +1,6 @@
 {
   "name": "go",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
     "*.go"
   ],
@@ -19,6 +19,16 @@
       "version": "go1.26.5",
       "argv": [
         "gofmt"
+      ],
+      "version_argv": [
+        "go",
+        "version"
+      ]
+    },
+    "go": {
+      "version": "go1.26.5",
+      "argv": [
+        "go"
       ],
       "version_argv": [
         "go",
@@ -62,6 +72,27 @@
       ]
     },
     {
+      "id": "coverage",
+      "tool": "go",
+      "parser": "go-list",
+      "rule": "file-not-linted",
+      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "files": [
+        "*.go"
+      ],
+      "ok_exit": [
+        0,
+        1
+      ],
+      "exit_without_findings_ok": true,
+      "argv": [
+        "list",
+        "-e",
+        "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
+        "./..."
+      ]
+    },
+    {
       "id": "suppressions",
       "parser": "scan",
       "files": [
@@ -93,8 +124,7 @@
     }
   ],
   "exclusions": [
-    "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose",
-    "generated code (strict detection by the standard generated-file header)"
+    "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
   ],
   "thresholds": {
     "complexity_ceiling": 20
@@ -123,6 +153,22 @@
     {
       "rule": "gecq:suppression-nolint",
       "fixture": "suppressed"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "build-constrained"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "nested-module"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "testdata-file"
+    },
+    {
+      "rule": "golangci-lint:errcheck",
+      "fixture": "generated-unchecked"
     }
   ]
 }

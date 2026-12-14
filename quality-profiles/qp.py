@@ -7,7 +7,7 @@
     python3 -I quality-profiles/qp.py selftest  [PROFILE ...]
     python3 -I quality-profiles/qp.py classify  OLD.lock.json NEW.lock.json
     python3 -I quality-profiles/qp.py inventory DIR -o INVENTORY.json
-    python3 -I quality-profiles/qp.py ratchet   DIR --inventory INVENTORY.json [--exceptions FILE]
+    python3 -I quality-profiles/qp.py ratchet   DIR --inventory INVENTORY.json [--exceptions FILE] [--write]
     python3 -I quality-profiles/qp.py qualify   [-o RECORD.json]     release qualification: nothing may be missing or skipped
 
 A profile is a directory holding `profile.json`, the tool configuration, `effective.lock.json` and
@@ -40,6 +40,13 @@ from typing import Any, Iterable, Mapping, Sequence
 ROOT = Path(__file__).resolve().parent
 SEVERITY_ORDER = {"off": 0, "info": 1, "warn": 2, "warning": 2, "error": 3}
 NOT_PROFILES = ("tests", "__pycache__")
+NODE_PINS = ("package.json", "package-lock.json")
+# Keys of a tool configuration whose lists switch rules on, and keys under which an entry switches
+# checking off. Used to say which way a configuration change points.
+STRENGTHENING_LISTS = ("select", "extend-select", "enable")
+WEAKENING_KEYS = ("ignore", "extend-ignore", "per-file-ignores", "extend-per-file-ignores", "exclude", "extend-exclude",
+                  "exclusions", "disable", "disable_error_code", "ignores", "ignore_errors", "ignore_missing_imports")
+MAX_EXCEPTION_DAYS = 366
 
 
 class QualityError(RuntimeError):
@@ -74,10 +81,27 @@ def census(paths: Iterable[str], root: Path = ROOT) -> list[str]:
 
 
 def tree(directory: Path) -> list[str]:
-    listed = subprocess.run(["git", "-C", str(directory), "ls-files", "--cached", "--others", "--exclude-standard"],
-                            capture_output=True, text=True, check=False)
-    if listed.returncode == 0 and listed.stdout.strip():
-        return [line for line in listed.stdout.splitlines() if (directory / line).is_file()]
+    """Every file to check: tracked, or untracked and not ignored. Paths are read NUL-separated, so a
+    name Git would quote (non-ASCII, a space, a quote) is never dropped. A listed path that exists
+    but is not a readable regular file is an error: nothing Git lists goes unchecked in silence."""
+    listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                            capture_output=True, check=False)
+    if listed.returncode == 0 and listed.stdout.strip(b"\0"):
+        out: list[str] = []
+        for raw in listed.stdout.split(b"\0"):
+            if not raw:
+                continue
+            path = os.fsdecode(raw)
+            target = directory / path
+            if not os.path.lexists(target) or (target.is_symlink() and not target.exists()):
+                continue  # deleted in the working tree, or a link to nothing: there is no content to check
+            if not target.is_file():
+                raise QualityError(f"{path}: listed by Git but not a regular file (a submodule, a nested repository "
+                                   "or a special file); it cannot be checked")
+            if not os.access(target, os.R_OK):
+                raise QualityError(f"{path}: cannot be read; it cannot be checked")
+            out.append(path)
+        return out
     skip = {".git", "node_modules", ".venv", "__pycache__", ".terraform"}
     return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
                   if p.is_file() and not skip & set(p.relative_to(directory).parts))
@@ -117,7 +141,8 @@ def tool_version(profile: Mapping[str, Any], tool: str) -> str:
     if done.returncode != 0:
         raise QualityError(f"{profile['name']}: {tool}: the version command exited {done.returncode}: {first}")
     # The pinned version as a whole token: 0.11.0 must not be satisfied by 0.11.00 or 10.11.0.
-    if not re.search(rf"(?<![0-9.]){re.escape(spec['version'])}(?![0-9A-Za-z]|\.[0-9])", reported):
+    # A pre-release or build suffix (0.11.0-rc1) is another version too.
+    if not re.search(rf"(?<![0-9.]){re.escape(spec['version'])}(?![0-9A-Za-z]|\.[0-9]|[-+][0-9A-Za-z])", reported):
         raise QualityError(f"{profile['name']}: {tool} must be {spec['version']}, found: {first}")
     return spec["version"]
 
@@ -147,7 +172,7 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[:400]}")
     try:
-        found = PARSERS[check["parser"]](done, check)
+        found = PARSERS[check["parser"]](done, {**check, "_files": selected, "_directory": directory})
     except (ValueError, KeyError, TypeError) as error:
         raise QualityError(f"{profile['name']}/{check['id']}: output of {check['tool']} could not be read ({error})") from error
     if done.returncode != 0 and not found and not check.get("exit_without_findings_ok"):
@@ -263,6 +288,29 @@ def _hadolint_json(done, _check):
     return [_finding(i["code"], i["file"], i["line"], None, i["message"]) for i in _json(done.stdout, list, "hadolint")]
 
 
+def _go_list(done, check):
+    """Every listed Go file must belong to a package the linter loads. `go list ./...` names the files
+    of each package of the main module under the default build; a file left out (a build constraint,
+    a nested module, a `testdata` directory, an underscore or dot prefix) is not linted, so it is a
+    finding instead of a silence."""
+    directory = Path(check["_directory"]).resolve()
+    covered: set[str] = set()
+    text = done.stdout.strip()
+    decoder = json.JSONDecoder()
+    while text:
+        package, end = decoder.raw_decode(text)
+        text = text[end:].lstrip()
+        if not isinstance(package, dict) or "Dir" not in package:
+            raise ValueError("go list printed something that is not a package")
+        try:
+            base = Path(package["Dir"]).resolve().relative_to(directory)
+        except ValueError:
+            continue
+        for key in ("GoFiles", "CgoFiles", "TestGoFiles", "XTestGoFiles"):
+            covered.update((base / name).as_posix() for name in package.get(key) or [])
+    return [_finding(check["rule"], path, 1, None, check["message"]) for path in check["_files"] if path not in covered]
+
+
 def _regex_lines(done, check):
     """One finding per matching line. Every other non-empty line must be one the check declares as
     harmless (`quiet`); an unexpected line is an unreadable report, so a crash cannot pass as clean."""
@@ -285,13 +333,17 @@ def _regex_lines(done, check):
 
 def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
     """Directives that silence a tool are findings themselves: nothing is suppressed to get green."""
-    rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in check["rules"]]
+    rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in check["rules"] if rule.get("pattern")]
     out = []
     for path in files:
         try:
             lines = (directory / path).read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
+        except OSError as error:
+            raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
+        for item in check["rules"]:
+            # A file the profile's tools cannot check at all is reported once, whatever it contains.
+            if item.get("every_file") and any(fnmatch(path, pattern) for pattern in item["every_file"]):
+                out.append({**_finding(item["rule"], path, 1, None, item["message"]), "rule": f"gecq:{item['rule']}", "check": check["id"]})
         for number, line in enumerate(lines, start=1):
             for rule, pattern, message in rules:
                 if pattern.search(line):
@@ -303,7 +355,7 @@ PARSERS = {
     "ruff-json": _ruff_json, "eslint-json": _eslint_json, "shellcheck-json": _shellcheck_json,
     "golangci-json": _golangci_json, "tflint-json": _tflint_json, "squawk-json": _squawk_json,
     "actionlint-json": _actionlint_json, "zizmor-json": _zizmor_json, "regex-lines": _regex_lines,
-    "stylelint-json": _stylelint_json, "hadolint-json": _hadolint_json,
+    "stylelint-json": _stylelint_json, "hadolint-json": _hadolint_json, "go-list": _go_list,
 }
 
 
@@ -313,6 +365,10 @@ def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[s
               if any(fnmatch(path, pattern) for pattern in profile.get("applies") or ["*"])]
     if not listed:
         raise QualityError(f"{name}: no file in {directory} matches the profile; a check over nothing is not a pass")
+    # Every tool the profile names, not only the one a check starts: a tool can call another (actionlint
+    # runs ShellCheck), and a missing or different helper silently removes its findings.
+    for tool in profile["tools"]:
+        tool_version(profile, tool)
     findings: list[dict[str, Any]] = []
     env = overlay_env(profile, files if files is not None else listed)
     for check in profile["checks"]:
@@ -370,6 +426,13 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
             settings[f"eslint:{label}:linterOptions"] = config.get("linterOptions")
             parser_options = (config.get("languageOptions") or {}).get("parserOptions") or {}
             settings[f"eslint:{label}:parserOptions"] = {k: v for k, v in parser_options.items() if k in ("projectService", "project", "ecmaFeatures")}
+        elif kind == "stylelint-print-config":
+            config = json.loads(done.stdout)
+            label = source["label"]
+            for rule, value in (config.get("rules") or {}).items():
+                if value is None or value == [None]:
+                    continue  # switched off
+                rules[f"{tool}:{rule}@{label}"] = {"severity": "error", "options": value if isinstance(value, list) else [value]}
         elif kind == "tsc-showconfig":
             settings["tsc:compilerOptions"] = json.loads(done.stdout).get("compilerOptions")
         elif kind == "golangci-linters":
@@ -404,6 +467,9 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "material_rules": material,
         "thresholds": profile.get("thresholds", {}),
         "overlays": profile.get("overlays", []),
+        # The rest of profile.json, so that every field of it is in the lock by value.
+        "always_on_tools": sorted(profile.get("always_on_tools", [])),
+        "effective_sources": profile["effective"],
     }
     lock["digest"] = digest(lock)
     return lock
@@ -417,6 +483,14 @@ def configuration_digests(base: Path) -> dict[str, str]:
                 or relative == "effective.lock.json"):
             continue
         out[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    # A profile whose tools come from the shared Node toolchain depends on what that toolchain pins:
+    # a different version of a shared configuration package is a different rule set.
+    if "{root}/node_modules" in (base / "profile.json").read_text(encoding="utf-8"):
+        for name in NODE_PINS:
+            pin = base.parent / name
+            if not pin.is_file():
+                raise QualityError(f"{base.name}: {name} is missing beside the profiles; the Node toolchain is not pinned")
+            out[f"../{name}"] = hashlib.sha256(pin.read_bytes()).hexdigest()
     return out
 
 
@@ -476,8 +550,13 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     for rule in sorted(set(old.get("material_rules", [])) - set(new.get("material_rules", []))):
         add("weakening", f"material rule dropped: {rule}")
     for key in sorted(set(old.get("settings", {})) | set(new.get("settings", {}))):
-        if old.get("settings", {}).get(key) != new.get("settings", {}).get(key):
-            add("review", f"setting changed: {key}")
+        before, after = old.get("settings", {}).get(key, _MISSING), new.get("settings", {}).get(key, _MISSING)
+        if before == after:
+            continue
+        if key.endswith(NODE_PINS):
+            add("tool", f"dependency pins changed: {key}")
+        else:
+            _setting_changes(key, before, after, add)
     for key in sorted(set(old.get("checks", {})) - set(new.get("checks", {}))):
         add("weakening", f"check removed: {key}")
     for key in sorted(set(new.get("checks", {})) - set(old.get("checks", {}))):
@@ -490,13 +569,26 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
             add("review", f"threshold changed: {key}")
     if old.get("overlays", []) != new.get("overlays", []):
         add("review", "overlays changed")
+    if old.get("always_on_tools", []) != new.get("always_on_tools", []):
+        add("review", "always-on tools changed: which tools need no rule entry")
+    if old.get("effective_sources", []) != new.get("effective_sources", []):
+        add("review", "effective sources changed: what the lock asks the tools")
     if old.get("applies", []) != new.get("applies", []):
         add("review", "applies changed: which files the profile covers")
     if old.get("tool_commands", {}) != new.get("tool_commands", {}):
         add("review", "tool command changed: how a tool is found or started")
     before, after = old.get("configuration", {}), new.get("configuration", {})
+    parsed = set(old.get("settings", {})) | set(new.get("settings", {}))
     for path in sorted(set(before) | set(after)):
-        if before.get(path) != after.get(path):
+        if before.get(path) == after.get(path):
+            continue
+        if path.startswith("../") and path.endswith(NODE_PINS):
+            add("tool", f"dependency pins changed: {path}")
+        elif path == "profile.json" or path in parsed:
+            # Every field of profile.json, and the parsed content of this file, is in the lock by value
+            # and is compared above. The hash adds nothing but comments and layout.
+            add("note", f"configuration file changed: {path} (its content is compared entry by entry)")
+        else:
             add("review", f"configuration file changed: {path}")
     for tool in sorted(set(old.get("tools", {})) | set(new.get("tools", {}))):
         if old.get("tools", {}).get(tool) != new.get("tools", {}).get(tool):
@@ -512,6 +604,52 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
         "verdict": "unchanged" if not changes else "allowed" if (not needs_major or bumped)
         else "REFUSED: a weakening or an option change needs a major version and the CTO's approval",
     }
+
+
+_MISSING = object()
+
+
+def _setting_changes(key: str, before: Any, after: Any, add: Any) -> None:
+    """Compare one parsed configuration entry by entry and say which way each difference points.
+    An entry added to a list that switches rules on is a strengthening; an entry added under a key
+    that switches checking off (or to an ignore file) is a weakening; the reverse for removals.
+    Anything whose direction cannot be told (a changed value, an unknown key) needs review."""
+    ignore_file = "ignore" in key.rsplit("/", 1)[-1].lower() and not key.endswith((".toml", ".json", ".ini", ".mjs"))
+
+    def direction(path: Sequence[str], added: bool) -> str:
+        if ignore_file or any(name in WEAKENING_KEYS for name in path):
+            return "weakening" if added else "strengthening"
+        if path and path[-1] in STRENGTHENING_LISTS:
+            return "strengthening" if added else "weakening"
+        return "review"
+
+    def show(value: Any) -> str:
+        return json.dumps(value, sort_keys=True)[:120]
+
+    def walk(path: list[str], old: Any, new: Any) -> None:
+        if old == new:
+            return
+        where = f"{key}: {'.'.join(path)}" if path else key
+        if isinstance(old, dict) and isinstance(new, dict):
+            for name in sorted(set(old) | set(new)):
+                walk([*path, str(name)], old.get(name, _MISSING), new.get(name, _MISSING))
+        elif isinstance(old, list) and isinstance(new, list):
+            added = [item for item in new if item not in old]
+            removed = [item for item in old if item not in new]
+            if not added and not removed:
+                add("review", f"setting reordered: {where}")
+            for item in added:
+                add(direction(path, True), f"setting {where}: added {show(item)}")
+            for item in removed:
+                add(direction(path, False), f"setting {where}: removed {show(item)}")
+        elif old is _MISSING:
+            add(direction(path, True), f"setting {where}: added {show(new)}")
+        elif new is _MISSING:
+            add(direction(path, False), f"setting {where}: removed {show(old)}")
+        else:
+            add("review", f"setting changed: {where} {show(old)} -> {show(new)}")
+
+    walk([], before, after)
 
 
 # --------------------------------------------------------------------------- self-test
@@ -563,7 +701,15 @@ def qualify(root: Path = ROOT) -> dict[str, Any]:
         "python": platform.python_version(),
         "profiles": {},
     }
-    ok = True
+    record["qp_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    record["tree_sha256"] = tree_digest(root)
+    # Set by qualify.sh from outside the container; absent when qualify is run by hand.
+    record["commit"] = os.environ.get("QP_COMMIT") or "not recorded"
+    record["image"] = os.environ.get("QP_IMAGE_ID") or "not recorded"
+    ok = bool(profile_names(root))  # qualifying nothing is not a qualification
+    record["node_toolchain"] = node_toolchain(root)
+    if record["node_toolchain"]["mismatches"]:
+        ok = False
     for name in profile_names(root):
         profile = load_profile(name, root)
         entry: dict[str, Any] = {"version": profile["version"], "tools": {}, "material_rules": len(profile.get("material_rules", []))}
@@ -581,13 +727,53 @@ def qualify(root: Path = ROOT) -> dict[str, Any]:
                           capture_output=True, text=True, check=False, env={**os.environ, "QP_LIVE": "1", "QP_REQUIRE_LIVE": "1"})
     tail = done.stderr.strip().splitlines()[-4:]
     ran = re.search(r"Ran (\d+) tests?", done.stderr)
-    skipped = re.search(r"skipped=(\d+)", done.stderr)
-    record["tests"] = {"ran": int(ran.group(1)) if ran else 0, "skipped": int(skipped.group(1)) if skipped else 0,
+    count = lambda label: int(found.group(1)) if (found := re.search(rf"{label}=(\d+)", done.stderr)) else 0  # noqa: E731
+    record["tests"] = {"ran": int(ran.group(1)) if ran else 0, "skipped": count("skipped"),
+                       "expected_failures": count("expected failures"), "unexpected_successes": count("unexpected successes"),
                        "exit": done.returncode, "summary": tail[-1] if tail else ""}
-    if done.returncode != 0 or record["tests"]["skipped"] or not record["tests"]["ran"]:
+    tests = record["tests"]
+    # A test that is skipped, or marked as expected to fail, did not show what it claims to show.
+    if done.returncode != 0 or tests["skipped"] or tests["expected_failures"] or tests["unexpected_successes"] or not tests["ran"]:
         ok = False
     record["result"] = "QUALIFIED" if ok else "NOT QUALIFIED"
     return record
+
+
+def tree_digest(root: Path) -> str:
+    """One hash over every file of the profiles (not installed packages or bytecode): what was qualified."""
+    body = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if not path.is_file() or path.is_symlink() or {"node_modules", "__pycache__"} & set(relative.split("/")):
+            continue
+        body.update(relative.encode() + b"\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\n")
+    return body.hexdigest()
+
+
+def node_toolchain(root: Path) -> dict[str, Any]:
+    """Compare every installed Node package with package-lock.json. A package at another version, or
+    missing, means the tools that ran are not the tools that are pinned."""
+    lock_file = root / "package-lock.json"
+    if not lock_file.is_file():
+        return {"packages": 0, "mismatches": []}
+    packages = json.loads(lock_file.read_text(encoding="utf-8")).get("packages") or {}
+    mismatches: list[str] = []
+    checked = 0
+    for key, entry in sorted(packages.items()):
+        if not key.startswith("node_modules/"):
+            continue
+        manifest = root / key / "package.json"
+        if not manifest.is_file():
+            if not entry.get("optional"):  # an optional package for another platform is legitimately absent
+                mismatches.append(f"{key}: not installed")
+            continue
+        checked += 1
+        installed = json.loads(manifest.read_text(encoding="utf-8")).get("version")
+        if installed != entry.get("version"):
+            mismatches.append(f"{key}: installed {installed}, locked {entry.get('version')}")
+    if not checked:
+        mismatches.append("node_modules: nothing installed")
+    return {"packages": checked, "mismatches": mismatches}
 
 
 # --------------------------------------------------------------------------- finding-level ratchet
@@ -655,28 +841,54 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     """Compare findings with the remediation inventory by fingerprint, never by count.
 
     new: in neither the inventory nor a live exception. These fail.
-    resolved: inventory entries no longer found. They leave the inventory and cannot return.
+    resolved: inventory entries no longer found. `shrink` (the CLI's `ratchet --write`) removes them;
+    once the shrunk inventory is committed they cannot return.
     """
     today = today or dt.date.today()
     known = {entry["fingerprint"] for entry in inventory.get("findings", [])}
-    live, expired = set(), []
-    for entry in (exceptions or {}).get("exceptions", []):
-        if dt.date.fromisoformat(entry["expires"]) >= today:
-            live.add(entry["fingerprint"])
-        else:
-            expired.append(entry["id"])
+    entries = exception_entries(exceptions, today)
+    live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}
     present = {finding["fingerprint"] for finding in current}
     new = [finding for finding in current if finding["fingerprint"] not in known and finding["fingerprint"] not in live]
-    used_expired = [entry["id"] for entry in (exceptions or {}).get("exceptions", [])
-                    if entry["id"] in expired and entry["fingerprint"] in present]
+    used = [entry for entry in entries if entry["fingerprint"] in present and entry["fingerprint"] not in known]
+    used_live = [entry for entry in used if entry["_expires"] >= today]
+    # A finding let through by an exception is an override, attributable to whoever approved it. It
+    # is reported as such and never as a clean pass.
+    result = "FAIL" if new else "PASS WITH EXCEPTIONS" if used_live else "PASS"
     return {
-        "result": "FAIL" if new else "PASS",
+        "result": result,
         "new": new,
         "resolved": sorted(known - present),
         "remaining": len(known & present),
         "excepted": len(live & present),
-        "expired_exceptions_in_use": used_expired,
+        "exceptions_used": [{key: entry[key] for key in EXCEPTION_FIELDS} for entry in used_live],
+        "expired_exceptions_in_use": [entry["id"] for entry in used if entry["_expires"] < today],
     }
+
+
+EXCEPTION_FIELDS = ("id", "fingerprint", "reason", "owner", "approved_by", "expires")
+
+
+def exception_entries(exceptions: Mapping[str, Any] | None, today: dt.date) -> list[dict[str, Any]]:
+    """Each exception names one finding, why, who owns it, who approved it and when it ends. An entry
+    without those, with a date that is not a date, or running more than a year ahead, is an error."""
+    out: list[dict[str, Any]] = []
+    listed = (exceptions or {}).get("exceptions", [])
+    if not isinstance(listed, list):
+        raise QualityError("exceptions: `exceptions` must be a list")
+    for entry in listed:
+        label = entry.get("id", "?") if isinstance(entry, dict) else "?"
+        missing = [key for key in EXCEPTION_FIELDS if not (isinstance(entry, dict) and isinstance(entry.get(key), str) and entry[key].strip())]
+        if missing:
+            raise QualityError(f"exception {label}: {', '.join(missing)} must be given")
+        try:
+            expires = dt.date.fromisoformat(entry["expires"])
+        except ValueError as error:
+            raise QualityError(f"exception {label}: expires must be a date (YYYY-MM-DD)") from error
+        if (expires - today).days > MAX_EXCEPTION_DAYS:
+            raise QualityError(f"exception {label}: expires more than {MAX_EXCEPTION_DAYS} days ahead; an exception is dated, not permanent")
+        out.append({**entry, "_expires": expires})
+    return out
 
 
 def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -765,8 +977,15 @@ def _dispatch(options: argparse.Namespace) -> int:
     inventory = json.loads(options.inventory.read_text()) if options.inventory else {"findings": []}
     exceptions = json.loads(options.exceptions.read_text()) if options.exceptions else None
     verdict = ratchet(current, inventory, exceptions)
+    if options.write:
+        # The inventory after this run: it only loses entries. Committing it is what stops a resolved
+        # finding from returning, so the gate's caller writes it back on the default branch.
+        if not options.inventory:
+            raise QualityError("ratchet --write needs --inventory")
+        options.inventory.write_text(json.dumps(shrink(inventory, current), indent=2) + "\n", encoding="utf-8")
+        verdict["inventory_written"] = str(options.inventory)
     print(json.dumps(verdict, indent=2))
-    return int(verdict["result"] != "PASS")
+    return int(verdict["result"] == "FAIL")
 
 
 if __name__ == "__main__":

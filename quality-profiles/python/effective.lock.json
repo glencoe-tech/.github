@@ -1,4 +1,7 @@
 {
+  "always_on_tools": [
+    "mypy"
+  ],
   "applies": [
     "*.py"
   ],
@@ -67,8 +70,13 @@
         },
         {
           "message": "an unconditional skip hides a test; use skipif or skipUnless with a real condition and a reason",
-          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@unittest\\.skip\\(",
+          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@(?:unittest\\.)?skip\\(|pytestmark\\s*=.*\\bmark\\.skip\\b(?!if)|^pytest\\.skip\\(",
           "rule": "unconditional-skip"
+        },
+        {
+          "message": "no_type_check switches the type checker off for a function or class",
+          "pattern": "\\bno_type_check(?:_decorator)?\\b",
+          "rule": "suppression-no-type-check"
         }
       ]
     },
@@ -95,16 +103,46 @@
   },
   "configuration": {
     "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
-    "profile.json": "f4784efd04781e1c2798ea7a853ff866082cae9b4bda7bc79a37bc0f91e2c720",
+    "profile.json": "f7dcc3f5a28560f3915efc48998b7b0081dc37f43351b85d089f47fb38abb0d7",
     "ruff.toml": "d7a96d5060231b27a75cd6f5b4cc13f4c76559c88048b50155ded849c7d4b064"
   },
-  "digest": "55139b8841970c55585a52e48e0530837ecb7730520416272c9dfa2c68dcd8fa",
+  "digest": "e5db16f988e172da51852cc6ae1f7ca275aaaca9b95e3e34db61135392ad1e8f",
+  "effective_sources": [
+    {
+      "argv": [
+        "check",
+        "--config",
+        "{profile}/ruff.toml",
+        "--show-settings",
+        "ruff.toml"
+      ],
+      "kind": "ruff-settings",
+      "settings": [
+        "linter.mccabe.max_complexity",
+        "linter.pylint.max_args",
+        "linter.pylint.max_branches",
+        "linter.pylint.max_statements",
+        "linter.pylint.max_nested_blocks",
+        "linter.line_length"
+      ],
+      "tool": "ruff"
+    },
+    {
+      "file": "ruff.toml",
+      "kind": "toml"
+    },
+    {
+      "file": "mypy.ini",
+      "kind": "ini"
+    }
+  ],
   "exclusions": [
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
   ],
   "material_rules": [
     "gecq:suppression-format-off",
     "gecq:suppression-mypy-directive",
+    "gecq:suppression-no-type-check",
     "gecq:suppression-noqa",
     "gecq:unconditional-skip",
     "mypy:arg-type",
@@ -1694,5 +1732,5 @@
     "mypy": "2.2.0",
     "ruff": "0.15.20"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

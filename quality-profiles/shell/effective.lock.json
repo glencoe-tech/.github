@@ -1,4 +1,7 @@
 {
+  "always_on_tools": [
+    "shellcheck"
+  ],
   "applies": [
     "*.sh",
     "*.bash"
@@ -48,7 +51,8 @@
   "configuration": {
     "profile.json": "5df2b579d740fc034fa69333f33b7d50c04150f8bd1aaaf7209e3134fc2c6a47"
   },
-  "digest": "d5ae6fdcd318e272b2ef96cc6d7effc2d4251fd8d93b97ad76aae290cfc84e98",
+  "digest": "9e2edd0c7bfa8c2f21da9a6f01c312d267d62ceee7a6877a40be5c1753fc19e2",
+  "effective_sources": [],
   "exclusions": [],
   "material_rules": [
     "gecq:suppression-shellcheck-disable",

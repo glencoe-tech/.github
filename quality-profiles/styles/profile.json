@@ -1,6 +1,6 @@
 {
   "name": "styles",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
     "*.css",
     "*.scss"
@@ -27,9 +27,7 @@
       ]
     }
   },
-  "always_on_tools": [
-    "stylelint"
-  ],
+  "always_on_tools": [],
   "checks": [
     {
       "id": "format",
@@ -95,8 +93,36 @@
   ],
   "effective": [
     {
+      "kind": "stylelint-print-config",
+      "tool": "stylelint",
+      "label": "css",
+      "cwd": "fixtures/pass/clean",
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--print-config",
+        "site.css"
+      ]
+    },
+    {
+      "kind": "stylelint-print-config",
+      "tool": "stylelint",
+      "label": "scss",
+      "cwd": "fixtures/pass/clean",
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--print-config",
+        "theme.scss"
+      ]
+    },
+    {
       "kind": "text",
       "file": "stylelint.config.mjs"
+    },
+    {
+      "kind": "text",
+      "file": "ignore"
     }
   ],
   "exclusions": [

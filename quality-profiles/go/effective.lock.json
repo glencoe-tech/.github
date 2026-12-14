@@ -1,8 +1,29 @@
 {
+  "always_on_tools": [],
   "applies": [
     "*.go"
   ],
   "checks": {
+    "coverage": {
+      "argv": [
+        "list",
+        "-e",
+        "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
+        "./..."
+      ],
+      "exit_without_findings_ok": true,
+      "files": [
+        "*.go"
+      ],
+      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "ok_exit": [
+        0,
+        1
+      ],
+      "parser": "go-list",
+      "rule": "file-not-linted",
+      "tool": "go"
+    },
     "format": {
       "argv": [
         "-l",
@@ -49,17 +70,36 @@
     }
   },
   "configuration": {
-    "golangci.json": "ae5fec3917c26cef837fdfd2abd823cb58e8467d796d89436a928a89d4aa09ee",
-    "profile.json": "4c94c81aa38ac458ddcbdea2645e2a2b7800cfbcd7ad034454705990f7d9b911"
+    "golangci.json": "ffeebe78359e78a0f932cf92cf2093ad652a3308f22ab5ac126fd33a4c93133a",
+    "profile.json": "0c0182d4323747afbd9a9b0b3e7eb9301d3271440f9db09808d02c1c1398ac8c"
   },
-  "digest": "f0518977113cbda6d678e2dbf950f78e6c3c355170c36f5db74296ef4199445a",
+  "digest": "888c8bd0779724c73cb748b32e9df0f56febae499f9a3177d96443befd2b8d26",
+  "effective_sources": [
+    {
+      "argv": [
+        "linters",
+        "--config",
+        "{profile}/golangci.json",
+        "--json"
+      ],
+      "kind": "golangci-linters",
+      "tool": "golangci-lint"
+    },
+    {
+      "file": "golangci.json",
+      "kind": "json"
+    }
+  ],
   "exclusions": [
-    "generated code (strict detection by the standard generated-file header)",
     "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
   ],
   "material_rules": [
     "gecq:suppression-nolint",
+    "go:file-not-linted",
+    "go:file-not-linted",
+    "go:file-not-linted",
     "gofmt:format",
+    "golangci-lint:errcheck",
     "golangci-lint:errcheck",
     "golangci-lint:errorlint",
     "golangci-lint:gosec",
@@ -143,7 +183,7 @@
           "usestdlibvars"
         ],
         "exclusions": {
-          "generated": "strict",
+          "generated": "disable",
           "rules": [
             {
               "linters": [
@@ -173,6 +213,15 @@
     "complexity_ceiling": 20
   },
   "tool_commands": {
+    "go": {
+      "argv": [
+        "go"
+      ],
+      "version_argv": [
+        "go",
+        "version"
+      ]
+    },
     "gofmt": {
       "argv": [
         "gofmt"
@@ -193,8 +242,9 @@
     }
   },
   "tools": {
+    "go": "go1.26.5",
     "gofmt": "go1.26.5",
     "golangci-lint": "2.12.2"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

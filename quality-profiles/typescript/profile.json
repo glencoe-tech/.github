@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "applies": [
     "*.ts",
     "*.tsx",
@@ -63,7 +63,7 @@
         "{profile}/prettierignore",
         "--no-editorconfig",
         "--no-error-on-unmatched-pattern",
-        "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+        "{files}"
       ],
       "quiet": [
         "^Checking formatting\\.\\.\\.$",
@@ -72,6 +72,16 @@
         "^\\[error\\] No files matching the pattern were found",
         "^Error occurred when checking code style in",
         "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ],
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts",
+        "*.js",
+        "*.jsx",
+        "*.mjs",
+        "*.cjs"
       ]
     },
     {
@@ -85,7 +95,7 @@
         "--no-warn-ignored",
         "--format",
         "json",
-        "."
+        "{files}"
       ]
     },
     {
@@ -163,7 +173,7 @@
         },
         {
           "rule": "unconditional-skip",
-          "pattern": "\\b(?:it|test|describe)\\.skip\\(",
+          "pattern": "\\b(?:it|test|describe)\\.skip\\(|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test"
         },
         {
@@ -270,7 +280,7 @@
   ],
   "exclusions": [
     "eslint:@typescript-eslint/unbound-method in test files: matchers are passed unbound by design",
-    "build output and dependency directories: node_modules, dist, .next, .open-next, .wrangler, coverage",
+    "dependency and framework output directories: node_modules, .next, .open-next, .wrangler; files are taken from the tree, so ignored build output is never read",
     "type-aware rules are off for *.js, *.jsx, *.mjs, *.cjs and *.astro: there is no type information to check them against"
   ],
   "thresholds": {

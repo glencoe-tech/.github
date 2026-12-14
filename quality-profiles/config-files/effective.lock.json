@@ -1,4 +1,7 @@
 {
+  "always_on_tools": [
+    "prettier"
+  ],
   "applies": [
     "*.json",
     "*.jsonc",
@@ -15,7 +18,7 @@
         "{profile}/prettierignore",
         "--no-editorconfig",
         "--no-error-on-unmatched-pattern",
-        "**/*.{json,jsonc,yaml,yml}"
+        "{files}"
       ],
       "message": "prettier would change this file",
       "ok_exit": [
@@ -38,13 +41,21 @@
     }
   },
   "configuration": {
+    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
     "prettier.config.mjs": "3b970d6906b97b14fd3535eac17f9dff1cd70610db3cc467bc35bf5890b684a8",
-    "prettierignore": "86f338cf562cad7f7199f1e920d97d2dbbbdc1fb34d084ea6b2784998d1b994d",
-    "profile.json": "0bfbaaaf94321e14636e80877ab95cf570461360c06c262e9a9c2f0b976d8417"
+    "prettierignore": "c6e320ea4aac2d01d77433365216cb05e37c970976c1018b4fbf0168312d20b8",
+    "profile.json": "bf4e52838089fb6c55b0164347489e287ddad9808bffeee8ef2a75e2f1bc49a7"
   },
-  "digest": "4eb73cbf53d074cf5e9f1072c4c971548c0d70b6003f524d99f2394e0f639134",
+  "digest": "53944988181bb42efd7c5392deb44a63e00986a847a578aec766ea9ac66f5a2c",
+  "effective_sources": [
+    {
+      "file": "prettierignore",
+      "kind": "text"
+    }
+  ],
   "exclusions": [
-    "lock files and build output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, dist, .next, .open-next, .wrangler, coverage, .terraform"
+    "lock files and framework output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, .next, .open-next, .wrangler, .terraform"
   ],
   "material_rules": [
     "prettier:SyntaxError",
@@ -57,11 +68,9 @@
   "settings": {
     "prettierignore": [
       "node_modules",
-      "dist",
       ".next",
       ".open-next",
       ".wrangler",
-      "coverage",
       "package-lock.json",
       "pnpm-lock.yaml",
       "*.lock.json",
@@ -83,5 +92,5 @@
   "tools": {
     "prettier": "3.10.2"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

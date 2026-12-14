@@ -18,6 +18,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -80,6 +81,66 @@ class Profiles(unittest.TestCase):
         self.assertEqual(qp.census(["README.md", "notes.sql"], ROOT), [])
         self.assertEqual(qp.census(["src/util.js"], ROOT), ["typescript"])
         self.assertEqual(qp.census(["web/Dockerfile.prod", "package.json"], ROOT), ["config-files", "docker"])
+
+    def test_census_knows_the_other_names_a_container_or_tofu_file_goes_by(self) -> None:
+        for name in ("Dockerfile-prod", "api/Dockerfile-prod", "Containerfile", "api/Containerfile", "docker/prod.dockerfile",
+                     "build/app.Dockerfile"):
+            self.assertEqual(qp.census([name], ROOT), ["docker"], name)
+        self.assertEqual(qp.census(["infra/main.tofu"], ROOT), ["opentofu"])
+
+
+class Tree(unittest.TestCase):
+    """What is checked is what Git lists. Nothing listed is dropped without an error."""
+
+    def repo(self, directory: str) -> Path:
+        repo = Path(directory)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "ok.py").write_text("VALUE = 1\n")
+        return repo
+
+    def test_a_non_ascii_or_spaced_file_name_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            (repo / "caf\u00e9.py").write_text("VALUE = 2\n")
+            (repo / "with space.py").write_text("VALUE = 3\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            self.assertEqual(sorted(qp.tree(repo)), sorted(["caf\u00e9.py", "ok.py", "with space.py"]))
+
+    def test_a_listed_path_that_is_not_a_regular_file_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            subprocess.run(["git", "init", "-q", str(repo / "vendored")], check=True)  # a nested repository
+            (repo / "vendored" / "x.py").write_text("VALUE = 4\n")
+            with self.assertRaisesRegex(qp.QualityError, "not a regular file"):
+                qp.tree(repo)
+
+    def test_a_file_that_cannot_be_read_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            with mock.patch.object(qp.os, "access", return_value=False), self.assertRaisesRegex(qp.QualityError, "cannot be read"):
+                qp.tree(repo)
+
+    def test_a_file_deleted_from_the_working_tree_is_not_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            (repo / "gone.py").write_text("VALUE = 5\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            (repo / "gone.py").unlink()
+            self.assertEqual(qp.tree(repo), ["ok.py"])
+
+    def test_the_scan_refuses_a_file_it_cannot_read(self) -> None:
+        check = {"id": "suppressions", "rules": [{"rule": "r", "pattern": "x", "message": "m"}]}
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "cannot read missing.py"):
+            qp._scan(check, Path(directory), ["missing.py"])
+
+    def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
+        check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
+                                                 {"rule": "r", "pattern": "tflint-ignore", "message": "m"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "a.tofu").write_text("x\ny\n")
+            (Path(directory) / "b.tf").write_text("x\n")
+            found = qp._scan(check, Path(directory), ["a.tofu", "b.tf"])
+            self.assertEqual([(f["rule"], f["path"], f["line"]) for f in found], [("gecq:tofu-file-not-linted", "a.tofu", 1)])
 
 
 class Parsers(unittest.TestCase):
@@ -160,6 +221,69 @@ class FailClosed(unittest.TestCase):
                 qp.tool_version(self.fake_version(close), "tool")
         for exact in ("ShellCheck 0.11.0", "v0.11.0", "version: 0.11.0", "tool 0.11.0 (compiled: yes)", "tool has version 0.11.0."):
             self.assertEqual(qp.tool_version(self.fake_version(exact), "tool"), "0.11.0")
+
+    def test_a_pre_release_or_build_of_the_pinned_version_is_another_version(self) -> None:
+        for close in ("ShellCheck 0.11.0-rc1", "tool 0.11.0+local", "v0.11.0-beta.2"):
+            with self.assertRaisesRegex(qp.QualityError, "must be 0.11.0"):
+                qp.tool_version(self.fake_version(close), "tool")
+
+    def profile_root(self, directory: str, **second: object) -> Path:
+        """A real profile directory with two tools; the only check starts the first."""
+        root = Path(directory) / "profiles"
+        (root / "t").mkdir(parents=True)
+        version = sys.version.split()[0]
+        (root / "t" / "profile.json").write_text(json.dumps({
+            "name": "t", "version": "0.1.0", "applies": ["*.x"],
+            "tools": {"tool": {"version": version, "argv": ["python3"], "version_argv": ["python3", "--version"]},
+                      "helper": {"version": version, "argv": ["python3"], "version_argv": ["python3", "--version"], **second}},
+            "checks": [{"id": "c", "tool": "tool", "parser": "ruff-json", "argv": ["-c", "print('[]')"]}]}))
+        return root
+
+    def test_every_tool_a_profile_names_is_verified_not_only_the_one_a_check_starts(self) -> None:
+        """actionlint runs ShellCheck itself: without ShellCheck its findings vanish and nothing errors."""
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target"
+            target.mkdir()
+            (target / "a.x").write_text("x")
+            self.assertEqual(qp.run_profile("t", target, self.profile_root(directory)), [])  # positive control
+        for broken, message in (({"version_argv": ["definitely-not-installed-xyz"]}, "not installed"), ({"version": "0.0.1"}, "must be 0.0.1")):
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "target"
+                target.mkdir()
+                (target / "a.x").write_text("x")
+                with self.assertRaisesRegex(qp.QualityError, message):
+                    qp.run_profile("t", target, self.profile_root(directory, **broken))
+
+    def test_a_check_verifies_its_own_tool_before_it_runs(self) -> None:
+        profile = self.profile()  # pinned at 9.9.9, which python3 is not
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "must be 9.9.9"):
+            qp.run_check(profile, profile["checks"][0], Path(directory), ["a.x"])
+
+    def test_a_finding_outside_the_directory_being_checked_is_an_error(self) -> None:
+        profile = self.profile(version=sys.version.split()[0])
+        report = json.dumps([{"code": "S608", "filename": "../elsewhere/q.py", "message": "m",
+                              "location": {"row": 1}, "end_location": {"row": 1}}])
+        profile["checks"][0]["argv"] = ["-c", f"print({report!r})"]
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "outside the directory"):
+            qp.run_check(profile, profile["checks"][0], Path(directory), ["a.x"])
+
+    def test_a_stylesheet_the_linter_could_not_parse_is_an_error(self) -> None:
+        report = json.dumps([{"source": "a.css", "parseErrors": [{"text": "Unclosed block"}], "warnings": []}])
+        with self.assertRaisesRegex(ValueError, "Unclosed block"):
+            qp.PARSERS["stylelint-json"](done(report), {})
+
+    def test_go_files_outside_the_linted_packages_are_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            packages = (json.dumps({"Dir": str(base), "GoFiles": ["main.go"], "TestGoFiles": ["main_test.go"]}) + "\n"
+                        + json.dumps({"Dir": str(base / "pkg" / "a"), "GoFiles": ["a.go"]}) + "\n")
+            check = {"rule": "file-not-linted", "message": "m", "_directory": base,
+                     "_files": ["main.go", "main_test.go", "pkg/a/a.go", "hidden.go", "svc/svc.go", "testdata/x.go"]}
+            found = qp.PARSERS["go-list"](done(packages), check)
+            self.assertEqual([f["path"] for f in found], ["hidden.go", "svc/svc.go", "testdata/x.go"])
+            self.assertEqual(len(qp.PARSERS["go-list"](done(""), check)), 6)  # no package at all: nothing is linted
+            with self.assertRaises(ValueError):
+                qp.PARSERS["go-list"](done("go: cannot find main module"), check)
 
     def test_a_version_command_that_fails_is_an_error_even_when_it_prints_the_version(self) -> None:
         with self.assertRaisesRegex(qp.QualityError, "version command exited 7"):
@@ -297,6 +421,81 @@ class LockClassification(unittest.TestCase):
             self.assertIn({"direction": "review", "change": change}, verdict["changes"])
             self.assertFalse(verdict["allowed"], change)
 
+    def test_overlay_always_on_and_source_changes_need_review(self) -> None:
+        base = {**self.BASE, "overlays": [{"name": "next", "when": ["next.config.*"], "env": {"GECQ_NEXT": "1"}}],
+                "always_on_tools": [], "effective_sources": [{"kind": "toml", "file": "ruff.toml"}]}
+        for change, edit in (("overlays changed", {"overlays": []}),
+                             ("always-on tools changed: which tools need no rule entry", {"always_on_tools": ["ruff"]}),
+                             ("effective sources changed: what the lock asks the tools", {"effective_sources": []})):
+            verdict = qp.classify(base, {**copy.deepcopy(base), **edit})
+            self.assertEqual(verdict["changes"], [{"direction": "review", "change": change}])
+            self.assertFalse(verdict["allowed"], change)
+
+    def real(self, name: str = "python") -> dict:
+        return qp.read_lock(qp.load_profile(name, ROOT))
+
+    def test_on_the_real_python_lock_adding_a_rule_family_is_allowed(self) -> None:
+        """What the reviewer did: add a family to ruff's `select`. The configuration file's hash changes
+        with it; that alone must not turn a strengthening into a refusal."""
+        old = self.real()
+        new = copy.deepcopy(old)
+        new["settings"]["ruff.toml"]["lint"]["select"].append("FBT")
+        new["rules"]["ruff:FBT001"] = {"severity": "error"}
+        new["configuration"]["ruff.toml"] = "0" * 64
+        verdict = qp.classify(old, new)
+        self.assertEqual({item["direction"] for item in verdict["changes"]}, {"strengthening", "note"})
+        self.assertTrue(verdict["allowed"], verdict["changes"])
+
+    def test_on_the_real_python_lock_each_way_of_switching_checking_off_is_refused(self) -> None:
+        old = self.real()
+        family = old["settings"]["ruff.toml"]["lint"]["select"][0]
+        edits = {
+            f'setting ruff.toml: lint.select: removed "{family}"': lambda s: s["ruff.toml"]["lint"]["select"].remove(family),
+            'setting ruff.toml: lint.ignore: added ["S608"]': lambda s: s["ruff.toml"]["lint"].setdefault("ignore", []).append("S608"),
+            'setting ruff.toml: lint.per-file-ignores.src/**: added ["S608"]':
+                lambda s: s["ruff.toml"]["lint"].setdefault("per-file-ignores", {}).update({"src/**": ["S608"]}),
+            'setting mypy.ini: mypy.ignore_errors: added "True"': lambda s: s["mypy.ini"]["mypy"].update({"ignore_errors": "True"}),
+        }
+        for change, edit in edits.items():
+            new = copy.deepcopy(old)
+            edit(new["settings"])
+            new["configuration"]["ruff.toml"] = "0" * 64
+            verdict = qp.classify(old, new)
+            self.assertIn({"direction": "weakening", "change": change}, verdict["changes"])
+            self.assertFalse(verdict["allowed"], change)
+
+    def test_an_ignore_file_line_points_the_same_way(self) -> None:
+        old = self.real("config-files")
+        new = copy.deepcopy(old)
+        new["settings"]["prettierignore"].append("src")
+        self.assertFalse(qp.classify(old, new)["allowed"])
+        self.assertIn({"direction": "weakening", "change": 'setting prettierignore: added "src"'}, qp.classify(old, new)["changes"])
+        self.assertTrue(qp.classify(new, old)["allowed"])  # taking the line out again is a strengthening
+
+    def test_on_a_real_node_lock_a_tool_and_dependency_bump_is_allowed(self) -> None:
+        old = self.real("styles")
+        new = copy.deepcopy(old)
+        new["tools"]["stylelint"] = "18.3.0"
+        new["configuration"]["profile.json"] = "1" * 64
+        new["configuration"]["../package.json"] = "2" * 64
+        new["configuration"]["../package-lock.json"] = "3" * 64
+        verdict = qp.classify(old, new)
+        self.assertEqual({item["direction"] for item in verdict["changes"]}, {"tool", "note"})
+        self.assertTrue(verdict["allowed"])
+        dropped = copy.deepcopy(new)  # the same bump, but the new shared configuration lost a rule
+        del dropped["rules"]["stylelint:block-no-empty@css"]
+        self.assertFalse(qp.classify(old, dropped)["allowed"])
+
+    def test_every_node_profile_lock_pins_the_shared_toolchain(self) -> None:
+        import hashlib
+
+        for name in ("typescript", "styles", "config-files"):
+            configuration = self.real(name)["configuration"]
+            for pin in ("package.json", "package-lock.json"):
+                self.assertEqual(configuration[f"../{pin}"], hashlib.sha256((ROOT / pin).read_bytes()).hexdigest(), name)
+        self.assertNotIn("../package.json", self.real("python")["configuration"])
+        self.assertTrue(any(rule.startswith("stylelint:property-no-unknown@") for rule in self.real("styles")["rules"]))
+
     def test_a_tool_upgrade_alone_is_not_a_weakening(self) -> None:
         verdict = self.changed(tools={"ruff": "0.16.0"})
         self.assertEqual(verdict["changes"], [{"direction": "tool", "change": "tool version: ruff 0.15.20 -> 0.16.0"}])
@@ -413,13 +612,41 @@ class Ratchet(unittest.TestCase):
     def test_exceptions_are_per_finding_and_expire(self) -> None:
         current = self.findings(self.SOURCE)
         target = current[0]["fingerprint"]
-        live = {"exceptions": [{"id": "GECQ-EX-0001", "fingerprint": target, "expires": "2027-03-01"}]}
+        live = {"exceptions": [self.exception(target)]}
         today = dt.date(2026, 12, 13)
         verdict = qp.ratchet(current, {"findings": []}, live, today)
         self.assertEqual((verdict["result"], len(verdict["new"]), verdict["excepted"]), ("FAIL", 1, 1))
-        expired = {"exceptions": [{"id": "GECQ-EX-0001", "fingerprint": target, "expires": "2026-12-01"}]}
+        expired = {"exceptions": [self.exception(target, expires="2026-12-01")]}
         verdict = qp.ratchet(current, {"findings": []}, expired, today)
         self.assertEqual((len(verdict["new"]), verdict["expired_exceptions_in_use"]), (2, ["GECQ-EX-0001"]))
+
+    def exception(self, fingerprint: str, **edits: object) -> dict:
+        return {"id": "GECQ-EX-0001", "fingerprint": fingerprint, "reason": "vendor fix due in January", "owner": "CTO",
+                "approved_by": "CTO", "expires": "2027-03-01", **edits}
+
+    def test_a_finding_let_through_by_an_exception_is_not_reported_as_a_clean_pass(self) -> None:
+        current = self.findings(self.SOURCE)
+        today = dt.date(2026, 12, 13)
+        inventory = self.inventory(current[1:])
+        clean = qp.ratchet(current[1:], inventory, None, today)
+        self.assertEqual((clean["result"], clean["exceptions_used"]), ("PASS", []))
+        verdict = qp.ratchet(current, inventory, {"exceptions": [self.exception(current[0]["fingerprint"])]}, today)
+        self.assertEqual(verdict["result"], "PASS WITH EXCEPTIONS")
+        self.assertEqual(verdict["exceptions_used"][0]["approved_by"], "CTO")
+        self.assertEqual(verdict["exceptions_used"][0]["reason"], "vendor fix due in January")
+
+    def test_an_exception_must_say_why_who_and_until_when(self) -> None:
+        current = self.findings(self.SOURCE)
+        target = current[0]["fingerprint"]
+        today = dt.date(2026, 12, 13)
+        for edits, message in (({"reason": ""}, "reason must be given"), ({"approved_by": None}, "approved_by must be given"),
+                               ({"owner": " "}, "owner must be given"), ({"expires": "soon"}, "must be a date"),
+                               ({"expires": "9999-12-31"}, "more than 366 days ahead")):
+            with self.assertRaisesRegex(qp.QualityError, message):
+                qp.ratchet(current, {"findings": []}, {"exceptions": [self.exception(target, **edits)]}, today)
+        bare = {"exceptions": [{"id": "GECQ-EX-0002", "fingerprint": target}]}
+        with self.assertRaisesRegex(qp.QualityError, "reason, owner, approved_by, expires must be given"):
+            qp.ratchet(current, {"findings": []}, bare, today)
 
     def test_an_empty_inventory_reports_every_finding_as_new(self) -> None:
         verdict = qp.ratchet(self.findings(self.SOURCE), {"findings": []})
@@ -451,6 +678,122 @@ class Qualification(unittest.TestCase):
             self.assertEqual(record["profiles"]["shell"]["result"], "FAIL")
             self.assertIn("not installed", record["profiles"]["shell"]["error"])
             self.assertEqual(record["tests"]["skipped"], 1)
+
+
+class QualificationRefusals(unittest.TestCase):
+    """Each thing a qualification must refuse, one at a time, with the tools and self-test stubbed so
+    that the refusal under test is the only possible cause."""
+
+    PASSING = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(1, 1)\n"
+
+    def record(self, test_source: str | None, selftest: list[str] | None = None, profiles: bool = True) -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            if profiles:
+                shutil.copytree(ROOT / "shell", root / "shell")
+            (root / "tests").mkdir()
+            if test_source is not None:
+                (root / "tests" / "test_x.py").write_text(test_source)
+            with mock.patch.object(qp, "tool_version", return_value="x"), \
+                    mock.patch.object(qp, "selftest", return_value=selftest or []):
+                return qp.qualify(root)
+
+    def test_the_control_qualifies(self) -> None:
+        record = self.record(self.PASSING)
+        self.assertEqual(record["result"], "QUALIFIED", record)
+        self.assertEqual((record["tests"]["ran"], record["tests"]["skipped"]), (1, 0))
+        self.assertRegex(record["qp_sha256"], "^[0-9a-f]{64}$")
+        self.assertRegex(record["tree_sha256"], "^[0-9a-f]{64}$")
+        self.assertIn("commit", record)
+        self.assertIn("image", record)
+
+    def test_each_way_the_test_run_can_prove_nothing_is_refused(self) -> None:
+        cases = {
+            "skipped": self.PASSING.replace("    def test_a", "    @unittest.skip('no tool')\n    def test_a"),
+            "expected failure": self.PASSING.replace("    def test_a", "    @unittest.expectedFailure\n    def test_a").replace("(1, 1)", "(1, 2)"),
+            "unexpected success": self.PASSING.replace("    def test_a", "    @unittest.expectedFailure\n    def test_a"),
+            "failing": self.PASSING.replace("(1, 1)", "(1, 2)"),
+            "erroring": self.PASSING.replace("self.assertEqual(1, 1)", "raise RuntimeError('boom')"),
+            "no test at all": None,
+        }
+        for name, source in cases.items():
+            self.assertEqual(self.record(source)["result"], "NOT QUALIFIED", name)
+
+    def test_a_failing_self_test_is_refused_whatever_the_tests_say(self) -> None:
+        record = self.record(self.PASSING, selftest=["pass/clean: expected no finding, got ['shellcheck:SC2086']"])
+        self.assertEqual((record["result"], record["profiles"]["shell"]["result"]), ("NOT QUALIFIED", "FAIL"))
+
+    def test_qualifying_no_profile_is_refused(self) -> None:
+        self.assertEqual(self.record(self.PASSING, profiles=False)["result"], "NOT QUALIFIED")
+
+    def node_root(self, directory: str, installed: str | None) -> Path:
+        root = Path(directory)
+        (root / "package-lock.json").write_text(json.dumps({"packages": {
+            "": {"name": "x"}, "node_modules/a": {"version": "1.2.3"}, "node_modules/b-other-platform": {"version": "9.0.0", "optional": True}}}))
+        if installed is not None:
+            (root / "node_modules" / "a").mkdir(parents=True)
+            (root / "node_modules" / "a" / "package.json").write_text(json.dumps({"version": installed}))
+        return root
+
+    def test_installed_node_packages_must_be_the_locked_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(qp.node_toolchain(self.node_root(directory, "1.2.3")), {"packages": 1, "mismatches": []})
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(qp.node_toolchain(self.node_root(directory, "1.2.4"))["mismatches"],
+                             ["node_modules/a: installed 1.2.4, locked 1.2.3"])
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIn("node_modules/a: not installed", qp.node_toolchain(self.node_root(directory, None))["mismatches"])
+
+    def test_a_node_toolchain_that_differs_from_its_lock_is_not_qualified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.node_root(directory, "1.2.4")
+            shutil.copytree(ROOT / "shell", root / "shell")
+            (root / "tests").mkdir()
+            (root / "tests" / "test_x.py").write_text(self.PASSING)
+            with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "selftest", return_value=[]):
+                record = qp.qualify(root)
+            self.assertEqual(record["result"], "NOT QUALIFIED")
+            self.assertTrue(record["node_toolchain"]["mismatches"])
+
+
+class SelfTestRefusals(unittest.TestCase):
+    """The self-test's own refusals, with the tools stubbed: a pass fixture must be clean, and each
+    material rule's fixture must fail with that rule and no other will do."""
+
+    def failures(self, findings: object) -> list[str]:
+        profile = qp.load_profile("shell", ROOT)
+        material = {item["fixture"]: item["rule"] for item in profile["material_rules"]}
+
+        def run(_name: str, fixture: Path, _root: Path = ROOT, files: object = None) -> list[dict]:
+            return findings(fixture, material)
+
+        lock = qp.read_lock(profile)
+        with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "effective", return_value=lock), \
+                mock.patch.object(qp, "run_profile", side_effect=run):
+            return qp.selftest("shell", ROOT)
+
+    @staticmethod
+    def honest(fixture: Path, material: dict) -> list[dict]:
+        return [] if fixture.parent.name == "pass" else [{"rule": material.get(fixture.name, "shellcheck:SC0000")}]
+
+    def test_the_control_passes(self) -> None:
+        self.assertEqual(self.failures(self.honest), [])
+
+    def test_a_finding_on_a_pass_fixture_is_a_failure(self) -> None:
+        failures = self.failures(lambda fixture, material: [{"rule": "shellcheck:SC2086"}] if fixture.parent.name == "pass"
+                                 else self.honest(fixture, material))
+        self.assertTrue(any("expected no finding" in failure for failure in failures), failures)
+
+    def test_a_material_fixture_that_fails_with_another_rule_is_a_failure(self) -> None:
+        failures = self.failures(lambda fixture, material: [] if fixture.parent.name == "pass" else [{"rule": "shellcheck:SC9999"}])
+        self.assertTrue(any("did not fail with it" in failure for failure in failures), failures)
+
+    def test_a_lock_that_differs_from_what_the_tools_report_is_a_failure(self) -> None:
+        profile = qp.load_profile("shell", ROOT)
+        with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "effective", return_value={"digest": "other"}), \
+                mock.patch.object(qp, "run_profile", side_effect=lambda _n, fixture, _r=ROOT, files=None: self.honest(
+                    fixture, {item["fixture"]: item["rule"] for item in profile["material_rules"]})):
+            self.assertTrue(any("does not match what the tools report" in failure for failure in qp.selftest("shell", ROOT)))
 
 
 @unittest.skipUnless(LIVE, "development run without the pinned toolchain: the real tools were not run, "
@@ -530,6 +873,7 @@ class LiveProfiles(unittest.TestCase):
             root = Path(directory)
             shutil.copytree(ROOT / "typescript", root / "typescript")
             shutil.copy(ROOT / "package.json", root / "package.json")
+            shutil.copy(ROOT / "package-lock.json", root / "package-lock.json")
             os.symlink(ROOT / "node_modules", root / "node_modules")
             before = qp.read_lock(qp.load_profile("typescript", root))
             (root / "typescript" / "prettier.config.mjs").write_text("export default { printWidth: 100000 };\n")
@@ -542,6 +886,63 @@ class LiveProfiles(unittest.TestCase):
             self.assertIn("configuration file changed: prettier.config.mjs", changes)
             self.assertIn("configuration file changed: eslint.config.mjs", changes)
             self.assertFalse(verdict["allowed"])
+
+    def test_a_non_ascii_file_name_cannot_hide_a_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "ok.py").write_text('"""Fine."""\n\nVALUE = 1\n')
+            (repo / "caf\u00e9.py").write_text(
+                "import sqlite3\n\n\n"
+                "def find(connection: sqlite3.Connection, name: str) -> list[tuple[str]]:\n"
+                "    return connection.execute(f\"SELECT n FROM u WHERE n = '{name}'\").fetchall()\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = qp.run_profile("python", repo, ROOT)
+            self.assertIn(("ruff:S608", "caf\u00e9.py"), {(f["rule"], f["path"]) for f in found})
+
+    def test_go_code_cannot_be_hidden_from_the_linter(self) -> None:
+        """A generated-file header, a build constraint, a nested module and testdata: each either gets
+        linted or is itself a finding."""
+        fail = ROOT / "go" / "fixtures" / "fail"
+        generated = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / "generated-unchecked", ROOT)}
+        self.assertIn(("golangci-lint:errcheck", "gen.go"), generated)
+        for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
+            found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
+            self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+
+    def test_a_tracked_file_under_dist_or_coverage_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "src" / "dist").mkdir(parents=True)
+            (repo / "src" / "coverage").mkdir(parents=True)
+            (repo / "src" / "dist" / "bad.css").write_text("a {\n  colour: red;\n}\n")
+            (repo / "src" / "coverage" / "bad.json").write_text('{"a":1,}\n')
+            (repo / ".gitignore").write_text(".venv/\n")
+            (repo / ".venv").mkdir()
+            (repo / ".venv" / "x.json").write_text('{"a":1,}\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            styles = {(f["rule"], f["path"]) for f in qp.run_profile("styles", repo, ROOT)}
+            self.assertIn(("stylelint:property-no-unknown", "src/dist/bad.css"), styles)
+            config = {(f["rule"], f["path"]) for f in qp.run_profile("config-files", repo, ROOT)}
+            self.assertIn("src/coverage/bad.json", {path for _, path in config})
+            self.assertFalse(any(path.startswith(".venv/") for _, path in config))  # ignored by Git: not the repository's code
+
+    def test_with_the_real_linter_a_stronger_rule_set_is_allowed_and_a_weaker_one_refused(self) -> None:
+        for edit, allowed in ((lambda text: text.replace("select = [", 'select = [\n  "FBT",', 1), True),
+                              (lambda text: text + '\n[lint.extend-per-file-ignores]\n"src/**" = ["S608"]\n', False)):
+            with tempfile.TemporaryDirectory() as directory:
+                root = self.copy_python(directory)
+                before = qp.read_lock(qp.load_profile("python", root))
+                config = root / "python" / "ruff.toml"
+                config.write_text(edit(config.read_text()))
+                verdict = qp.classify(before, qp.effective(qp.load_profile("python", root)))
+                self.assertEqual(verdict["allowed"], allowed, verdict["changes"][:6])
+
+    def test_the_installed_node_toolchain_is_the_locked_one(self) -> None:
+        found = qp.node_toolchain(ROOT)
+        self.assertEqual(found["mismatches"], [])
+        self.assertGreater(found["packages"], 100)
 
     def test_go_findings_are_located_in_the_repository_being_checked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -592,6 +993,34 @@ class CommandLine(unittest.TestCase):
             new.write_text(json.dumps(weaker))
             self.assertEqual(self.run_tool("classify", str(old), str(new)).returncode, 1)
             self.assertEqual(self.run_tool("classify", str(old), str(old)).returncode, 0)
+
+    def test_ratchet_write_shrinks_the_inventory_so_a_resolved_finding_cannot_return(self) -> None:
+        finding = {"rule": "ruff:S608", "path": "q.py", "line": 1, "end_line": 1, "message": "m", "fingerprint": "a" * 32}
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = Path(directory) / "inventory.json"
+            inventory.write_text(json.dumps({"findings": [{"fingerprint": "a" * 32, "rule": "ruff:S608", "path": "q.py"}]}))
+            argv = ["ratchet", directory, "--inventory", str(inventory)]
+            with mock.patch.object(qp, "collect", return_value=[]), mock.patch("builtins.print"):
+                self.assertEqual(qp.main(argv), 0)                       # fixed; without --write the entry stays
+                self.assertEqual(len(json.loads(inventory.read_text())["findings"]), 1)
+                self.assertEqual(qp.main([*argv, "--write"]), 0)         # fixed, and written back
+                self.assertEqual(json.loads(inventory.read_text())["findings"], [])
+            with mock.patch.object(qp, "collect", return_value=[finding]), mock.patch("builtins.print"):
+                self.assertEqual(qp.main(argv), 1)                       # reintroduced: it is new again
+
+    def test_passing_with_an_exception_exits_zero_and_says_so(self) -> None:
+        finding = {"rule": "ruff:S608", "path": "q.py", "line": 1, "end_line": 1, "message": "m", "fingerprint": "a" * 32}
+        expires = (dt.date.today() + dt.timedelta(days=30)).isoformat()
+        with tempfile.TemporaryDirectory() as directory:
+            exceptions = Path(directory) / "exceptions.json"
+            exceptions.write_text(json.dumps({"exceptions": [{"id": "GECQ-EX-0001", "fingerprint": "a" * 32, "reason": "r",
+                                                              "owner": "CTO", "approved_by": "CTO", "expires": expires}]}))
+            with mock.patch.object(qp, "collect", return_value=[finding]), mock.patch("builtins.print") as printed:
+                self.assertEqual(qp.main(["ratchet", directory, "--exceptions", str(exceptions)]), 0)
+            self.assertEqual(json.loads(printed.call_args.args[0])["result"], "PASS WITH EXCEPTIONS")
+            exceptions.write_text(json.dumps({"exceptions": [{"id": "GECQ-EX-0001", "fingerprint": "a" * 32}]}))
+            with mock.patch.object(qp, "collect", return_value=[finding]), mock.patch("builtins.print"):
+                self.assertEqual(qp.main(["ratchet", directory, "--exceptions", str(exceptions)]), 2)
 
     def test_an_error_exits_two_and_is_never_a_pass(self) -> None:
         result = self.run_tool("run", "no-such-profile", ".")
