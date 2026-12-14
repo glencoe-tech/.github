@@ -58,7 +58,8 @@ the route for routine maintenance.
 
 `.github/policy/osv-scanner.toml` holds exceptions to the vulnerability check, in osv-scanner's own
 format and only as `[[IgnoredVulns]]` entries, each with an `id`, a `reason` and an unquoted
-`ignoreUntil` date no more than 366 days ahead. No exception is silent or indefinite.
+`effectiveUntil` date no more than 366 days ahead. No exception is silent or indefinite: osv-scanner
+stops applying an entry once its date passes, and the finding is refused again.
 
 ## Dependency vulnerabilities
 
@@ -73,12 +74,23 @@ file: `(file, ecosystem, package, vulnerability)`.
   Renovate raises a security pull request for each one with a fix, and its Dependency Dashboard lists
   them all, with or without a fix.
 - **An untrustworthy scan is not a pass** (exit 2): osv-scanner exiting anything but 0 or 1, logging
-  any error, writing no complete report, or a report that disagrees with its exit code. If only the base
-  cannot be scanned, the baseline is empty and every finding counts as new: stricter, never looser.
+  any error, writing no complete report, or a report that disagrees with its exit code. That includes
+  an OSV outage (osv-scanner exits 129). If only the base cannot be scanned, a warning names the error,
+  the baseline is empty and every finding counts as new: stricter, never looser.
+- **A dependency it cannot see is not a pass** (exit 2). Every `package.json`, `pyproject.toml` or
+  `requirements*.in` that declares dependencies needs a lockfile osv-scanner read, beside it or in a
+  parent directory: npm `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`; Python
+  `uv.lock`, `poetry.lock`, `pdm.lock`, `requirements*.txt` or pip-compile `requirements*.lock`
+  (passed to osv-scanner as requirements files, which it would not read by name). A `go.mod` is its own
+  lockfile. `node_modules/`, `vendor/` and `testdata/` are not checked for manifests.
 - A repository that must take a vulnerability with no fix records an exception first, in a
-  contract-only pull request. That pull request is checked only for a valid exception file.
-- Call analysis is off: for Go it would build the pull request's code. A vulnerable module whose
-  vulnerable code is never called is still a finding.
+  contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
+  it can add a file, and its exceptions must be valid. A pull request that changes `.github/policy/`
+  with anything else is refused (see the contract).
+- Call analysis and dependency resolution are off: the first would build the pull request's code, the
+  second would query package registries (including for private packages) and needs no lockfile.
+  A vulnerable module whose vulnerable code is never called is still a finding.
+- The job log shows each scan's duration and package count.
 
 ## Workflow rules
 
@@ -111,6 +123,11 @@ Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitat
   and its `jobs` instead.
 - **Break-glass** is for when the policy cannot run: the owner joins the `breakglass` team, merges,
   and leaves. Rule insights record the merge as a bypass.
+- **When the vulnerability scan cannot run** (exit 2, "osv-scanner exited 129" or a timeout): re-run
+  the job once; check https://osv.dev and GitHub's status. An outage holds every pull request, which is
+  the intent. Only a change that cannot wait for the outage to end (a security fix in production) is
+  merged by break-glass, and its pull request records why and the failing run. Never add an exception
+  to get past an outage: an exception names a vulnerability, not a scanner failure.
 
 ## What it does not prove
 

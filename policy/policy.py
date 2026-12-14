@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from datetime import date
 
@@ -368,17 +369,21 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
 
 
 # --- vulnerabilities -----------------------------------------------------------------------------
-OSV_FIELDS = {"id", "reason", "ignoreUntil"}
+OSV_FIELDS = {"id", "reason", "effectiveUntil"}
 OSV_MAX_DAYS = 366
 OSV_TIMEOUT = 300
+NPM_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"}
+PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"}
+UNSCANNED_DIRS = {"node_modules", "vendor", "testdata"}
 
 
 def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, list[str]]:
     """The base's exceptions for the vulnerability check, and the refusals for a proposed set.
 
     osv-scanner's own config format, restricted to `[[IgnoredVulns]]` entries that each carry an `id`, a
-    `reason` and an `ignoreUntil` date, so no exception is silent or indefinite. A proposed set may not
-    reach more than OSV_MAX_DAYS ahead; one already on the base is never refused for the time passed.
+    `reason` and an `effectiveUntil` date, so no exception is silent or indefinite; osv-scanner stops
+    applying an entry once its date passes. A proposed set may not reach more than OSV_MAX_DAYS ahead;
+    one already on the base is never refused for the time passed.
     """
     if not git(source, "ls-tree", ref, OSV_IGNORED):
         return "", []
@@ -394,16 +399,16 @@ def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, lis
     for n, e in enumerate(entries.get("IgnoredVulns", [])):
         if not isinstance(e, dict) or set(e) != OSV_FIELDS:
             out.append(f"{where}: entry {n + 1} must have exactly {sorted(OSV_FIELDS)}")
-        elif not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["ignoreUntil"], date):
-            out.append(f"{where}: entry {n + 1} needs a non-empty id and reason and an unquoted ignoreUntil date")
-        elif proposed and (e["ignoreUntil"] if type(e["ignoreUntil"]) is date else e["ignoreUntil"].date()).toordinal() \
+        elif not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["effectiveUntil"], date):
+            out.append(f"{where}: entry {n + 1} needs a non-empty id and reason and an unquoted effectiveUntil date")
+        elif proposed and (e["effectiveUntil"] if type(e["effectiveUntil"]) is date else e["effectiveUntil"].date()).toordinal() \
                 > date.today().toordinal() + OSV_MAX_DAYS:
-            out.append(f"{where}: entry {n + 1} ({e['id']}) is ignored until {e['ignoreUntil']}, more than {OSV_MAX_DAYS} days ahead")
+            out.append(f"{where}: entry {n + 1} ({e['id']}) is in effect until {e['effectiveUntil']}, more than {OSV_MAX_DAYS} days ahead")
     return text, out
 
 
-def export(source: str, rev: str, dest: str) -> None:
-    """The files committed at `rev`, every one of them.
+def export(source: str, rev: str, dest: str, subtree: str = "") -> None:
+    """The files committed at `rev` (only those under `subtree`, if given), every one of them.
 
     Not `git archive`: it leaves out what a committed `.gitattributes` marks `export-ignore`, even with
     GIT_ATTR_SOURCE set (git 2.51). A throwaway index and `checkout-index` have no such attribute, and
@@ -413,11 +418,73 @@ def export(source: str, rev: str, dest: str) -> None:
            "GIT_ATTR_SOURCE": git(source, "hash-object", "-t", "tree", "-w", "/dev/null"),
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     os.makedirs(dest)
-    for args in (["read-tree", rev], ["checkout-index", "--all", "--force", f"--prefix={dest}/"]):
+    if subtree and not git(source, "ls-tree", rev, subtree):
+        return
+    for args in (["read-tree", f"{rev}:{subtree}" if subtree else rev], ["checkout-index", "--all", "--force", f"--prefix={dest}/"]):
         done = subprocess.run(["git", "-C", source, *args], capture_output=True, text=True, env=env)
         if done.returncode:
             raise Unverifiable(f"cannot export {rev}: git {args[0]}: {done.stderr.strip()}")
     os.remove(dest + ".index")
+
+
+def files(root: str):
+    """Every file under `root` but those in UNSCANNED_DIRS, as paths relative to it."""
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in UNSCANNED_DIRS)
+        for n in sorted(names):
+            yield os.path.relpath(os.path.join(directory, n), root)
+
+
+def requirements_lock(name: str) -> bool:
+    """A pip-compile lock (`requirements.lock`, `requirements.runtime.lock`): osv-scanner reads only `*requirements*.txt` by name."""
+    return name.startswith("requirements") and name.endswith(".lock")
+
+
+def python_lock(name: str) -> bool:
+    return name in PYTHON_LOCKS or requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))
+
+
+def needs_lock(root: str, path: str) -> str:
+    """The ecosystem whose lockfile `path` needs, if it is a manifest that declares dependencies. Unreadable counts."""
+    name = os.path.basename(path)
+    if name not in ("go.mod", "package.json", "pyproject.toml") and not (name.startswith("requirements") and name.endswith(".in")):
+        return ""
+    kind = {"go.mod": "go", "package.json": "npm"}.get(name, "python")
+    try:
+        with open(os.path.join(root, path), "rb") as f:
+            raw = f.read()
+        if name == "go.mod":
+            return kind if re.search(rb"^\s*(go|require)\s", raw, re.M) else ""
+        if name == "package.json":
+            data = json.loads(raw)
+            return kind if any(isinstance(data.get(k), dict) and data[k] for k in ("dependencies", "devDependencies", "optionalDependencies")) else ""
+        if name == "pyproject.toml":
+            data = tomllib.loads(raw.decode())
+            project, poetry = data.get("project", {}), data.get("tool", {}).get("poetry", {})
+            declared = [project.get("dependencies"), project.get("optional-dependencies"), data.get("dependency-groups"),
+                        {k: v for k, v in (poetry.get("dependencies") or {}).items() if k != "python"}]
+            return kind if any(declared) else ""
+        return kind if any(line.split("#")[0].strip() for line in raw.decode().splitlines()) else ""
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return kind
+
+
+def uncovered(root: str, sources: set[str]) -> list[str]:
+    """Manifests that declare dependencies with no lockfile osv-scanner read beside them or in a parent directory."""
+    out = []
+    for path in files(root):
+        kind = needs_lock(root, path)
+        if not kind:
+            continue
+        here = os.path.dirname(path)
+        if kind == "go":
+            covered = path in sources
+        else:
+            covered = any((os.path.basename(s) in NPM_LOCKS if kind == "npm" else python_lock(os.path.basename(s)))
+                          and (os.path.dirname(s) in ("", here) or here.startswith(os.path.dirname(s) + "/")) for s in sources)
+        if not covered:
+            out.append(path)
+    return out
 
 
 def severity(score: str) -> tuple[float, str]:
@@ -428,20 +495,24 @@ def severity(score: str) -> tuple[float, str]:
     return s, ("critical" if s >= 9 else "high" if s >= 7 else "medium" if s >= 4 else "low") + f" {s:g}"
 
 
-def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int]:
-    """Every (file, ecosystem, package, vulnerability) osv-scanner reports under `root`, and the package count.
+def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int, set[str]]:
+    """Every (file, ecosystem, package, vulnerability) osv-scanner reports under `root`, the package count and the files read.
 
     Trusted only when osv-scanner exits 0 (none) or 1 (some), logged no error and wrote a complete report.
     Its exit 1 outranks a logged error (cmd/osv-scanner/internal/cmd/run.go), so with --verbosity=error any
     output on stderr is an error and the scan is not trusted. Call analysis is off: it builds the code.
+    Resolution is off: locked versions need none, and it would query registries for private packages.
     """
     report = os.path.join(scratch, os.path.basename(root) + ".json")
+    locks = [x for p in files(root) if requirements_lock(os.path.basename(p)) for x in ("-L", "requirements.txt:" + os.path.join(root, p))]
     command = [osv, "scan", "source", "--recursive", "--no-ignore", "--allow-no-lockfiles", "--all-packages",
-               "--no-call-analysis=all", "--config", config, "--format", "json", "--output-file", report,
-               "--verbosity", "error", root]
+               "--no-call-analysis=all", "--no-resolve", "--config", config, "--format", "json", "--output-file", report,
+               "--verbosity", "error", *locks, root]
     print("+", " ".join(command), flush=True)
+    started = time.monotonic()
     done = subprocess.run(command, cwd=scratch, env={"PATH": os.environ["PATH"], "HOME": scratch},
                           capture_output=True, text=True, timeout=OSV_TIMEOUT)
+    print(f"osv-scanner exited {done.returncode} after {time.monotonic() - started:.1f} s")
     if done.returncode not in (0, 1) or done.stderr.strip():
         raise Unverifiable(f"osv-scanner exited {done.returncode}: {done.stderr.strip()[-2000:] or 'no message'}")
     try:
@@ -449,11 +520,12 @@ def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int]
             results = json.load(f)["results"]
     except (OSError, ValueError, KeyError) as e:
         raise Unverifiable(f"osv-scanner wrote no readable report: {e!r}") from e
-    found, packages = {}, 0
+    found, packages, sources = {}, 0, set()
     for r in results:
         path = os.path.relpath(r["source"]["path"], root)
         for p in r["packages"]:
             packages += 1
+            sources.add(path)
             groups = p.get("groups") or []
             if p.get("vulnerabilities") and not groups:
                 raise Unverifiable(f"osv-scanner reported vulnerabilities without groups for {p['package']['name']}")
@@ -461,7 +533,7 @@ def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int]
                 found[(path, p["package"]["ecosystem"], p["package"]["name"], min(g["ids"]))] = g.get("max_severity", "")
     if (done.returncode == 1) != bool(found):
         raise Unverifiable(f"osv-scanner exited {done.returncode} but reported {len(found)} vulnerabilities")
-    return found, packages
+    return found, packages, sources
 
 
 def describe(key: tuple, score: str) -> str:
@@ -476,32 +548,43 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
     published today for a dependency already on the base is not this change's: it is reported as
     existing. A finding is a (file, ecosystem, package, vulnerability); changing a version keeps it.
     If the base cannot be scanned, the baseline is empty and every finding counts as new: a stricter
-    check, never a looser one. Exceptions are the base's OSV_IGNORED; a contract-only change, which adds
-    no dependency, is checked only for a valid set of exceptions.
+    check, never a looser one. A head whose manifests declare dependencies that no lockfile osv-scanner
+    read covers cannot be checked. Exceptions are the base's OSV_IGNORED. A contract-only change is
+    scanned within `.github/policy/` only, where it can add a file, and its exceptions must be valid.
     """
     _, proposed, refused = contract(source, base)
     if refused:
         return refused
-    if proposed is not None:
-        return osv_ignores(source, "HEAD", proposed=True)[1]
+    out = osv_ignores(source, "HEAD", proposed=True)[1] if proposed is not None else []
     ignores, invalid = osv_ignores(source, base)
     if invalid:
         raise Unverifiable("; ".join(invalid))
+    scope = POLICY_DIR if proposed is not None else ""
+    if scope:
+        print(f"contract-only change: scanning {scope}/ only")
     merge_base, _ = changed_paths(source, base)
     with tempfile.TemporaryDirectory() as scratch:
         config = os.path.join(scratch, "osv-scanner.toml")
         with open(config, "w", encoding="utf-8") as f:
             f.write(ignores)
-        export(source, "HEAD", os.path.join(scratch, "head"))
-        head, packages = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
-        print(f"head: {packages} packages, {len(head)} vulnerabilities")
-        export(source, merge_base, os.path.join(scratch, "base"))
+        export(source, "HEAD", os.path.join(scratch, "head"), scope)
+        head, packages, sources = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
+        print(f"head: {packages} packages in {len(sources)} files, {len(head)} vulnerabilities")
+        missing = uncovered(os.path.join(scratch, "head"), sources)
+        if missing:
+            raise Unverifiable(f"{', '.join(missing)} declare dependencies that no lockfile osv-scanner read covers "
+                               "(npm: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock; Python: uv.lock, poetry.lock, "
+                               "pdm.lock, requirements*.txt or requirements*.lock; Go: go.mod itself). Commit or fix the lockfile")
+        export(source, merge_base, os.path.join(scratch, "base"), scope)
+        scoped = lambda found: {(os.path.join(scope, k[0]), *k[1:]): v for k, v in found.items()}  # noqa: E731
         try:
-            before, packages = osv_scan(osv, os.path.join(scratch, "base"), config, scratch)
-            print(f"base {merge_base[:12]}: {packages} packages, {len(before)} vulnerabilities")
+            before, packages, sources = osv_scan(osv, os.path.join(scratch, "base"), config, scratch)
+            print(f"base {merge_base[:12]}: {packages} packages in {len(sources)} files, {len(before)} vulnerabilities")
         except Unverifiable as e:
-            print(f"::warning title=No vulnerability baseline::the base could not be scanned ({e}). Every finding counts as new.")
+            print(f"::warning title=No vulnerability baseline::the base {merge_base[:12]} could not be scanned ({e}). "
+                  "Every finding counts as new.")
             before = {}
+    head, before = scoped(head), scoped(before)
     order = lambda k: (-severity(head.get(k, before.get(k)))[0], k)  # noqa: E731
     existing = [k for k in sorted(head.keys() & before.keys(), key=order) if severity(head[k])[0] >= 7]
     if existing:
@@ -511,7 +594,7 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
             print(f"  existing: {describe(k, head[k])}")
     for k in sorted(before.keys() - head.keys(), key=order):
         print(f"  fixed: {describe(k, before[k])}")
-    return [f"adds {describe(k, head[k])}" for k in sorted(head.keys() - before.keys(), key=order)]
+    return out + [f"adds {describe(k, head[k])}" for k in sorted(head.keys() - before.keys(), key=order)]
 
 
 # --- quality -------------------------------------------------------------------------------------
