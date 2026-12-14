@@ -26,12 +26,25 @@ Exit code 2 means the policy could not check something. It fails the job like a 
 ## The contract
 
 Each repository holds `.github/policy/contract.json`, read from its **protected base branch**, never
-from the pull request. A pull request that changes anything under `.github/policy/` is refused: the
-contract changes only through the ruleset's recorded bypass.
+from the pull request.
+
+**Changing the contract is ordinary maintenance, not a bypass.** A pull request that changes only
+`.github/policy/` passes when the proposed contract is valid, and is flagged "Contract change" on the
+pull request. It is still checked by the base's contract, so it cannot loosen the rules it is checked
+by. Whoever may merge to the base (today the admin, through the merge ruleset) merges it, and it applies
+to every pull request after it. A pull request that changes `.github/policy/` together with anything
+else is refused.
+
+To change a locked workflow: first a contract-only pull request lists the new digest beside the old one
+(`"verify.yml": ["<old>", "<new>"]`, from `policy.py lock`), then the workflow change, then optionally a
+contract-only pull request that drops the old digest. Action SHA updates (Renovate) need no contract change.
+
+The ruleset's break-glass bypass is only for when the policy itself cannot run or is wrong. It is never
+the route for routine maintenance.
 
 | Field | Meaning |
 | --- | --- |
-| `locked` | per workflow file, the digest (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
+| `locked` | per workflow file, the digest, or a list of allowed digests during a change (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
 | `runners` | the only runner labels any job may use |
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report) and `min_tests` |
 
@@ -63,7 +76,11 @@ inline ignores) have no effect.
   and the code can forge its own result. `policy security` runs on separate hosted machines and
   never runs that code.
 - **Nothing here proves a person reviewed a change.** The merge ruleset controls who may merge;
-  with one engineer, review is that person's practice, not an enforced rule.
+  with one engineer, review is that person's practice, not an enforced rule. That includes a
+  contract-only pull request: it is flagged, and the merge control is what stands behind it. With more
+  engineers, a CODEOWNERS rule on `.github/policy/` adds an enforced review without changing this design.
+- A pull request checked green before a contract change on its base keeps that result until it is
+  updated. This only matters when the contract tightens.
 - A locked release workflow still runs code the pull request controls (its scripts, configs and
   dependencies) with the production credentials once merged. Only the merge control stands between
   them.

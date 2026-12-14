@@ -8,7 +8,8 @@ policy.py quality   SOURCE --base REF            run the contract's quality comm
 policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
 The contract is SOURCE's `.github/policy/`, read from REF (the protected base branch), never from the
-commit under test. Exit codes: 0 pass, 1 refused, 2 could not check. Only 0 is a pass.
+commit under test. It changes through a pull request that changes nothing else. Exit codes: 0 pass,
+1 refused, 2 could not check. Only 0 is a pass.
 """
 from __future__ import annotations
 
@@ -88,26 +89,53 @@ def git(source: str, *args: str) -> str:
     return done.stdout.strip()
 
 
-def contract(source: str, base: str) -> tuple[dict, list[str]]:
-    """The base branch's contract, and a refusal when the commit under test changes it."""
+def load(source: str, ref: str) -> dict:
+    """The contract committed at `ref`, refused unless it is complete."""
     try:
-        declared = json.loads(git(source, "show", f"{base}:{CONTRACT}"))
+        declared = json.loads(git(source, "show", f"{ref}:{CONTRACT}"))
     except Unverifiable as e:
-        raise Unverifiable(f"no {CONTRACT} on {base}: {e}") from e
+        raise Unverifiable(f"no {CONTRACT} on {ref}: {e}") from e
     except json.JSONDecodeError as e:
-        raise Unverifiable(f"{CONTRACT} on {base} is not JSON: {e}") from e
+        raise Unverifiable(f"{CONTRACT} on {ref} is not JSON: {e}") from e
     expected = {"version", "locked", "runners", "quality"}
     if not isinstance(declared, dict) or set(declared) != expected or declared["version"] != 1:
-        raise Unverifiable(f"{CONTRACT} must have exactly {sorted(expected)}, version 1")
+        raise Unverifiable(f"{CONTRACT} on {ref} must have exactly {sorted(expected)}, version 1")
     if not declared["locked"] or not declared["runners"] or not declared["quality"].get("commands"):
-        raise Unverifiable(f"{CONTRACT} locks no workflow, or declares no runner or quality command: it would prove nothing")
-    refused = []
-    present = subprocess.run(["git", "-C", source, "rev-parse", "-q", "--verify", f"HEAD:{POLICY_DIR}"],
-                             capture_output=True, text=True).stdout.strip()
-    if present != git(source, "rev-parse", f"{base}:{POLICY_DIR}"):
-        refused.append(f"{POLICY_DIR}/ differs from {base}: the contract changes only through the recorded bypass "
-                       "(or this branch is behind: update it)")
-    return declared, refused
+        raise Unverifiable(f"{CONTRACT} on {ref} locks no workflow, or declares no runner or quality command: it would prove nothing")
+    for name, allowed in declared["locked"].items():
+        digests = [allowed] if isinstance(allowed, str) else allowed
+        if not isinstance(digests, list) or not digests or not all(isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in digests):
+            raise Unverifiable(f"{CONTRACT} on {ref}: `locked.{name}` must be a digest or a non-empty list of digests")
+        declared["locked"][name] = digests
+    return declared
+
+
+def contract(source: str, base: str) -> tuple[dict, list[str]]:
+    """The base branch's contract, and the refusals for how the change under test touches it.
+
+    The commit under test is always checked against the base's contract, never its own. A change to the
+    contract is an ordinary pull request of its own: nothing else may change with it, so a pull request
+    cannot loosen the rules it is itself checked by. Whoever may merge to the base merges it, and it applies
+    to the pull requests after it. The ruleset's bypass is for when the policy cannot run, not for this.
+    """
+    declared = load(source, base)
+    changed = [p for p in git(source, "diff", "--name-only", "--no-renames", "-z",
+                                git(source, "merge-base", base, "HEAD"), "HEAD").split("\0") if p]
+    own = [p for p in changed if p.startswith(POLICY_DIR + "/")]
+    if not own:
+        return declared, []
+    if len(own) != len(changed):
+        others = sorted(set(changed) - set(own))
+        return declared, [f"{POLICY_DIR}/ changes together with {len(others)} other file(s), {', '.join(others[:3])}"
+                          f"{' …' if len(others) > 3 else ''}: change the contract in a pull request of its own, "
+                          "merged before the change it allows"]
+    try:
+        load(source, "HEAD")
+    except Unverifiable as e:
+        return declared, [f"the proposed contract is not valid, and every later pull request would fail on it: {e}"]
+    print(f"::warning title=Contract change::this pull request changes only {POLICY_DIR}/ ({', '.join(own)}). "
+          "Merging it changes the rules every later pull request is checked against. Read the diff before merging.")
+    return declared, []
 
 
 # --- workflows -----------------------------------------------------------------------------------
@@ -235,8 +263,8 @@ def check_workflows(source: str, base: str) -> list[str]:
     for n, content in sorted(files.items()):
         try:
             if n in declared["locked"]:
-                found = [] if digest(content) == declared["locked"][n] else [
-                    f"locked, and its digest is {digest(content)}: it changes only with the contract, through the recorded bypass"]
+                found = [] if digest(content) in declared["locked"][n] else [
+                    f"locked, and its digest is {digest(content)}: first merge a contract-only pull request that allows it"]
             else:
                 found = check_open(parse(content), declared)
         except (Unverifiable, UnicodeDecodeError) as e:

@@ -265,21 +265,75 @@ class Open(Repository):
 
 
 class Contract(Repository):
-    def test_a_change_to_the_contract_is_refused_and_not_used(self):
+    """The contract changes through an ordinary pull request of its own, never with what it allows."""
+
+    def weakened(self):
         weak = copy.deepcopy(CONTRACT)
         weak["locked"]["verify.yml"] = policy.digest(VERIFY.replace("npm run verify", "true").encode())
-        self.write(policy.CONTRACT, json.dumps(weak))
-        self.refuses(self.edited("npm run verify", "true"), "differs from base", "verify.yml: locked")
+        return weak
 
-    def test_any_change_under_the_policy_directory(self):
+    def test_a_contract_change_with_the_change_it_allows_is_refused_and_not_used(self):
+        self.write(policy.CONTRACT, json.dumps(self.weakened()))
+        self.refuses(self.edited("npm run verify", "true"), "in a pull request of its own", "verify.yml: locked")
+
+    def test_a_contract_change_with_any_other_file_is_refused(self):
         self.write(policy.POLICY_DIR + "/extra.mjs", "x")
+        self.write("src/app.ts", "x")
         self.commit()
-        self.refuses(self.check(), "differs from base")
+        self.refuses(self.check(), "in a pull request of its own", "src/app.ts")
+
+    def test_a_contract_only_change_passes_and_is_flagged(self):
+        self.write(policy.CONTRACT, json.dumps(self.weakened()))
+        self.commit()
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("title=Contract change", out)
+
+    def test_the_contract_only_change_is_not_used_by_its_own_pull_request(self):
+        self.write(policy.CONTRACT, json.dumps(self.weakened()))
+        self.commit()
+        self.write("ran-guard", "x")  # any other file makes it a mixed change
+        self.commit()
+        self.refuses(self.check(), "in a pull request of its own")
+
+    def test_once_merged_the_new_contract_admits_the_change(self):
+        self.rebase_contract(lambda c: c.update(locked=self.weakened()["locked"]))
+        code, out = self.edited("npm run verify", "true")
+        self.assertEqual(code, 0, out)
+
+    def test_a_transition_contract_admits_the_old_and_the_new_workflow(self):
+        old = CONTRACT["locked"]["verify.yml"]
+        new = self.weakened()["locked"]["verify.yml"]
+        self.rebase_contract(lambda c: c.update(locked={"verify.yml": [old, new]}))
+        self.assertEqual(self.check()[0], 0)
+        self.assertEqual(self.edited("npm run verify", "true")[0], 0)
+
+    def test_a_branch_behind_a_contract_change_is_checked_by_the_new_contract(self):
+        git(self.dir, "checkout", "-q", "-b", "feature")
+        self.write("src/app.ts", "x")
+        self.commit()
+        git(self.dir, "checkout", "-q", "base")
+        c = self.weakened()
+        c["runners"] = ["other"]
+        self.write(policy.CONTRACT, json.dumps(c))
+        self.commit("contract on base")
+        git(self.dir, "checkout", "-q", "feature")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("not one of ['other']", out)
+        self.assertNotIn("in a pull request of its own", out)
+
+    def test_an_invalid_proposed_contract_is_refused(self):
+        for broken in ("{", json.dumps({**CONTRACT, "extra": 1}), json.dumps({**CONTRACT, "locked": {"verify.yml": "x"}})):
+            self.write(policy.CONTRACT, broken)
+            self.commit()
+            self.refuses(self.check(), "proposed contract is not valid")
+            git(self.dir, "reset", "-q", "--hard", "HEAD~1")
 
     def test_deleting_the_contract(self):
         git(self.dir, "rm", "-rq", policy.POLICY_DIR)
         self.commit()
-        self.refuses(self.check(), "differs from base")
+        self.refuses(self.check(), "proposed contract is not valid")
 
     def test_no_contract_on_the_base(self):
         git(self.dir, "rm", "-rq", policy.POLICY_DIR)
