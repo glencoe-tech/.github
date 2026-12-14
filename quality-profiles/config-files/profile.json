@@ -1,6 +1,7 @@
 {
   "name": "config-files",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "not_analysed": ["prettier:SyntaxError"],
   "applies": [
     "*.json",
     "*.jsonc",

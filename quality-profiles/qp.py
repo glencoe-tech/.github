@@ -24,7 +24,7 @@ import argparse
 import ast
 import configparser
 import datetime as dt
-from fnmatch import fnmatch
+from fnmatch import fnmatch, fnmatchcase
 import hashlib
 import json
 import os
@@ -712,7 +712,7 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         # The rest of profile.json, so that every field of it is in the lock by value.
         "always_on_tools": sorted(profile.get("always_on_tools", [])),
         "effective_sources": profile["effective"],
-        "not_analysed": sorted(profile.get("not_analysed", [])),
+        "not_analysed": sorted(profile.get("not_analysed", []), key=_entry_key),
     }
     lock["digest"] = digest(lock)
     return lock
@@ -814,10 +814,12 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
         add("review", "overlays changed")
     # A rule meaning "this file was not analysed" can never be carried as debt: declaring one more is a
     # strengthening, dropping one lets that gap into an inventory again.
-    for rule in sorted(set(new.get("not_analysed", [])) - set(old.get("not_analysed", []))):
-        add("strengthening", f"not-analysed rule added: {rule}")
-    for rule in sorted(set(old.get("not_analysed", [])) - set(new.get("not_analysed", []))):
-        add("weakening", f"not-analysed rule removed: {rule}")
+    before_gaps = {_entry_key(entry) for entry in old.get("not_analysed", [])}
+    after_gaps = {_entry_key(entry) for entry in new.get("not_analysed", [])}
+    for entry in sorted(after_gaps - before_gaps):
+        add("strengthening", f"not-analysed rule added: {entry}")
+    for entry in sorted(before_gaps - after_gaps):
+        add("weakening", f"not-analysed rule removed: {entry}")
     if old.get("always_on_tools", []) != new.get("always_on_tools", []):
         add("review", "always-on tools changed: which tools need no rule entry")
     if old.get("effective_sources", []) != new.get("effective_sources", []):
@@ -922,28 +924,31 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         if found:
             failures.append(f"pass/{fixture.name}: expected no finding, got {sorted({f['rule'] for f in found})}")
     covered: set[str] = set()
-    produced: set[str] = set()
+    produced: list[dict[str, Any]] = []
     for item in profile.get("material_rules", []):
         fixture = fixtures / "fail" / item["fixture"]
         if not fixture.is_dir():
             failures.append(f"material rule {item['rule']}: fixture fail/{item['fixture']} is missing")
             continue
-        rules = {f["rule"] for f in run_profile(name, fixture, root)}
-        produced.update(rules)
+        found = run_profile(name, fixture, root)
+        produced.extend(found)
+        rules = {f["rule"] for f in found}
         if item["rule"] not in rules:
             failures.append(f"material rule {item['rule']}: fail/{item['fixture']} did not fail with it (got {sorted(rules) or 'nothing'})")
         covered.add(item["fixture"])
     extra = sorted(p.name for p in (fixtures / "fail").iterdir() if p.is_dir() and p.name not in covered) if (fixtures / "fail").is_dir() else []
     for fixture in extra:
-        rules = {f["rule"] for f in run_profile(name, fixtures / "fail" / fixture, root)}
-        produced.update(rules)
-        if not rules:
+        found = run_profile(name, fixtures / "fail" / fixture, root)
+        produced.extend(found)
+        if not found:
             failures.append(f"fail/{fixture}: expected a finding, got none")
-    for rule in profile.get("not_analysed", []):
-        if rule.split(":", 1)[0] not in profile["tools"]:
-            failures.append(f"not-analysed rule {rule}: names no tool of this profile")
-        elif rule not in produced:
-            failures.append(f"not-analysed rule {rule}: no fail fixture produces it, so the tool may report the gap another way")
+    for entry in profile.get("not_analysed", []):
+        matcher = _gap_matchers([entry])
+        if matcher[0][0].split(":", 1)[0] not in profile["tools"]:
+            failures.append(f"not-analysed rule {_entry_key(entry)}: names no tool of this profile")
+        elif not any(is_not_analysed(item, matcher) for item in produced):
+            failures.append(f"not-analysed rule {_entry_key(entry)}: no fail fixture produces it, "
+                            "so the tool may report the gap another way")
     return failures
 
 
@@ -1096,15 +1101,42 @@ def fingerprints(findings: Sequence[Mapping[str, Any]], directory: Path) -> list
     return out
 
 
-def not_analysed_rules(root: Path = ROOT) -> frozenset[str]:
-    """Rules, across every profile, by which a tool says it did not analyse a file at all (a parse
-    error, a package that does not type-check). Each profile declares its own in `not_analysed`."""
-    return frozenset(rule for name in profile_names(root) for rule in load_profile(name, root).get("not_analysed", []))
+def _entry_key(entry: str | Mapping[str, str]) -> str:
+    """One `not_analysed` entry as text: the rule pattern, and ` ~ message pattern` when it has one."""
+    if isinstance(entry, str):
+        return entry
+    return f"{entry['rule']} ~ {entry['message']}" if entry.get("message") else entry["rule"]
+
+
+def _gap_matchers(entries: Iterable[str | Mapping[str, str]]) -> list[tuple[str, re.Pattern[str] | None]]:
+    """Each entry is a rule (`eslint:fatal`), or `{"rule": <pattern>, "message": <regex>}` for a tool that says
+    it stopped only in its message (ShellCheck's parse errors share codes with ordinary findings, and reach
+    the profiles under several rules)."""
+    out = []
+    for entry in entries:
+        rule, message = (entry, None) if isinstance(entry, str) else (entry["rule"], entry.get("message"))
+        out.append((rule, re.compile(message) if message else None))
+    return out
+
+
+def is_not_analysed(finding: Mapping[str, Any], matchers: Sequence[tuple[str, re.Pattern[str] | None]]) -> bool:
+    """True if the finding says its tool did not analyse the file, or stopped part way through it. A finding
+    without a message (an inventory entry) can only match an entry that names no message."""
+    rule, message = str(finding.get("rule", "")), finding.get("message")
+    return any(fnmatchcase(rule, pattern) and (check is None or (isinstance(message, str) and bool(check.search(message))))
+               for pattern, check in matchers)
+
+
+def not_analysed_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] | None]]:
+    """What, across every profile, says a tool did not analyse a file (a parse error, a package that does not
+    type-check, a shell the linter refuses). Each profile declares its own in `not_analysed`."""
+    return _gap_matchers(entry for name in profile_names(root) for entry in load_profile(name, root).get("not_analysed", []))
 
 
 def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
     """A file a tool could not analyse is a gap to fix, never debt to carry: no inventory may hold one."""
-    gaps = sorted({f"{item['rule']} {item['path']}" for item in findings if item.get("rule") in not_analysed_rules(root)})
+    matchers = not_analysed_entries(root)
+    gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in findings if is_not_analysed(item, matchers)})
     if gaps:
         shown = "; ".join(gaps[:10]) + (f"; and {len(gaps) - 10} more" if len(gaps) > 10 else "")
         raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed and cannot be inventoried as debt; "
@@ -1112,22 +1144,24 @@ def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root:
 
 
 def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], exceptions: Mapping[str, Any] | None = None,
-            today: dt.date | None = None, not_analysed: Iterable[str] | None = None) -> dict[str, Any]:
+            today: dt.date | None = None, not_analysed: Iterable[str | Mapping[str, str]] | None = None) -> dict[str, Any]:
     """Compare findings with the remediation inventory by fingerprint, never by count.
 
     new: in neither the inventory nor a live exception, or a finding that says the file was not
-    analysed (`not_analysed_rules`), which neither the inventory nor an exception can cover. These fail.
+    analysed (`not_analysed_entries`), which neither the inventory nor an exception can cover. These fail,
+    and such a finding is never counted as covered by an inventory entry or an exception.
     resolved: inventory entries no longer found. `shrink` (the CLI's `ratchet --write`) removes them;
     once the shrunk inventory is committed they cannot return.
     """
     today = today or dt.date.today()
-    gaps = frozenset(not_analysed_rules() if not_analysed is None else not_analysed)
-    known = {entry["fingerprint"] for entry in inventory.get("findings", []) if entry.get("rule") not in gaps}
+    matchers = not_analysed_entries() if not_analysed is None else _gap_matchers(not_analysed)
+    known = {entry["fingerprint"] for entry in inventory.get("findings", [])}
     entries = exception_entries(exceptions, today)
     live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}
-    present = {finding["fingerprint"] for finding in current}
-    new = [finding for finding in current
-           if finding["rule"] in gaps or (finding["fingerprint"] not in known and finding["fingerprint"] not in live)]
+    gaps = [finding for finding in current if is_not_analysed(finding, matchers)]
+    counted = [finding for finding in current if not is_not_analysed(finding, matchers)]
+    present = {finding["fingerprint"] for finding in counted}
+    new = gaps + [finding for finding in counted if finding["fingerprint"] not in known and finding["fingerprint"] not in live]
     used = [entry for entry in entries if entry["fingerprint"] in present and entry["fingerprint"] not in known]
     used_live = [entry for entry in used if entry["_expires"] >= today]
     # A finding let through by an exception is an override, attributable to whoever approved it. It

@@ -927,12 +927,40 @@ class Ratchet(unittest.TestCase):
         control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
         self.assertEqual(control["result"], "PASS")
 
-    def test_every_declared_not_analysed_rule_is_loaded_from_the_profiles(self) -> None:
-        self.assertEqual(qp.not_analysed_rules(ROOT), {"eslint:fatal", "golangci-lint:typecheck", "hadolint:DL1000",
-                                                       "hadolint:SC1072", "squawk:syntax-error"})
+    STOPPED = "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports"
+
+    def test_every_declared_not_analysed_entry_is_loaded_from_the_profiles(self) -> None:
+        loaded = {(rule, check.pattern if check else None) for rule, check in qp.not_analysed_entries(ROOT)}
+        self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
+                                  ("squawk:syntax-error", None), ("prettier:SyntaxError", None),
+                                  ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
+                                  ("actionlint:shellcheck", self.STOPPED)})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
                              self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
         self.assertEqual(verdict["result"], "FAIL")
+
+    def test_a_tool_that_stopped_part_way_is_matched_by_its_message(self) -> None:
+        """ShellCheck's stop codes are also ordinary codes elsewhere: its own wording says it stopped."""
+        entries = [{"rule": "actionlint:shellcheck", "message": self.STOPPED}, {"rule": "shellcheck:SC1*", "message": self.STOPPED}]
+        matchers = qp._gap_matchers(entries)
+        stopped = {"rule": "actionlint:shellcheck", "message": "shellcheck reported issue in this script: SC1089:error:1:10: "
+                                                                "Parsing stopped here. Is this keyword correctly matched up?"}
+        self.assertTrue(qp.is_not_analysed(stopped, matchers))
+        self.assertTrue(qp.is_not_analysed({"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash"}, matchers))
+        self.assertFalse(qp.is_not_analysed({**stopped, "message": "SC2086:info:1:6: Double quote to prevent globbing"}, matchers))
+        self.assertFalse(qp.is_not_analysed({"rule": "shellcheck:SC2086", "message": "Fix to allow more checks"}, matchers),
+                         "the rule pattern must match too")
+        self.assertFalse(qp.is_not_analysed({"rule": "actionlint:shellcheck"}, matchers), "no message: cannot match a message entry")
+        current = [{**f, "message": stopped["message"]} for f in self.findings(self.SOURCE, rule="actionlint:shellcheck")]
+        verdict = qp.ratchet(current, self.inventory(current), not_analysed=entries)
+        self.assertEqual((verdict["result"], len(verdict["new"])), ("FAIL", 2))
+
+    def test_an_exception_naming_a_finding_that_was_not_analysed_is_not_reported_as_used(self) -> None:
+        current = self.findings(self.SOURCE, rule="eslint:fatal")
+        today = dt.date(2026, 12, 13)
+        exceptions = {"exceptions": [self.exception(current[0]["fingerprint"])]}
+        verdict = qp.ratchet(current, {"findings": []}, exceptions, today, not_analysed={"eslint:fatal"})
+        self.assertEqual((verdict["result"], verdict["excepted"], verdict["exceptions_used"]), ("FAIL", 0, []))
 
 
 class Qualification(unittest.TestCase):
@@ -1056,7 +1084,11 @@ class SelfTestRefusals(unittest.TestCase):
 
     @staticmethod
     def honest(fixture: Path, material: dict) -> list[dict]:
-        return [] if fixture.parent.name == "pass" else [{"rule": material.get(fixture.name, "shellcheck:SC0000")}]
+        if fixture.parent.name == "pass":
+            return []
+        if fixture.name.startswith("not-analysed-"):
+            return [{"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash/dash/ksh scripts."}]
+        return [{"rule": material.get(fixture.name, "shellcheck:SC0000")}]
 
     def test_the_control_passes(self) -> None:
         self.assertEqual(self.failures(self.honest), [])
@@ -1079,7 +1111,15 @@ class SelfTestRefusals(unittest.TestCase):
         with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": ["shellcheck:SC1072"]}):
             produced = self.failures(lambda fixture, material: self.honest(fixture, material)
                                      + ([{"rule": "shellcheck:SC1072"}] if fixture.name == "unquoted" else []))
-        self.assertEqual(produced, [])
+        self.assertEqual(produced, [], "a material rule's fixture may produce it")
+        with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": ["shellcheck:SC1072"]}):
+            produced = self.failures(lambda fixture, material: self.honest(fixture, material)
+                                     + ([{"rule": "shellcheck:SC1072"}] if fixture.name == "not-analysed-parse" else []))
+        self.assertEqual(produced, [], "so may a fixture that is not a material rule's")
+        message_entry = {"rule": "shellcheck:SC1*", "message": "Parsing stopped here"}
+        with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": [message_entry]}):
+            failures = self.failures(self.honest)  # SC1071's message is not "Parsing stopped here"
+        self.assertTrue(any("shellcheck:SC1* ~ Parsing stopped here: no fail fixture" in failure for failure in failures), failures)
 
     def test_a_lock_that_differs_from_what_the_tools_report_is_a_failure(self) -> None:
         profile = qp.load_profile("shell", ROOT)
@@ -1424,7 +1464,9 @@ class LiveTypeCoverage(unittest.TestCase):
             repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/b.ts": self.GOOD,
                                          "src/sub/tsconfig.json": '{"files": []}\n', "src/sub/a.ts": self.GOOD})
             current = qp.collect(repo, ROOT)
-            self.assertEqual([(f["rule"], f["path"]) for f in current], [("eslint:fatal", "src/sub/a.ts")])
+            # The fixture's tsconfig files are not Prettier-formatted (config-files); only the fatal matters here.
+            self.assertEqual([(f["rule"], f["path"]) for f in current if not f["rule"].startswith("prettier:")],
+                             [("eslint:fatal", "src/sub/a.ts")])
             verdict = qp.ratchet(current, {"findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"]} for f in current]})
             self.assertEqual((verdict["result"], len(verdict["new"])), ("FAIL", 1))
             with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
@@ -1515,6 +1557,24 @@ class CommandLine(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(qp.main(["qualify"]), 2)
         self.assertIn("could not be started", err.getvalue())
+
+    def test_an_inventory_entry_without_a_path_is_still_refused_as_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = Path(directory) / "inventory.json"
+            inventory.write_text(json.dumps({"findings": [{"fingerprint": "f" * 32, "rule": "eslint:fatal"}]}))
+            with mock.patch.object(qp, "collect", return_value=[]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(inventory)]), 2)
+            self.assertIn("eslint:fatal ?", err.getvalue())
+
+    def test_the_lock_records_what_says_a_file_was_not_analysed(self) -> None:
+        entry = {"rule": "x:SC1*", "message": "stopped"}
+        with tempfile.TemporaryDirectory() as directory:
+            profile = {"name": "t", "version": "1.0.0", "dir": directory, "root": str(ROOT), "tools": {}, "checks": [],
+                       "effective": [], "not_analysed": [entry, "x:fatal"]}
+            (Path(directory) / "profile.json").write_text(json.dumps(profile))
+            lock = qp.effective(profile)
+        self.assertEqual(sorted(qp._entry_key(item) for item in lock["not_analysed"]), ["x:SC1* ~ stopped", "x:fatal"])
 
     def test_a_file_that_was_not_analysed_cannot_enter_an_inventory(self) -> None:
         fatal = {"rule": "eslint:fatal", "path": "src/a.ts", "line": 1, "end_line": 1, "message": "Parsing error",

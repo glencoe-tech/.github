@@ -62,9 +62,9 @@
   },
   "configuration": {
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
-    "profile.json": "3344b5ff00d77c4ac4d592768a8f25ba97e692b8241b342ddcd0f8919a850c70"
+    "profile.json": "a04a53b839f6de758477ae3b1bac3daeb6cf1681577c9313b36be9c85cee6155"
   },
-  "digest": "ed37496c1443f280b34633f6983acffbbc8ebaf3b730ee42e765f0e775d61b60",
+  "digest": "b59a97a59f51e106ac26cff2d115d0c4b13de6d5d4eb8d8f24403adf225fb5d8",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -82,7 +82,12 @@
     "zizmor:excessive-permissions",
     "zizmor:unpinned-uses"
   ],
-  "not_analysed": [],
+  "not_analysed": [
+    {
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports",
+      "rule": "actionlint:shellcheck"
+    }
+  ],
   "overlays": [],
   "profile": "github-actions",
   "rules": {},
@@ -131,5 +136,5 @@
     "shellcheck": "0.11.0",
     "zizmor": "1.33.1"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

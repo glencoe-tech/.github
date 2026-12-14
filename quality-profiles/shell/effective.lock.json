@@ -49,9 +49,9 @@
     }
   },
   "configuration": {
-    "profile.json": "4af4ca5c43bd059736acf2232cc2d67d92231f2020efa50c1ee39c7748050687"
+    "profile.json": "79649bf2d1c30c2ab26dcfa2e6f81d178284fe7b683c213e1ad8cb1bcc50060d"
   },
-  "digest": "4af90db31101271a4ce967bbcb1c44a0f1eb441fabe78254ba68d42166e8e660",
+  "digest": "73b5af05b1e4e601c16917cf8e1f94f7c1c8b02a83cd3dd4d2ad739e0ae47b8e",
   "effective_sources": [],
   "exclusions": [],
   "material_rules": [
@@ -60,7 +60,12 @@
     "shellcheck:SC2086",
     "shfmt:format"
   ],
-  "not_analysed": [],
+  "not_analysed": [
+    {
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports",
+      "rule": "shellcheck:SC1*"
+    }
+  ],
   "overlays": [],
   "profile": "shell",
   "rules": {},
@@ -90,5 +95,5 @@
     "shellcheck": "0.11.0",
     "shfmt": "3.13.1"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

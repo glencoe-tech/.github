@@ -117,14 +117,28 @@ a live exception is new and fails, whatever the totals are. `ratchet --write` wr
 back without the entries that are resolved; it never adds one. A resolved finding can return
 unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
 
-Some findings say a tool did not analyse a file at all: a parse error, or a package that does not
-type-check. Each profile lists those rules in `not_analysed` (for example `eslint:fatal`,
-`golangci-lint:typecheck`, `hadolint:DL1000`, `squawk:syntax-error`), and its self-test requires a
-fail fixture that produces each one. Such a finding is a gap to fix, never debt to carry: `inventory`
-refuses to write an inventory holding one, `ratchet` refuses an inventory that lists one, and the
-ratchet counts it as new whatever an inventory or exception says. Declaring a rule there is a
-strengthening; removing one is a weakening. The other profiles stop the run (exit 2) when a file
-cannot be parsed, so nothing of theirs can be inventoried either.
+Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
+package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
+`not_analysed`, as a rule (`eslint:fatal`, `golangci-lint:typecheck`, `hadolint:DL1000`,
+`squawk:syntax-error`, `prettier:SyntaxError`) or as a rule pattern with a message pattern. ShellCheck,
+whether run directly, by hadolint on a `RUN` script, or by actionlint on a `run:` step, says it stopped
+only in its wording ("Parsing stopped here", "Fix any mentioned problems and try again", "Fix to allow
+more checks", "ShellCheck only supports"), and its stop codes (SC1070, SC1071, SC1072, SC1073, SC1089)
+were found by breaking scripts in 55 ways: every run that stopped carried one of them, and no run that
+went on did. The self-test requires a fail fixture that produces each entry.
+
+Such a finding is a gap to fix, never debt to carry. `inventory` refuses to write an inventory holding
+one. The ratchet counts one as new whatever an inventory entry or exception says, and never reports an
+exception as used for it; it refuses an inventory that lists a rule-only entry (an inventory keeps no
+message, so the message patterns are enforced on the findings themselves). Declaring an entry is a
+strengthening; removing one is a weakening. The python, opentofu and styles profiles stop the run
+(exit 2) when their formatter cannot parse a file, so nothing of theirs reaches an inventory.
+
+Coverage findings are different on purpose: `gecq:not-type-checked`, `go:file-not-linted`,
+`gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration
+leaves out (a tsconfig, a Go module, a submodule). They can be inventoried, so a repository can adopt
+the profiles before changing that configuration; each new one still fails the ratchet, and the
+inventory lists every file the tools do not yet see.
 
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only
