@@ -1,23 +1,23 @@
 name: repo-minimum-gates
 
-# The Engineering Quality Standard's floor (§2): every repo in every governed org runs AT LEAST
+# The Engineering Quality Standard's floor (§3): every repo in every managed org runs AT LEAST
 # a secret scan and a build on PR. This is the single shared implementation — repos call it with
 # a two-line workflow so the floor has one definition, one pin set, and one place to improve.
 #
 # Callers pin this workflow by commit SHA (EQS §1 rule 5 — no mutable refs in CI).
 #
-# RUNNERS: reusable jobs are billed to their caller. Avenra is the permanent default;
-# billing resets do not change runner placement. The retired `[self-hosted, avenra-ci]`
-# pool is not a valid target. Public callers need access to an approved isolated Avenra
-# runner group before enabling these gates; never expose a shared credential lane to forks.
+# RUNNERS (EQS §1 rule 12): reusable jobs run on the caller's runner. Private callers use the
+# default below. PUBLIC callers pass `runs-on: ubuntu-latest`: public repositories and fork code
+# run on GitHub-hosted runners, never on a self-hosted lane. The retired
+# `[self-hosted, avenra-ci]` pool is not a valid target.
 
 on:
   workflow_call:
     inputs:
       runs-on:
         description: >-
-          Avenra runner target for both gate jobs. Defaults to forge-ci-k8s.
-          Accepts a scalar label or JSON array. Use an approved isolated lane for public callers.
+          Runner for both gate jobs. Defaults to forge-ci-k8s (private callers).
+          Accepts a scalar label or JSON array. Public callers pass ubuntu-latest.
         type: string
         required: false
         default: forge-ci-k8s
@@ -126,7 +126,7 @@ jobs:
           elif [ -f index.html ] || [ -d public ] || [ -d dist ]; then
             echo "static site — no build step to run; secret scan is the effective gate"
           else
-            echo "::warning::no build script and no static entrypoint detected — declare this repo's tier and build story in its README (EQS §2)"
+            echo "::warning::no build script and no static entrypoint detected — declare this repo's build story in its README (EQS §3)"
           fi
 
   hosting-standard:

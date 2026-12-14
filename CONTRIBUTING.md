@@ -1,13 +1,14 @@
 # Contributing — glencoe-tech
 
-Applies to every repo in the org. The quality contract lives in
+Applies to every repository in a managed organization. The quality contract lives in
 [ENGINEERING-QUALITY-STANDARD.md](ENGINEERING-QUALITY-STANDARD.md); this is the working agreement
 around it.
 
 ## The flow
 
 1. Branch from `main`; changes land by PR. No direct pushes to default branches.
-2. CI must be green — and green must mean something: for infra repos, read the **rendered plan**
+2. CI must be green (the only other route is the CTO's attributable override, which is never
+   recorded as a pass) — and green must mean something: for infra repos, read the **rendered plan**
    on the PR, not just the HCL diff. A plan line of `N to import, M to change` with `M > 0` on an
    adoption PR must not be merged.
 3. Production mutations (Terraform applies, deploys beyond preview) run only from the default

@@ -8,8 +8,8 @@ name: api-contract self-test
 #   action  - a representative case per check through the composite action itself (uses:
 #             ./api-contract), proving its inputs, environment wiring and outputs.
 #
-# This repository is public, so its own jobs run on GitHub-hosted runners (EQS §2 standing
-# exception). Read-only token; no secrets.
+# This repository is public, so its own jobs run on GitHub-hosted runners (EQS §1 rule
+# 12). Read-only token; no secrets.
 
 on:
   pull_request:
