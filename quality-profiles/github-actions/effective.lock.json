@@ -62,9 +62,9 @@
   },
   "configuration": {
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
-    "profile.json": "21f60be47d42daece4ebbb54ece781b3ed304a4e414cbe5c10af34550fe12fd0"
+    "profile.json": "3344b5ff00d77c4ac4d592768a8f25ba97e692b8241b342ddcd0f8919a850c70"
   },
-  "digest": "15775f59dfff2fa695458909b5663b4847200ed7d3fa47bc0810709d90be42a3",
+  "digest": "d13c465d68388594ef77c42641ff4339b554783acd28ccd59ef5b5b3c86f2270",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -130,5 +130,5 @@
     "shellcheck": "0.11.0",
     "zizmor": "1.33.1"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

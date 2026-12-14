@@ -41,6 +41,7 @@
     "lint": {
       "argv": [
         "run",
+        "--allow-parallel-runners",
         "--config",
         "{profile}/golangci.json",
         "--output.json.path",
@@ -71,9 +72,9 @@
   },
   "configuration": {
     "golangci.json": "ffeebe78359e78a0f932cf92cf2093ad652a3308f22ab5ac126fd33a4c93133a",
-    "profile.json": "0c0182d4323747afbd9a9b0b3e7eb9301d3271440f9db09808d02c1c1398ac8c"
+    "profile.json": "f6e54773a97facb37c5827d469fcf00ca0e54e214e27491bd1496dcafc580d2e"
   },
-  "digest": "888c8bd0779724c73cb748b32e9df0f56febae499f9a3177d96443befd2b8d26",
+  "digest": "ea034598c599ca34c21a236b416c5b91ac3c04510b771b6e06c35b1049a9d8ed",
   "effective_sources": [
     {
       "argv": [

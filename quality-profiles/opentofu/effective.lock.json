@@ -4,7 +4,8 @@
   ],
   "applies": [
     "*.tf",
-    "*.tofu"
+    "*.tofu",
+    "*.tf.json"
   ],
   "checks": {
     "format": {
@@ -58,10 +59,10 @@
     }
   },
   "configuration": {
-    "profile.json": "efc64b2b397e327c162c59ebf1037daa1ae2081f88631d4e58c1c76998d5f1fe",
+    "profile.json": "2e12b564f9b54fdd71e97106059935e1f5cb8bbda79252ee6b2ecf32f2eb5d63",
     "tflint.hcl": "2865616df7d609f7c67687404ead6bddec30c0885328915ae6bfd73e7f6eda71"
   },
-  "digest": "9140b3da7b3ce4d3417f1c28072842d4c97ba98e860dac6d307a340493c447d7",
+  "digest": "ef6b7aff8d89e767bf7dfec5b3c9a6d164bc2e544866c32a0b14ea70140caa1b",
   "effective_sources": [
     {
       "file": "tflint.hcl",

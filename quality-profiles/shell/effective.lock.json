@@ -49,9 +49,9 @@
     }
   },
   "configuration": {
-    "profile.json": "5df2b579d740fc034fa69333f33b7d50c04150f8bd1aaaf7209e3134fc2c6a47"
+    "profile.json": "4af4ca5c43bd059736acf2232cc2d67d92231f2020efa50c1ee39c7748050687"
   },
-  "digest": "9e2edd0c7bfa8c2f21da9a6f01c312d267d62ceee7a6877a40be5c1753fc19e2",
+  "digest": "c18ad8f4cc0c35ec87a2245e5581a34f6c77d21f44aa276eb87b3e9051a2a3a4",
   "effective_sources": [],
   "exclusions": [],
   "material_rules": [
@@ -89,5 +89,5 @@
     "shellcheck": "0.11.0",
     "shfmt": "3.13.1"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

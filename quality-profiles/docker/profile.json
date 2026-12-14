@@ -13,7 +13,13 @@
     "Containerfile",
     "*/Containerfile",
     "Containerfile.*",
-    "*/Containerfile.*"
+    "*/Containerfile.*",
+    "*.Containerfile",
+    "*.containerfile",
+    "dockerfile",
+    "*/dockerfile",
+    "dockerfile.*",
+    "*/dockerfile.*"
   ],
   "tools": {
     "hadolint": {

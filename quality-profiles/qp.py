@@ -81,30 +81,63 @@ def census(paths: Iterable[str], root: Path = ROOT) -> list[str]:
 
 
 def tree(directory: Path) -> list[str]:
-    """Every file to check: tracked, or untracked and not ignored. Paths are read NUL-separated, so a
-    name Git would quote (non-ASCII, a space, a quote) is never dropped. A listed path that exists
-    but is not a readable regular file is an error: nothing Git lists goes unchecked in silence."""
+    """Every file to check: see `listing`."""
+    return listing(directory)[0]
+
+
+def listing(directory: Path) -> tuple[list[str], list[dict[str, Any]]]:
+    """Every file to check (tracked, or untracked and not ignored) and a finding for every listed
+    path that cannot be checked. Paths are read NUL-separated, so a name Git would quote (non-ASCII,
+    a space, a quote) is never dropped. Nothing Git lists goes unchecked in silence:
+
+    - a symbolic link to a directory inside the repository is skipped when Git lists files under
+      its target, because those files are checked under their own names;
+    - a link whose target is missing or outside the repository, a link to a directory with no
+      listed file, a submodule, a nested repository and a special file are each reported as
+      `gecq:path-not-checked`;
+    - a regular file that cannot be read is an error."""
     listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                             capture_output=True, check=False)
-    if listed.returncode == 0 and listed.stdout.strip(b"\0"):
-        out: list[str] = []
-        for raw in listed.stdout.split(b"\0"):
-            if not raw:
+    if listed.returncode != 0 or not listed.stdout.strip(b"\0"):
+        skip = {".git", "node_modules", ".venv", "__pycache__", ".terraform"}
+        return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
+                      if p.is_file() and not skip & set(p.relative_to(directory).parts)), []
+    paths = [os.fsdecode(raw).rstrip("/") for raw in listed.stdout.split(b"\0") if raw]
+    base = Path(os.path.realpath(directory))
+    out: list[str] = []
+    unchecked: list[dict[str, Any]] = []
+
+    def report(path: str, why: str) -> None:
+        unchecked.append({**_finding("path-not-checked", path, 1, None, f"{why}; nothing under this path is checked"),
+                          "rule": "gecq:path-not-checked", "check": "tree"})
+
+    for path in paths:
+        target = directory / path
+        if not os.path.lexists(target):
+            continue  # deleted in the working tree: there is no content to check
+        if target.is_symlink():
+            real = Path(os.path.realpath(target))
+            if not real.exists():
+                report(path, "a symbolic link whose target is missing")
                 continue
-            path = os.fsdecode(raw)
-            target = directory / path
-            if not os.path.lexists(target) or (target.is_symlink() and not target.exists()):
-                continue  # deleted in the working tree, or a link to nothing: there is no content to check
-            if not target.is_file():
-                raise QualityError(f"{path}: listed by Git but not a regular file (a submodule, a nested repository "
-                                   "or a special file); it cannot be checked")
-            if not os.access(target, os.R_OK):
-                raise QualityError(f"{path}: cannot be read; it cannot be checked")
+            try:
+                inside = real.relative_to(base).as_posix()
+            except ValueError:
+                report(path, "a symbolic link to a target outside the repository")
+                continue
+            if real.is_dir():
+                if not any(other.startswith(inside + "/") for other in paths):
+                    report(path, "a symbolic link to a directory in which Git lists no file")
+                continue
+        if target.is_dir():
+            report(path, "a submodule or a nested repository")
+        elif not target.is_file():
+            report(path, "not a regular file")
+        elif not os.access(target, os.R_OK):
+            raise QualityError(f"{path}: cannot be read; it cannot be checked")
+        else:
             out.append(path)
-        return out
-    skip = {".git", "node_modules", ".venv", "__pycache__", ".terraform"}
-    return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
-                  if p.is_file() and not skip & set(p.relative_to(directory).parts))
+    return out, unchecked
 
 
 # --------------------------------------------------------------------------- running tools
@@ -300,7 +333,7 @@ def _go_list(done, check):
     while text:
         package, end = decoder.raw_decode(text)
         text = text[end:].lstrip()
-        if not isinstance(package, dict) or "Dir" not in package:
+        if not isinstance(package, dict) or not isinstance(package.get("Dir"), str):
             raise ValueError("go list printed something that is not a package")
         try:
             base = Path(package["Dir"]).resolve().relative_to(directory)
@@ -818,6 +851,8 @@ def fingerprints(findings: Sequence[Mapping[str, Any]], directory: Path) -> list
     seen: dict[str, int] = {}
     out = []
     for finding in sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"])):
+        if finding["path"] not in cache and finding.get("check") == "tree":
+            cache[finding["path"]] = []  # the path itself is the finding: there is no text to read
         if finding["path"] not in cache:
             source = directory / finding["path"]
             try:
@@ -898,11 +933,10 @@ def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -
 
 
 def collect(directory: Path, root: Path = ROOT) -> list[dict[str, Any]]:
-    files = tree(directory)
+    files, findings = listing(directory)
     names = census(files, root)
     if not names:
         raise QualityError(f"{directory}: no profile applies; nothing was checked")
-    findings: list[dict[str, Any]] = []
     for name in names:
         findings.extend(run_profile(name, directory, root, files))
     return fingerprints(findings, directory)

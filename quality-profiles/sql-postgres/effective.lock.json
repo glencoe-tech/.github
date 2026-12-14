@@ -30,10 +30,10 @@
     }
   },
   "configuration": {
-    "profile.json": "e394ac5ddf83a743e72115f9126746638ebb2821300edfbe4f4e68e8c7d0235e",
+    "profile.json": "8f6bb772938890af993fc9a4f7c952a589cb939a64872bf8fa3e24b5af928966",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "d0eea8bd189cb97aa7d51c4777bee9a34a4a9467a94ec03c4a5d461435b7a052",
+  "digest": "e3b1f5cce1573fe42e4e6b7275a1dc204b6a8d84d44b2957649053495220843a",
   "effective_sources": [
     {
       "file": "squawk.toml",
@@ -72,5 +72,5 @@
   "tools": {
     "squawk": "2.43.0"
   },
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

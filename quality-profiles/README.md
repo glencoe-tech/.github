@@ -5,7 +5,7 @@ technology Glencoe uses, one directory that pins established tools, configures t
 that configuration actually enforces, and proves it against fixtures.
 
 **Status:** built and qualified in the pinned toolchain image. Nothing calls these profiles yet: no
-workflow in this or any other repository runs them, and no repository is enrolled. Version 0.1.0 is
+workflow in this or any other repository runs them, and no repository is enrolled. Version 0.2.0 is
 uncalibrated: it has not been tuned against real repositories and must not be wired to a gate as is.
 
 ## Coverage
@@ -52,8 +52,11 @@ toolchain/               the pinned image every tool is qualified in
 - **What is checked is what Git lists.** Every tracked file, and every untracked file Git does not
   ignore, read NUL-separated so that no file name is dropped. Linters and formatters are given that
   list, not a glob, so a tracked file under `dist/` or `coverage/` is checked and ignored build
-  output is never read. A listed path that is not a readable regular file (a submodule, a nested
-  repository) is an error. A Go file outside every package the linter loads (a build constraint, a
+  output is never read. A tracked symbolic link to a directory is skipped when Git lists the files
+  under its target (they are checked under their own names). A link whose target is missing or
+  outside the repository, a submodule, a nested repository and a special file are each reported as
+  `gecq:path-not-checked`; the rest of the tree is still checked. A regular file that cannot be read
+  is an error. A Go file outside every package the linter loads (a build constraint, a
   nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
   including against `"noCheck": true`.
 - **A switch-off directive is a finding.** `# noqa`, `# type: ignore`, `# mypy:` comments,
@@ -69,7 +72,8 @@ toolchain/               the pinned image every tool is qualified in
   an error (exit 2), never "no findings".
 - **Tools declare what they depend on.** actionlint's ShellCheck integration is pinned and passed
   explicitly; its pyflakes integration is switched off explicitly. golangci-lint gets a fresh cache
-  for every run, because its cache can return findings from another directory.
+  for every run, because its cache can return findings from another directory. It is started with
+  `--allow-parallel-runners`, so two runs on one machine do not fail each other.
 - **The lock records what is enforced.** Rule identity, severity and options where the tool can
   report them (ESLint, Ruff, golangci-lint and Stylelint); every field of `profile.json`; the parsed
   content of each structured configuration file; the content hash of every file of the profile;
@@ -120,8 +124,8 @@ Two kinds of run, and only one of them qualifies a release.
 
 | Run | Command | Tools | Result |
 |---|---|---|---|
-| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed (Git) | 79 tests run, 13 are skipped and say so. **Not a qualification** |
-| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, the installed Node packages are the locked ones, every profile passes its self-test and all 92 tests run with none skipped, none marked as an expected failure and none failing |
+| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed (Git) | 84 tests run, 16 are skipped and say so. **Not a qualification** |
+| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, the installed Node packages are the locked ones, every profile passes its self-test and all 100 tests run with none skipped, none marked as an expected failure and none failing |
 
 `toolchain/Dockerfile` builds the image: each binary by exact URL and SHA-256 for linux/arm64 and
 linux/amd64 (`toolchain/assets.txt`), the Python tools by version and wheel hash
@@ -161,7 +165,27 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   real repositories is what the first canaries are for; nothing here should be made a merge
   control before that calibration.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
-  `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked.
+  `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
+  tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
+- **Go, as the reviewer found on real repositories:**
+  - The Go checks run from the repository root. A repository with no `go.mod` there (modules only in
+    subdirectories) has every Go file reported as `go:file-not-linted`.
+  - Third-party imports need the modules present. With none downloaded and no network, the linter
+    reports type-check errors for every importing package instead of its real findings.
+  - `go list` uses the build of the machine it runs on, so a file with a `GOOS` or `GOARCH` suffix
+    for another platform (`x_windows.go`, `x_amd64.go` on arm64) is reported as not linted. That is
+    accurate, and it is noise until the profile lints each platform the repository builds for.
+  - A `/*line file:N*/` or `//line` directive makes the linter report a finding at the file and line
+    the directive names, so a finding can be attributed to another file in the repository. A finding
+    attributed outside the repository is an error.
+- File names the census does not know select no profile: only the names listed in each profile's
+  `applies` are covered (for containers: `Dockerfile`, `dockerfile`, `Containerfile`, their `.suffix`
+  and `-suffix` forms, `*.Dockerfile`, `*.dockerfile`, `*.Containerfile`, `*.containerfile`; for
+  OpenTofu: `*.tf`, `*.tofu`, `*.tf.json`). A `*.tf.json` file is linted but not format-checked, and
+  `*.tfvars` files are not selected.
+- `ratchet` stops a resolved finding from returning only when the caller commits the inventory that
+  `ratchet --write` produces. Run without `--write`, or with the result discarded, the old inventory
+  still admits the finding.
 
 - `tsc` checks the files the repository's `tsconfig.json` includes. A file left out of every project
   is linted but not type-checked, and nothing reports that yet.

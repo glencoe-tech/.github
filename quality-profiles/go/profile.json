@@ -59,6 +59,7 @@
       "parser": "golangci-json",
       "argv": [
         "run",
+        "--allow-parallel-runners",
         "--config",
         "{profile}/golangci.json",
         "--output.json.path",

@@ -84,9 +84,11 @@ class Profiles(unittest.TestCase):
 
     def test_census_knows_the_other_names_a_container_or_tofu_file_goes_by(self) -> None:
         for name in ("Dockerfile-prod", "api/Dockerfile-prod", "Containerfile", "api/Containerfile", "docker/prod.dockerfile",
-                     "build/app.Dockerfile"):
+                     "build/app.Dockerfile", "dockerfile", "api/dockerfile", "api/dockerfile.dev", "build.Containerfile",
+                     "api/build.containerfile"):
             self.assertEqual(qp.census([name], ROOT), ["docker"], name)
         self.assertEqual(qp.census(["infra/main.tofu"], ROOT), ["opentofu"])
+        self.assertEqual(qp.census(["infra/main.tf.json"], ROOT), ["config-files", "opentofu"])
 
 
 class Tree(unittest.TestCase):
@@ -106,13 +108,71 @@ class Tree(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             self.assertEqual(sorted(qp.tree(repo)), sorted(["caf\u00e9.py", "ok.py", "with space.py"]))
 
-    def test_a_listed_path_that_is_not_a_regular_file_is_an_error(self) -> None:
+    def unchecked(self, repo: Path) -> list[tuple[str, str]]:
+        files, findings = qp.listing(repo)
+        self.assertIn("ok.py", files)  # the run goes on: one odd path does not stop the rest being checked
+        self.assertTrue(all(f["rule"] == "gecq:path-not-checked" and f["path"] not in files for f in findings))
+        return [(f["path"], f["message"].split(";")[0]) for f in findings]
+
+    def test_a_nested_repository_is_a_finding_and_the_rest_is_still_listed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
-            subprocess.run(["git", "init", "-q", str(repo / "vendored")], check=True)  # a nested repository
+            subprocess.run(["git", "init", "-q", str(repo / "vendored")], check=True)
             (repo / "vendored" / "x.py").write_text("VALUE = 4\n")
-            with self.assertRaisesRegex(qp.QualityError, "not a regular file"):
-                qp.tree(repo)
+            self.assertEqual(self.unchecked(repo), [("vendored", "a submodule or a nested repository")])
+
+    def test_a_submodule_is_a_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            inner = repo / "lib"
+            subprocess.run(["git", "init", "-q", str(inner)], check=True)
+            (inner / "x.py").write_text("VALUE = 4\n")
+            identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+            subprocess.run(["git", "-C", str(inner), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(inner), *identity, "commit", "-q", "-m", "x"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)  # records lib as a gitlink
+            mode = subprocess.run(["git", "-C", str(repo), "ls-files", "-s", "lib"], check=True, capture_output=True, text=True).stdout
+            self.assertTrue(mode.startswith("160000"), mode)
+            self.assertEqual(self.unchecked(repo), [("lib", "a submodule or a nested repository")])
+
+    def test_a_link_to_a_directory_whose_files_are_listed_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            (repo / "src").mkdir()
+            (repo / "src" / "a.py").write_text("VALUE = 6\n")
+            os.symlink("src", repo / "alias")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            self.assertEqual(qp.listing(repo), (["ok.py", "src/a.py"], []))
+
+    def test_a_link_that_leads_nowhere_checked_is_a_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as elsewhere:
+            repo = self.repo(directory)
+            (Path(elsewhere) / "secret.py").write_text("VALUE = 7\n")
+            (repo / "empty").mkdir()
+            os.symlink(Path(elsewhere) / "secret.py", repo / "outside-file.py")
+            os.symlink(elsewhere, repo / "outside-dir")
+            os.symlink("no-such-file.py", repo / "dangling.py")
+            os.symlink("empty", repo / "to-empty")
+            os.symlink("ok.py", repo / "inside.py")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            self.assertEqual(self.unchecked(repo), [
+                ("dangling.py", "a symbolic link whose target is missing"),
+                ("outside-dir", "a symbolic link to a target outside the repository"),
+                ("outside-file.py", "a symbolic link to a target outside the repository"),
+                ("to-empty", "a symbolic link to a directory in which Git lists no file")])
+            self.assertEqual(qp.tree(repo), ["inside.py", "ok.py"])  # a link to a listed file is read through
+
+    def test_an_unchecked_path_reaches_the_ratchet_as_a_new_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            os.symlink("no-such-file.py", repo / "dangling.py")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            with mock.patch.object(qp, "run_profile", return_value=[]):
+                found = qp.collect(repo, ROOT)
+            self.assertEqual([(f["rule"], f["path"]) for f in found], [("gecq:path-not-checked", "dangling.py")])
+            self.assertEqual(qp.ratchet(found, {"findings": []})["result"], "FAIL")
+            again = qp.fingerprints([{k: v for k, v in found[0].items() if k != "fingerprint"}], repo)
+            self.assertEqual(again[0]["fingerprint"], found[0]["fingerprint"])
 
     def test_a_file_that_cannot_be_read_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -284,6 +344,10 @@ class FailClosed(unittest.TestCase):
             self.assertEqual(len(qp.PARSERS["go-list"](done(""), check)), 6)  # no package at all: nothing is linted
             with self.assertRaises(ValueError):
                 qp.PARSERS["go-list"](done("go: cannot find main module"), check)
+            # Valid JSON that is not a package: it must be refused as such, not read as "no files".
+            for shape in ('{"GoFiles": ["main.go"]}', '{"Dir": null, "GoFiles": ["main.go"]}', '["main.go"]', '"main.go"', "7"):
+                with self.assertRaisesRegex(ValueError, "not a package"):
+                    qp.PARSERS["go-list"](done(shape), check)
 
     def test_a_version_command_that_fails_is_an_error_even_when_it_prints_the_version(self) -> None:
         with self.assertRaisesRegex(qp.QualityError, "version command exited 7"):
@@ -430,6 +494,26 @@ class LockClassification(unittest.TestCase):
             verdict = qp.classify(base, {**copy.deepcopy(base), **edit})
             self.assertEqual(verdict["changes"], [{"direction": "review", "change": change}])
             self.assertFalse(verdict["allowed"], change)
+
+    def test_an_entry_under_a_key_the_runner_does_not_know_needs_review_either_way(self) -> None:
+        """A key that is neither a known rule list nor a known switch-off could point either way, so an
+        entry added or removed under it is never waved through as a strengthening."""
+        base = {**self.BASE, "settings": {"ruff.toml": {"line-length": 100, "lint": {"select": ["F"], "mystery": ["a"]}}}}
+        cases = {
+            "setting ruff.toml: lint.mystery: added \"b\"": {"line-length": 100, "lint": {"select": ["F"], "mystery": ["a", "b"]}},
+            "setting ruff.toml: lint.mystery: removed \"a\"": {"line-length": 100, "lint": {"select": ["F"], "mystery": []}},
+            "setting ruff.toml: lint.unknown-key: added true": {"line-length": 100, "lint": {"select": ["F"], "mystery": ["a"], "unknown-key": True}},
+            "setting ruff.toml: brand-new: added [\"x\"]": {"line-length": 100, "lint": {"select": ["F"], "mystery": ["a"]}, "brand-new": ["x"]},
+        }
+        for change, setting in cases.items():
+            verdict = qp.classify(base, {**copy.deepcopy(base), "settings": {"ruff.toml": setting}})
+            self.assertEqual(verdict["changes"], [{"direction": "review", "change": change}])
+            self.assertFalse(verdict["allowed"], change)
+        # The control: the same edit under a list that switches rules on is a strengthening.
+        stronger = {"line-length": 100, "lint": {"select": ["F", "S"], "mystery": ["a"]}}
+        verdict = qp.classify(base, {**copy.deepcopy(base), "settings": {"ruff.toml": stronger}})
+        self.assertEqual([c["direction"] for c in verdict["changes"]], ["strengthening"])
+        self.assertTrue(verdict["allowed"])
 
     def real(self, name: str = "python") -> dict:
         return qp.read_lock(qp.load_profile(name, ROOT))
@@ -909,6 +993,37 @@ class LiveProfiles(unittest.TestCase):
         for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
             found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
             self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+
+    def test_two_go_lint_runs_at_once_do_not_fail_each_other(self) -> None:
+        """golangci-lint takes one lock per machine and exits when another run holds it. Two jobs on
+        one runner must both get their findings."""
+        from concurrent.futures import ThreadPoolExecutor
+        fixture = ROOT / "go" / "fixtures" / "fail" / "unchecked-error"
+        with tempfile.TemporaryDirectory() as directory:
+            repos = []
+            for index in range(4):
+                repo = Path(directory) / f"r{index}"
+                shutil.copytree(fixture, repo)
+                repos.append(repo)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda repo: qp.run_profile("go", repo, ROOT), repos))
+        for found in results:
+            self.assertIn("golangci-lint:errcheck", {f["rule"] for f in found})
+
+    def test_a_json_tofu_file_is_linted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "main.tf.json").write_text(json.dumps({"variable": {"unused": {"type": "string"}}}, indent=2) + "\n")
+            found = qp.run_profile("opentofu", repo, ROOT)
+            self.assertIn("main.tf.json", {f["path"] for f in found if f["rule"].startswith("tflint:")})
+
+    def test_a_lowercase_dockerfile_is_linted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "dockerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
+            (repo / "build.Containerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
+            found = qp.collect(repo, ROOT)
+            self.assertEqual({f["path"] for f in found if f["rule"].startswith("hadolint:")}, {"dockerfile", "build.Containerfile"})
 
     def test_a_tracked_file_under_dist_or_coverage_is_checked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
