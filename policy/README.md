@@ -1,0 +1,104 @@
+# policy
+
+The security and quality policy a repository's `main` is protected by. GitHub runs
+[`policy.yml`](../.github/workflows/policy.yml) as an organization ruleset's **required workflow**,
+at the revision the ruleset names, so a pull request cannot change, skip or replace it. Merging
+here changes nothing anywhere until the ruleset's reference moves, which is a reviewed change in the
+Terraform that owns it.
+
+**The ruleset's reference is the control.** It is a commit SHA only if GitHub accepts one there (the
+Terraform provider has no `sha` field; stage 1 test N9). Otherwise it is a `policy-v*` tag that no
+one may move or delete, and the daily drift check compares the revision recent runs used with the
+declared one. Each job also refuses a revision that is not on this repository's `main`: that catches
+a mistaken reference, not a deliberate one, because a revision without the check skips it, and an
+older revision on `main` passes it.
+
+Status: GECI-001 pilot. No ruleset requires it yet.
+
+| Job | Runs the repository's code? | Refuses |
+| --- | --- | --- |
+| `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding |
+| `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
+| `policy gate` | Never (GitHub-hosted) | anything but success from both. A skipped or cancelled job is not success |
+
+Exit code 2 means the policy could not check something. It fails the job like a refusal does.
+
+## The contract
+
+Each repository holds `.github/policy/contract.json`, read from its **protected base branch**, never
+from the pull request.
+
+**Changing the contract is ordinary maintenance, not a bypass.** A pull request that changes only
+`.github/policy/` is flagged "Contract change" on the pull request and must pass under **both** the
+base's contract and the one it proposes. Under the base's, it cannot loosen the rules it is checked by.
+Under its own, it cannot leave a contract that every later pull request fails, its own repair included.
+Whoever may merge to the base (today the admin, through the merge ruleset) merges it, and it applies to
+every pull request after it. A pull request that changes `.github/policy/` together with anything else
+is refused.
+
+Its secret scan covers only its own commits, still with the base's exceptions. That is how a repository
+records a fingerprint for a finding already on its base: after a squash merge, the base holds a new
+commit that no fingerprint names, and every full scan refuses until a contract-only pull request adds one.
+
+To change a locked workflow: first a contract-only pull request lists the new digest beside the old one
+(`"verify.yml": ["<old>", "<new>"]`, from `policy.py lock`), then the workflow change, then optionally a
+contract-only pull request that drops the old digest. Action SHA updates (Renovate) need no contract change.
+
+The ruleset's break-glass bypass is only for when the policy itself cannot run or is wrong. It is never
+the route for routine maintenance.
+
+| Field | Meaning |
+| --- | --- |
+| `locked` | per workflow file, the digest, or a list of allowed digests during a change (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
+| `runners` | the only runner labels any job may use |
+| `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report: when a command writes it, every test must pass, skipped and todo ones included) and, optionally, `min_tests`, a floor on passing tests |
+
+`.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
+
+## Workflow rules
+
+A **locked** workflow must match its digest. Rules about what a release job may contain were tried first
+and could be walked around (a default shell, `BASH_ENV`, `!success()`, a bridge job, a reusable workflow),
+so nothing in such a file changes without its contract. zizmor's online audits refuse an action SHA that
+is not in that action's own history.
+
+Every other workflow must have no way to a credential, and no repository can relax this:
+
+- triggers are `pull_request`, `push`, `workflow_dispatch`, `schedule` or `workflow_call`;
+- top-level `permissions`, and no write permission at any level;
+- no `environment`, no called workflow, and no `secrets` in any string that holds an expression;
+- every action is pinned to a full commit SHA; no local or Docker action; only the contract's runners;
+- no YAML alias, anchor, tag, merge key, duplicate key or upper-case structural key, and no link under `.github`.
+
+Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitattributes`, `zizmor.yml`,
+inline ignores) have no effect.
+
+## What it does not prove
+
+- `policy quality` runs the pull request's own code and tools, so it can be weakened without touching
+  the contract: the repository's `tsconfig.json` decides what is type-checked, `/* v8 ignore */`
+  comments and code outside the coverage paths escape coverage, the lockfile chooses the binaries,
+  and the code can forge its own result. `policy security` runs on separate hosted machines and
+  never runs that code.
+- **Nothing here proves a person reviewed a change.** The merge ruleset controls who may merge;
+  with one engineer, review is that person's practice, not an enforced rule. That includes a
+  contract-only pull request: it is flagged, and the merge control is what stands behind it. With more
+  engineers, a CODEOWNERS rule on `.github/policy/` adds an enforced review without changing this design.
+- A pull request checked green before a contract change on its base keeps that result until it is
+  updated. This only matters when the contract tightens.
+- A locked release workflow still runs code the pull request controls (its scripts, configs and
+  dependencies) with the production credentials once merged. Only the merge control stands between
+  them.
+- An action SHA change in a locked workflow is accepted when zizmor's online audit finds the commit
+  in the action's own history. That excludes fork commits, not old or vulnerable releases.
+- gitleaks finds leaks made by accident, not hidden ones: its default rules skip lock files, images and
+  some other paths, and it does not read UTF-16, encrypted or archived content, or submodules.
+- It checks what would merge. A branch's own workflow runs before any merge, so a credential must also
+  be unreachable from a branch: an environment that admits only `main`, and no repository or
+  organization secret.
+- Whoever can change the ruleset, its bypass or its pin can remove it.
+
+## Self-test
+
+`python3 -I -m unittest discover -s policy/tests` (PyYAML from `requirements.txt`; gitleaks and zizmor
+tests skip when the tool is absent, except in CI).
