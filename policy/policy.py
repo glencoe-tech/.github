@@ -387,8 +387,9 @@ def quality_under(source: str, ref: str, declared: dict) -> list[str]:
             argv = [a.replace("{policy}", os.path.join(scratch, POLICY_DIR)).replace("{report}", report) for a in command]
             if run(argv, source, env):
                 return [f"quality command failed: {' '.join(command)}"]
-        if "min_tests" in spec:
-            out += check_report(report, spec["min_tests"])
+        # Every test must pass whenever a command writes the report; the floor applies only if declared.
+        if "min_tests" in spec or any("{report}" in a for c in spec["commands"] for a in c):
+            out += check_report(report, spec.get("min_tests", 0))
     return out
 
 
@@ -399,7 +400,7 @@ def check_report(path: str, minimum: int) -> list[str]:
         total, passed = r["numTotalTests"], r["numPassedTests"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise Unverifiable(f"no readable test report: {e!r}") from e
-    print(f"tests: {passed} passed of {total}, at least {minimum} required")
+    print(f"tests: {passed} passed of {total}" + (f", at least {minimum} required" if minimum else ""))
     out = []
     if passed != total:
         out.append(f"{total - passed} of {total} tests did not pass (skipped and todo tests count)")

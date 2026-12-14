@@ -322,6 +322,11 @@ class Contract(Repository):
         self.commit()
         self.refuses(self.check("quality"), "under the proposed contract")
 
+    def test_dropping_the_floor_keeps_every_test_required_to_pass(self):
+        report = [sys.executable, "-c", "import json, sys; json.dump({'numTotalTests': 5, 'numPassedTests': 4}, open(sys.argv[1], 'w'))", "{report}"]
+        self.rebase_contract(lambda c: c.update(quality={"commands": [report]}))
+        self.refuses(self.check("quality"), "1 of 5 tests did not pass")
+
     def test_field_types_are_checked(self):
         for broken in ({"runners": "lane"}, {"runners": [""]}, {"locked": []}, {"quality": {"commands": "npm test"}},
                        {"quality": {"commands": [[]]}}, {"quality": {"commands": [["npm", 1]]}},
