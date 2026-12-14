@@ -394,7 +394,10 @@ PARSERS = {
 
 def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None) -> list[dict[str, Any]]:
     profile = load_profile(name, root)
-    listed = [path for path in (files if files is not None else tree(directory))
+    # When this function lists the tree itself, the paths Git lists but that cannot be checked are
+    # part of the result: a run that left them out would report a clean tree it never read.
+    everything, unchecked = (list(files), []) if files is not None else listing(directory)
+    listed = [path for path in everything
               if any(fnmatch(path, pattern) for pattern in profile.get("applies") or ["*"])]
     if not listed:
         raise QualityError(f"{name}: no file in {directory} matches the profile; a check over nothing is not a pass")
@@ -402,7 +405,7 @@ def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[s
     # runs ShellCheck), and a missing or different helper silently removes its findings.
     for tool in profile["tools"]:
         tool_version(profile, tool)
-    findings: list[dict[str, Any]] = []
+    findings: list[dict[str, Any]] = list(unchecked)
     env = overlay_env(profile, files if files is not None else listed)
     for check in profile["checks"]:
         findings.extend(run_check(profile, check, directory, listed, env))

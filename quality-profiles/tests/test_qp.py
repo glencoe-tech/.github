@@ -162,6 +162,19 @@ class Tree(unittest.TestCase):
                 ("to-empty", "a symbolic link to a directory in which Git lists no file")])
             self.assertEqual(qp.tree(repo), ["inside.py", "ok.py"])  # a link to a listed file is read through
 
+    def test_the_run_command_reports_an_unchecked_path_too(self) -> None:
+        """`run PROFILE DIR` lists the tree itself, so it carries the same findings as the ratchet. A
+        caller that passes its own file list (the ratchet) has already taken them from `listing`."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            os.symlink("no-such-file.py", repo / "dangling.py")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]):
+                alone = qp.run_profile("python", repo, ROOT)
+                given = qp.run_profile("python", repo, ROOT, ["ok.py"])
+            self.assertEqual([(f["rule"], f["path"]) for f in alone], [("gecq:path-not-checked", "dangling.py")])
+            self.assertEqual(given, [])
+
     def test_an_unchecked_path_reaches_the_ratchet_as_a_new_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
