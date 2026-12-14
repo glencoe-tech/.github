@@ -371,6 +371,8 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
 # --- vulnerabilities -----------------------------------------------------------------------------
 OSV_FIELDS = {"id", "reason", "effectiveUntil"}
 OSV_MAX_DAYS = 366
+# osv-scanner stops paging OSV results after its own 300 s and continues with what it has, logging nothing
+# (pkg/osvscanner/scan.go, osv-scalibr osvdev.go). Ours must fire first, so it may never exceed 300.
 OSV_TIMEOUT = 300
 NPM_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"}
 PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"}
@@ -452,8 +454,50 @@ def requirements_lock(name: str) -> bool:
     return "requirements" in name and name.endswith(".lock")
 
 
+def requirements_file(name: str) -> bool:
+    return requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))
+
+
 def python_lock(name: str) -> bool:
-    return name in PYTHON_LOCKS or requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))
+    return name in PYTHON_LOCKS or requirements_file(name)
+
+
+def local(root: str, path: str, target: str) -> str:
+    """`target`, named in `path`, as a path relative to `root` if it is a local path inside it, else ""."""
+    target = target.removeprefix("file:")
+    if not target or "://" in target or re.match(r"[a-z]+\+", target) or os.path.isabs(target):
+        return ""
+    resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    return "" if resolved == ".." or resolved.startswith("../") else resolved
+
+
+def members(root: str, lock: str) -> set[str]:
+    """The directories (relative to `root`) whose manifests the lockfile `lock` resolves, beyond its own.
+
+    Only formats that name their members: npm `packages`, pnpm `importers`, uv editable or virtual sources,
+    and a requirements file's local `-e` lines. Any other lockfile covers its own directory only.
+    """
+    here, name, out = os.path.dirname(lock), os.path.basename(lock), set()
+    try:
+        with open(os.path.join(root, lock), "rb") as f:
+            raw = f.read()
+        if name in ("package-lock.json", "npm-shrinkwrap.json"):
+            out = {k for k in json.loads(raw).get("packages", {}) if k and "node_modules" not in k.split("/")}
+        elif name == "pnpm-lock.yaml":
+            text = raw.decode()
+            block = re.search(r"^importers:\n((?:[ \t]+.*\n|\n)*)", text, re.M)
+            out = set(re.findall(r"^  ['\"]?([^'\"\s:][^'\"]*?)['\"]?:\s*$", block[1], re.M)) - {"."} if block else set()
+        elif name == "uv.lock":
+            for package in tomllib.loads(raw.decode()).get("package", []):
+                source = package.get("source") or {}
+                out |= {source[k] for k in ("editable", "virtual") if isinstance(source.get(k), str)}
+        elif requirements_file(name):
+            for m in re.finditer(r"^\s*(?:-e|--editable)(?:\s+|=)(\S+)", raw.decode(), re.M):
+                target = local(root, lock, m[1])
+                out |= {os.path.relpath(target, here) if here else target} if target else set()
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return set()
+    return {os.path.normpath(os.path.join(here, m)) for m in out}
 
 
 def needs_lock(root: str, path: str) -> str:
@@ -477,12 +521,17 @@ def needs_lock(root: str, path: str) -> str:
             return kind if data.get("packages") or data.get("dev-packages") else ""
         if name == "package.json":
             data = json.loads(raw)
-            return kind if any(isinstance(data.get(k), dict) and data[k] for k in ("dependencies", "devDependencies", "optionalDependencies")) else ""
+            return kind if any(isinstance(data.get(k), dict) and data[k]
+                               for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")) else ""
         if name == "pyproject.toml":
             data = tomllib.loads(raw.decode())
-            project, poetry = data.get("project", {}), data.get("tool", {}).get("poetry", {})
+            project, tool = data.get("project", {}), data.get("tool", {})
+            poetry = tool.get("poetry", {})
             declared = [project.get("dependencies"), project.get("optional-dependencies"), data.get("dependency-groups"),
-                        {k: v for k, v in (poetry.get("dependencies") or {}).items() if k != "python"}]
+                        {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])),
+                        {k: v for k, v in (poetry.get("dependencies") or {}).items() if k != "python"},
+                        any(isinstance(g, dict) and g.get("dependencies") for g in (poetry.get("group") or {}).values()),
+                        tool.get("pdm", {}).get("dev-dependencies"), tool.get("uv", {}).get("dev-dependencies")]
             return kind if any(declared) else ""
         return kind if any(line.split("#")[0].strip() for line in raw.decode().splitlines()) else ""
     except (ValueError, UnicodeDecodeError, AttributeError):
@@ -495,14 +544,14 @@ PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,\s-]*\])?\s*===?\s*
 def unpinned(root: str) -> list[str]:
     """`file:line` for each requirement in a requirements file that is not an exact `==` pin.
 
-    osv-scanner records a range (`requests>=2`), a URL or a variable without a version and matches it to
-    no advisory, so such a line would pass unchecked. An editable install (`-e`, `--editable`) is a path or
-    a VCS URL, never a pin, so it counts too. Other options (`-r`, `--hash`, `--index-url`) are skipped.
+    osv-scanner matches a range (`requests>=2`), a URL or a variable to no advisory, so such a line would
+    pass unchecked. An editable install (`-e`) counts unless it is a directory in the tree, whose own
+    manifest must then be covered (`uncovered`). An include (`-r`) counts unless it names a requirements
+    file in the tree, which this checks in turn. Other options (`-c`, `--hash`, `--index-url`) add nothing.
     """
     out = []
     for path in files(root):
-        name = os.path.basename(path)
-        if not (requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))):
+        if not requirements_file(os.path.basename(path)):
             continue
         with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
             logical, number, start = "", 0, 0
@@ -514,15 +563,24 @@ def unpinned(root: str) -> list[str]:
                     continue
                 text = re.sub(r"(^|\s)#.*", "", logical)
                 text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
-                editable = re.match(r"(-e|--editable)(\s|=|$)", text)
-                if text and (editable or not text.startswith("-") and not PIN.fullmatch(text)):
+                option = re.match(r"(-e|--editable|-r|--requirement)(?:=|\s+)?(.*)", text)
+                if option:
+                    target = local(root, path, option[2].strip())
+                    full = os.path.join(root, target)
+                    if option[1] in ("-e", "--editable"):
+                        bad = not target or not os.path.isdir(full)
+                    else:
+                        bad = not target or not os.path.isfile(full) or not requirements_file(os.path.basename(target))
+                else:
+                    bad = bool(text) and not text.startswith("-") and not PIN.fullmatch(text)
+                if bad:
                     out.append(f"{path}:{start}")
                 logical, start = "", 0
     return out
 
 
 def uncovered(root: str, sources: set[str]) -> list[str]:
-    """Manifests that declare dependencies with no lockfile osv-scanner read beside them or in a parent directory."""
+    """Manifests that declare dependencies with no lockfile osv-scanner read beside them, or above them naming them."""
     out = []
     for path in files(root):
         kind = needs_lock(root, path)
@@ -533,7 +591,7 @@ def uncovered(root: str, sources: set[str]) -> list[str]:
             covered = path in sources
         else:
             covered = any((os.path.basename(s) in NPM_LOCKS if kind == "npm" else python_lock(os.path.basename(s)))
-                          and (os.path.dirname(s) in ("", here) or here.startswith(os.path.dirname(s) + "/")) for s in sources)
+                          and (os.path.dirname(s) == here or (here or ".") in members(root, s)) for s in sources)
         if not covered:
             out.append(path)
     return out
@@ -609,8 +667,11 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
         return refused
     out = osv_ignores(source, "HEAD", proposed=True)[1] if proposed is not None else []
     ignores, invalid = osv_ignores(source, base)
-    if invalid:
+    if invalid and proposed is None:
         raise Unverifiable("; ".join(invalid))
+    if invalid:  # a contract-only change may be the repair: scan it with no exceptions at all
+        print(f"::warning title=Invalid exceptions on the base::{'; '.join(invalid)}. Applying none.")
+        ignores = ""
     scope = POLICY_DIR if proposed is not None else ""
     if scope:
         print(f"contract-only change: scanning {scope}/ only")

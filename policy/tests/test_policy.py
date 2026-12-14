@@ -786,6 +786,18 @@ class Vulnerabilities(Repository):
         self.commit()
         self.assertEqual(self.scan()[0], 2)
 
+    def test_a_contract_only_change_can_repair_an_invalid_exception_file(self):
+        # An invalid file that reached the base (break-glass) must not need a second break-glass to fix.
+        self.write(policy.OSV_IGNORED, "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        code, out = self.except_new(f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {until}\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Invalid exceptions on the base", out)
+        git(self.dir, "checkout", "-q", "-B", "main", "base")
+        self.refuses(self.except_new("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n"), "must have exactly")
+
     def test_an_expired_exception_on_the_base_still_reads(self):
         self.write(policy.OSV_IGNORED, "[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = 2020-01-01\n")
         self.commit()
@@ -822,10 +834,23 @@ class Coverage(unittest.TestCase):
     def test_npm(self):
         self.assertEqual(self.uncovered({"package.json": self.NPM}), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["package-lock.json"]), [])
-        self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM}, ["pnpm-lock.yaml"]), [])
+        # A lockfile above a manifest covers it only if it names it: otherwise `npm install` there is unscanned.
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "package-lock.json": "{}"},
+                                        ["package-lock.json"]), ["docs/package.json"])
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "package-lock.json":
+                                         '{"packages": {"": {}, "docs": {}, "node_modules/docs": {}}}'},
+                                        ["package-lock.json"]), [])
+        self.assertEqual(self.uncovered({"node/package.json": self.NPM, "package-lock.json":
+                                         '{"packages": {"node_modules/node": {}}}'}, ["package-lock.json"]), ["node/package.json"])
+        pnpm = "lockfileVersion: '9.0'\nimporters:\n\n  .:\n    dependencies: {}\n\n  packages/a:\n    dependencies: {}\n\npackages:\n\n  b@1.0.0:\n    resolution: {}\n"
+        self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM, "packages/b/package.json": self.NPM,
+                                         "pnpm-lock.yaml": pnpm}, ["pnpm-lock.yaml"]), ["packages/b/package.json"])
+        self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM}, ["pnpm-lock.yaml"]), ["packages/a/package.json"])
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "yarn.lock": ""}, ["yarn.lock"]), ["docs/package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["sub/package-lock.json"]), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["requirements.lock"]), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": '{"name": "t", "scripts": {}}'}), [])
+        self.assertEqual(self.uncovered({"package.json": '{"peerDependencies": {"a": "1"}}'}), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": "{not json"}), ["package.json"])
 
     def test_python(self):
@@ -833,6 +858,16 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.uncovered({"pyproject.toml": self.PY, "requirements-build.in": "hatchling\n"},
                                         ["requirements.lock"]), [])
         self.assertEqual(self.uncovered({"pyproject.toml": self.PY}, ["uv.lock"]), [])
+        uv = '[[package]]\nname = "a"\nsource = { editable = "svc/a" }\n[[package]]\nname = "r"\nsource = { virtual = "." }\n'
+        self.assertEqual(self.uncovered({"svc/a/pyproject.toml": self.PY, "svc/b/pyproject.toml": self.PY, "uv.lock": uv},
+                                        ["uv.lock"]), ["svc/b/pyproject.toml"])
+        self.assertEqual(self.uncovered({"svc/pyproject.toml": self.PY, "requirements.lock": "a==1\n"}, ["requirements.lock"]),
+                         ["svc/pyproject.toml"])
+        self.assertEqual(self.uncovered({"svc/pyproject.toml": self.PY, "requirements.lock": "-e ./svc\na==1\n"},
+                                        ["requirements.lock"]), [])
+        for shape in ('[tool.poetry.group.dev.dependencies]\npytest = "*"\n', '[project]\nname = "t"\ndynamic = ["dependencies"]\n',
+                      '[tool.pdm.dev-dependencies]\ntest = ["pytest"]\n', '[tool.uv]\ndev-dependencies = ["pytest"]\n'):
+            self.assertEqual(self.uncovered({"pyproject.toml": shape}), ["pyproject.toml"], shape)
         self.assertEqual(self.uncovered({"pyproject.toml": "[build-system]\nrequires = ['hatchling']\n[tool.ruff]\n"}), [])
         self.assertEqual(self.uncovered({"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.12"\n'}), [])
         self.assertEqual(self.uncovered({"requirements.in": "# none\n\n"}), [])
@@ -864,11 +899,15 @@ class Pins(unittest.TestCase):
     def test_pins(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
-        files = {"requirements.lock": "a==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n# c\n-r base.txt\n--index-url x\n"
+        files = {"requirements.lock": "a==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n# c\n-r requirements.private.txt\n"
+                                      "--index-url x\n-c constraints.txt\n-e .\n-e file:pkg\n"
                                       "b[x]==2.0 ; python_version < '3.13'\nc===3\n",
                  "requirements.private.txt": "glencoe-platform==1.0.4  # private\n",
                  "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n-e git+https://x/h.git#egg=h\n"
-                                          "--editable=./local\n-e ./other\n--extra-index-url y\n",
+                                          "--editable=./local\n-e ./other\n--extra-index-url y\n-r base.txt\n"
+                                          "-r ../requirements.txt\n--requirement=missing-requirements.txt\n"
+                                          "-rrequirements.private.txt\n",
+                 "base.txt": "flask\n", "pkg/setup.cfg": "",
                  "requirements.in": "loose>=1\n", "testdata/requirements.txt": "x>=1\n"}
         for path, text in files.items():
             os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
@@ -877,7 +916,12 @@ class Pins(unittest.TestCase):
         self.assertEqual(policy.unpinned(root), ["dev-requirements.lock:1", "dev-requirements.lock:2",
                                                  "dev-requirements.lock:3", "dev-requirements.lock:4",
                                                  "dev-requirements.lock:5", "dev-requirements.lock:6",
-                                                 "dev-requirements.lock:7"])
+                                                 "dev-requirements.lock:7", "dev-requirements.lock:9",
+                                                 "dev-requirements.lock:10", "dev-requirements.lock:11"])
+
+    def test_timeout_stays_under_osv_scanners_own(self):
+        # osv-scanner continues with partial results after its own 300 s OSV query timeout.
+        self.assertLessEqual(policy.OSV_TIMEOUT, 300)
 
 
 LOCK = """{{"name": "t", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {{

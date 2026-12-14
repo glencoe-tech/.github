@@ -78,22 +78,30 @@ file: `(file, ecosystem, package, vulnerability)`.
   any error, writing no complete report, or a report that disagrees with its exit code. That includes
   an OSV outage (osv-scanner v2.7.1 logs the failed query and exits 127) and a scan past 300 s. If only
   the base cannot be scanned, for any of these reasons, a warning names the error, the baseline is empty
-  and every finding counts as new: stricter, never looser.
+  and every finding counts as new: stricter, never looser. Our 300 s limit must stay at or under
+  osv-scanner's own query timeout, after which it would continue with partial results (a test pins it).
 - **A dependency it cannot see is not a pass** (exit 2). Every `package.json`, `pyproject.toml`,
   `setup.py`, `setup.cfg`, `Pipfile` or `*requirements*.in` that declares dependencies needs a lockfile
-  osv-scanner read, beside it or in a parent directory: npm `package-lock.json`, `pnpm-lock.yaml`,
+  osv-scanner read, beside it or in a parent directory whose lockfile names it as a member: npm
+  `package-lock.json` (`packages`), `pnpm-lock.yaml` (`importers`), `uv.lock` (editable or virtual
+  sources) or a requirements file's local `-e`. Other lockfiles cover their own directory only. Locks:
+  npm `package-lock.json`, `pnpm-lock.yaml`,
   `yarn.lock` or `bun.lock`; Python `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`,
   `*requirements*.txt` or pip-compile `*requirements*.lock` (passed to osv-scanner as requirements files,
-  which it would not read by name). A `go.mod` with a `require` is its own lockfile. `node_modules/`,
+  which it would not read by name). A `go.mod` with a `require` is its own lockfile. Dependencies count
+  in any form npm or the Python tools install: `peerDependencies`, Poetry groups, PDM and uv dev
+  dependencies, and `dynamic` dependencies. `node_modules/`,
   `vendor/` and `testdata/` are not checked for manifests; lockfiles there are still scanned.
 - **Every requirements line is an exact pin** (`name==version`, hashes and markers allowed), or the
-  check cannot run (exit 2): osv-scanner records a range, URL or variable without a version and matches
-  it to no advisory. An editable install (`-e`, `--editable`) is a path or VCS URL, so it is refused too.
-  pip-compile writes pins. A file included with `-r` or `-c` is scanned only if its own name matches the
-  lockfile names above; keep included pins in such a file.
+  check cannot run (exit 2): osv-scanner cannot match a URL, a variable or most ranges to an advisory,
+  and records `>=`, `<=` or `~=` as that one bound. pip-compile writes pins. `-e` must be a directory in
+  the repository, whose own manifest is then covered as above; a VCS URL or a path outside is refused.
+  `-r` must name a requirements file in the repository (a name listed above), which is checked in turn.
+  `-c` constraints add no package and are not checked.
 - A repository that must take a vulnerability with no fix records an exception first, in a
   contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
-  it can add a file, and its exceptions must be valid. A pull request that changes `.github/policy/`
+  it can add a file, and its exceptions must be valid. If the base's exceptions file is invalid, such a
+  pull request can still repair it: it is scanned with no exceptions applied. A pull request that changes `.github/policy/`
   with anything else is refused (see the contract).
 - Call analysis and dependency resolution are off: the first would build the pull request's code, the
   second would query package registries (including for private packages) and needs no lockfile.
@@ -103,6 +111,8 @@ file: `(file, ecosystem, package, vulnerability)`.
   `go.mod`, which is a minimum version, not the toolchain that builds (`filterAndOverrideGoVersion`).
   The repository's own `govulncheck` gate and Renovate's toolchain security updates cover them.
 - The job log shows each scan's duration and package count.
+- It trusts that a lockfile matches its manifest: a stale lockfile without a newly declared package
+  passes. `npm ci` and `uv sync --locked` refuse such a lockfile where a repository's CI runs them.
 
 ## Workflow rules
 
