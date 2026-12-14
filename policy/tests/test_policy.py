@@ -874,7 +874,7 @@ class OsvScanner(Repository):
         self.commit()
         code, out = self.scan()
         self.assertEqual(code, 0, out)
-        self.assertIn("head: 1 packages, 0 vulnerabilities", out)
+        self.assertIn("head: 1 packages in 1 files, 0 vulnerabilities", out)
 
     def test_a_vulnerable_dependency_is_refused_and_an_existing_one_is_not(self):
         self.write("package-lock.json", lockfile(minimist="1.2.5"))
