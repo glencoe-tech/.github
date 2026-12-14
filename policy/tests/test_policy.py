@@ -767,7 +767,11 @@ class Vulnerabilities(Repository):
                             ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n", "must have exactly"),
                             (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = ''\neffectiveUntil = {far}\n", "non-empty id and reason"),
                             ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = '2027-01-01'\n", "unquoted effectiveUntil"),
-                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {far}\n", "days ahead"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {far}\n", "must end after today"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = 0001-01-01\n", "must end after today"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {date.today().isoformat()}\n",
+                             "must end after today"),
+                            ("[[IgnoredVulns]]\nid = 'A'\nreason = 'r'\neffectiveUntil = 2099-01-01\n" * 2, "repeats A"),
                             ("[[PackageOverrides]]\nname = 'minimist'\nignore = true\n", "only [[IgnoredVulns]]"),
                             ("not toml [", "is not TOML")):
             with self.subTest(text):
@@ -835,13 +839,42 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.uncovered({"requirements.in": "requests\n"}), ["requirements.in"])
 
     def test_go(self):
-        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\n"}), ["go.mod"])
-        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\n"}, ["go.mod"]), [])
+        # osv-scanner reports nothing for a go.mod without `require`: it drops the `go` line's stdlib.
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\n"}), [])
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\nrequire x v1.0.0\n"}), ["go.mod"])
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\nrequire (\n\tx v1.0.0\n)\n"}, ["go.mod"]), [])
         self.assertEqual(self.uncovered({"svc/go.mod": "module t\nrequire x v1.0.0\n"}, ["go.mod"]), ["svc/go.mod"])
+
+    def test_other_python_manifests(self):
+        self.assertEqual(self.uncovered({"setup.cfg": "[options]\ninstall_requires =\n    requests\n"}), ["setup.cfg"])
+        self.assertEqual(self.uncovered({"setup.py": "setup(install_requires=['requests'])\n"}, ["requirements.txt"]), [])
+        self.assertEqual(self.uncovered({"setup.py": "setup(name='t')\n"}), [])
+        self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}), ["Pipfile"])
+        self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}, ["Pipfile.lock"]), [])
+        self.assertEqual(self.uncovered({"dev-requirements.in": "pytest\n"}, ["dev-requirements.lock"]), [])
 
     def test_fixtures_and_installed_packages_are_not_manifests(self):
         self.assertEqual(self.uncovered({"testdata/package.json": self.NPM, "node_modules/a/package.json": self.NPM,
                                          "vendor/x/go.mod": "module x\ngo 1.24\n"}), [])
+
+
+class Pins(unittest.TestCase):
+    """A requirements line osv-scanner can check is an exact pin; anything else would pass unchecked."""
+
+    def test_pins(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        files = {"requirements.lock": "a==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n# c\n-r base.txt\n--index-url x\n"
+                                      "b[x]==2.0 ; python_version < '3.13'\nc===3\n",
+                 "requirements.private.txt": "glencoe-platform==1.0.4  # private\n",
+                 "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n",
+                 "requirements.in": "loose>=1\n", "testdata/requirements.txt": "x>=1\n"}
+        for path, text in files.items():
+            os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.assertEqual(policy.unpinned(root), ["dev-requirements.lock:1", "dev-requirements.lock:2",
+                                                 "dev-requirements.lock:3", "dev-requirements.lock:4"])
 
 
 LOCK = """{{"name": "t", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {{
@@ -980,6 +1013,22 @@ class OsvScanner(Repository):
     def test_a_contract_only_change_cannot_add_a_dependency(self):
         code, out = self.base_then({}, {".github/policy/package-lock.json": lockfile(minimist="1.2.5")})
         self.refuses((code, out), "in npm minimist, .github/policy/package-lock.json")
+
+    def test_a_year_one_exception_does_not_apply(self):
+        # osv-scanner reads a zero date as never expiring; the policy never hands it an ended entry.
+        self.refuses(self.base_then(
+            {policy.OSV_IGNORED: "[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\neffectiveUntil = 0001-01-01\n"},
+            {"package-lock.json": lockfile(minimist="1.2.5")}), "in npm minimist, package-lock.json")
+
+    def test_an_unpinned_requirement_is_not_a_pass(self):
+        code, out = self.base_then({}, {"pyproject.toml": '[project]\nname = "t"\ndependencies = ["requests"]\n',
+                                        "requirements.txt": "requests>=2\n"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("not exact `==` pins", out)
+
+    def test_a_standard_library_only_go_module_passes(self):
+        code, out = self.base_then({}, {"go.mod": "module example.com/t\n\ngo 1.24.0\n"})
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

@@ -378,12 +378,13 @@ UNSCANNED_DIRS = {"node_modules", "vendor", "testdata"}
 
 
 def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, list[str]]:
-    """The base's exceptions for the vulnerability check, and the refusals for a proposed set.
+    """The osv-scanner config holding the exceptions at `ref` that are in effect today, and the refusals.
 
-    osv-scanner's own config format, restricted to `[[IgnoredVulns]]` entries that each carry an `id`, a
-    `reason` and an `effectiveUntil` date, so no exception is silent or indefinite; osv-scanner stops
-    applying an entry once its date passes. A proposed set may not reach more than OSV_MAX_DAYS ahead;
-    one already on the base is never refused for the time passed.
+    The file is osv-scanner's own format, restricted to `[[IgnoredVulns]]` entries that each carry an `id`,
+    a `reason` and an `effectiveUntil` date, so no exception is silent or indefinite. The config handed to
+    osv-scanner is written here and holds only the entries whose date is after today: osv-scanner reads a
+    zero date (year 1 in UTC) as never expiring (internal/config/config.go isInEffect), so its own expiry
+    is never relied on. A proposed entry must end after today and within OSV_MAX_DAYS. Ids are unique.
     """
     if not git(source, "ls-tree", ref, OSV_IGNORED):
         return "", []
@@ -392,19 +393,30 @@ def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, lis
     try:
         entries = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        return text, [f"{where} is not TOML: {e}"]
-    out = []
+        return "", [f"{where} is not TOML: {e}"]
+    out, config, seen, today = [], [], set(), date.today().toordinal()
     if set(entries) - {"IgnoredVulns"}:
         out.append(f"{where} may hold only [[IgnoredVulns]] entries, not {sorted(set(entries) - {'IgnoredVulns'})}")
     for n, e in enumerate(entries.get("IgnoredVulns", [])):
         if not isinstance(e, dict) or set(e) != OSV_FIELDS:
             out.append(f"{where}: entry {n + 1} must have exactly {sorted(OSV_FIELDS)}")
-        elif not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["effectiveUntil"], date):
+            continue
+        if not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["effectiveUntil"], date):
             out.append(f"{where}: entry {n + 1} needs a non-empty id and reason and an unquoted effectiveUntil date")
-        elif proposed and (e["effectiveUntil"] if type(e["effectiveUntil"]) is date else e["effectiveUntil"].date()).toordinal() \
-                > date.today().toordinal() + OSV_MAX_DAYS:
-            out.append(f"{where}: entry {n + 1} ({e['id']}) is in effect until {e['effectiveUntil']}, more than {OSV_MAX_DAYS} days ahead")
-    return text, out
+            continue
+        until = e["effectiveUntil"] if type(e["effectiveUntil"]) is date else e["effectiveUntil"].date()
+        if e["id"] in seen:
+            out.append(f"{where}: entry {n + 1} repeats {e['id']}")
+        seen.add(e["id"])
+        if proposed and not today < until.toordinal() <= today + OSV_MAX_DAYS:
+            out.append(f"{where}: entry {n + 1} ({e['id']}) is in effect until {until}: it must end after today and "
+                       f"within {OSV_MAX_DAYS} days")
+        elif until.toordinal() > today:
+            config.append(f"[[IgnoredVulns]]\nid = {json.dumps(e['id'])}\nreason = {json.dumps(e['reason'])}\n"
+                          f"effectiveUntil = {until.isoformat()}\n")
+        else:
+            print(f"exception for {e['id']} ended {until}: not applied")
+    return "\n".join(config), out
 
 
 def export(source: str, rev: str, dest: str, subtree: str = "") -> None:
@@ -436,8 +448,8 @@ def files(root: str):
 
 
 def requirements_lock(name: str) -> bool:
-    """A pip-compile lock (`requirements.lock`, `requirements.runtime.lock`): osv-scanner reads only `*requirements*.txt` by name."""
-    return name.startswith("requirements") and name.endswith(".lock")
+    """A pip-compile lock (`requirements.lock`, `dev-requirements.lock`): osv-scanner reads only `*requirements*.txt` by name."""
+    return "requirements" in name and name.endswith(".lock")
 
 
 def python_lock(name: str) -> bool:
@@ -447,14 +459,22 @@ def python_lock(name: str) -> bool:
 def needs_lock(root: str, path: str) -> str:
     """The ecosystem whose lockfile `path` needs, if it is a manifest that declares dependencies. Unreadable counts."""
     name = os.path.basename(path)
-    if name not in ("go.mod", "package.json", "pyproject.toml") and not (name.startswith("requirements") and name.endswith(".in")):
+    if name not in ("go.mod", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile") \
+            and not ("requirements" in name and name.endswith(".in")):
         return ""
     kind = {"go.mod": "go", "package.json": "npm"}.get(name, "python")
     try:
         with open(os.path.join(root, path), "rb") as f:
             raw = f.read()
         if name == "go.mod":
-            return kind if re.search(rb"^\s*(go|require)\s", raw, re.M) else ""
+            # Only `require` declares a dependency: osv-scanner does not report the `go` line's stdlib
+            # (pkg/osvscanner/osvscanner.go filterAndOverrideGoVersion), so a go.mod without one yields nothing.
+            return kind if re.search(rb"^\s*require\b", raw, re.M) else ""
+        if name in ("setup.py", "setup.cfg"):
+            return kind if b"install_requires" in raw else ""
+        if name == "Pipfile":
+            data = tomllib.loads(raw.decode())
+            return kind if data.get("packages") or data.get("dev-packages") else ""
         if name == "package.json":
             data = json.loads(raw)
             return kind if any(isinstance(data.get(k), dict) and data[k] for k in ("dependencies", "devDependencies", "optionalDependencies")) else ""
@@ -467,6 +487,36 @@ def needs_lock(root: str, path: str) -> str:
         return kind if any(line.split("#")[0].strip() for line in raw.decode().splitlines()) else ""
     except (ValueError, UnicodeDecodeError, AttributeError):
         return kind
+
+
+PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,\s-]*\])?\s*===?\s*[A-Za-z0-9][A-Za-z0-9.+!_-]*\s*(;.*)?")
+
+
+def unpinned(root: str) -> list[str]:
+    """`file:line` for each requirement in a requirements file that is not an exact `==` pin.
+
+    osv-scanner records a range (`requests>=2`), a URL or a variable without a version and matches it to
+    no advisory, so such a line would pass unchecked. Options (`-r`, `--hash`, `--index-url`) are skipped.
+    """
+    out = []
+    for path in files(root):
+        name = os.path.basename(path)
+        if not (requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))):
+            continue
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
+            logical, number, start = "", 0, 0
+            for number, line in enumerate(f, 1):
+                start = start or number
+                logical += line.rstrip("\n")
+                if logical.endswith("\\"):
+                    logical = logical[:-1] + " "
+                    continue
+                text = re.sub(r"(^|\s)#.*", "", logical)
+                text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
+                if text and not text.startswith("-") and not PIN.fullmatch(text):
+                    out.append(f"{path}:{start}")
+                logical, start = "", 0
+    return out
 
 
 def uncovered(root: str, sources: set[str]) -> list[str]:
@@ -570,6 +620,10 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
         export(source, "HEAD", os.path.join(scratch, "head"), scope)
         head, packages, sources = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
         print(f"head: {packages} packages in {len(sources)} files, {len(head)} vulnerabilities")
+        loose = unpinned(os.path.join(scratch, "head"))
+        if loose:
+            raise Unverifiable(f"requirements lines that are not exact `==` pins, which osv-scanner cannot check: {', '.join(loose[:10])}"
+                               f"{' …' if len(loose) > 10 else ''}. Pin them (pip-compile writes pins)")
         missing = uncovered(os.path.join(scratch, "head"), sources)
         if missing:
             raise Unverifiable(f"{', '.join(missing)} declare dependencies that no lockfile osv-scanner read covers "
@@ -580,7 +634,7 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
         try:
             before, packages, sources = osv_scan(osv, os.path.join(scratch, "base"), config, scratch)
             print(f"base {merge_base[:12]}: {packages} packages in {len(sources)} files, {len(before)} vulnerabilities")
-        except Unverifiable as e:
+        except (Unverifiable, subprocess.SubprocessError, OSError) as e:
             print(f"::warning title=No vulnerability baseline::the base {merge_base[:12]} could not be scanned ({e}). "
                   "Every finding counts as new.")
             before = {}

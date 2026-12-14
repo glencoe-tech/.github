@@ -58,8 +58,9 @@ the route for routine maintenance.
 
 `.github/policy/osv-scanner.toml` holds exceptions to the vulnerability check, in osv-scanner's own
 format and only as `[[IgnoredVulns]]` entries, each with an `id`, a `reason` and an unquoted
-`effectiveUntil` date no more than 366 days ahead. No exception is silent or indefinite: osv-scanner
-stops applying an entry once its date passes, and the finding is refused again.
+`effectiveUntil` date after today and no more than 366 days ahead, each `id` once. No exception is
+silent or indefinite: the policy hands osv-scanner only the entries whose date is still ahead (osv-scanner
+itself would read a year-1 date as never ending), so once the date passes the finding is refused again.
 
 ## Dependency vulnerabilities
 
@@ -75,21 +76,30 @@ file: `(file, ecosystem, package, vulnerability)`.
   them all, with or without a fix.
 - **An untrustworthy scan is not a pass** (exit 2): osv-scanner exiting anything but 0 or 1, logging
   any error, writing no complete report, or a report that disagrees with its exit code. That includes
-  an OSV outage (osv-scanner exits 129). If only the base cannot be scanned, a warning names the error,
-  the baseline is empty and every finding counts as new: stricter, never looser.
-- **A dependency it cannot see is not a pass** (exit 2). Every `package.json`, `pyproject.toml` or
-  `requirements*.in` that declares dependencies needs a lockfile osv-scanner read, beside it or in a
-  parent directory: npm `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` or `bun.lock`; Python
-  `uv.lock`, `poetry.lock`, `pdm.lock`, `requirements*.txt` or pip-compile `requirements*.lock`
-  (passed to osv-scanner as requirements files, which it would not read by name). A `go.mod` is its own
-  lockfile. `node_modules/`, `vendor/` and `testdata/` are not checked for manifests.
+  an OSV outage (osv-scanner v2.7.1 logs the failed query and exits 127) and a scan past 300 s. If only
+  the base cannot be scanned, for any of these reasons, a warning names the error, the baseline is empty
+  and every finding counts as new: stricter, never looser.
+- **A dependency it cannot see is not a pass** (exit 2). Every `package.json`, `pyproject.toml`,
+  `setup.py`, `setup.cfg`, `Pipfile` or `*requirements*.in` that declares dependencies needs a lockfile
+  osv-scanner read, beside it or in a parent directory: npm `package-lock.json`, `pnpm-lock.yaml`,
+  `yarn.lock` or `bun.lock`; Python `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`,
+  `*requirements*.txt` or pip-compile `*requirements*.lock` (passed to osv-scanner as requirements files,
+  which it would not read by name). A `go.mod` with a `require` is its own lockfile. `node_modules/`,
+  `vendor/` and `testdata/` are not checked for manifests; lockfiles there are still scanned.
+- **Every requirements line is an exact pin** (`name==version`, hashes and markers allowed), or the
+  check cannot run (exit 2): osv-scanner records a range, URL or variable without a version and matches
+  it to no advisory. pip-compile writes pins.
 - A repository that must take a vulnerability with no fix records an exception first, in a
   contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
   it can add a file, and its exceptions must be valid. A pull request that changes `.github/policy/`
   with anything else is refused (see the contract).
 - Call analysis and dependency resolution are off: the first would build the pull request's code, the
   second would query package registries (including for private packages) and needs no lockfile.
-  A vulnerable module whose vulnerable code is never called is still a finding.
+  A vulnerable module whose vulnerable code is never called is still a finding. Package names and
+  versions, private ones included, are sent to api.osv.dev to look up advisories.
+- **Go standard-library advisories are not part of this check.** osv-scanner ignores the `go` line of a
+  `go.mod`, which is a minimum version, not the toolchain that builds (`filterAndOverrideGoVersion`).
+  The repository's own `govulncheck` gate and Renovate's toolchain security updates cover them.
 - The job log shows each scan's duration and package count.
 
 ## Workflow rules
@@ -123,7 +133,7 @@ Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitat
   and its `jobs` instead.
 - **Break-glass** is for when the policy cannot run: the owner joins the `breakglass` team, merges,
   and leaves. Rule insights record the merge as a bypass.
-- **When the vulnerability scan cannot run** (exit 2, "osv-scanner exited 129" or a timeout): re-run
+- **When the vulnerability scan cannot run** (exit 2, "osv-scanner exited 127" naming a failed OSV query, or a timeout): re-run
   the job once; check https://osv.dev and GitHub's status. An outage holds every pull request, which is
   the intent. Only a change that cannot wait for the outage to end (a security fix in production) is
   merged by break-glass, and its pull request records why and the failing run. Never add an exception
