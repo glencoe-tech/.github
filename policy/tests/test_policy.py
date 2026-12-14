@@ -867,14 +867,17 @@ class Pins(unittest.TestCase):
         files = {"requirements.lock": "a==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n# c\n-r base.txt\n--index-url x\n"
                                       "b[x]==2.0 ; python_version < '3.13'\nc===3\n",
                  "requirements.private.txt": "glencoe-platform==1.0.4  # private\n",
-                 "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n",
+                 "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n-e git+https://x/h.git#egg=h\n"
+                                          "--editable=./local\n-e ./other\n--extra-index-url y\n",
                  "requirements.in": "loose>=1\n", "testdata/requirements.txt": "x>=1\n"}
         for path, text in files.items():
             os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
             with open(os.path.join(root, path), "w", encoding="utf-8") as f:
                 f.write(text)
         self.assertEqual(policy.unpinned(root), ["dev-requirements.lock:1", "dev-requirements.lock:2",
-                                                 "dev-requirements.lock:3", "dev-requirements.lock:4"])
+                                                 "dev-requirements.lock:3", "dev-requirements.lock:4",
+                                                 "dev-requirements.lock:5", "dev-requirements.lock:6",
+                                                 "dev-requirements.lock:7"])
 
 
 LOCK = """{{"name": "t", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {{

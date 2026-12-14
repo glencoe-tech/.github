@@ -496,7 +496,8 @@ def unpinned(root: str) -> list[str]:
     """`file:line` for each requirement in a requirements file that is not an exact `==` pin.
 
     osv-scanner records a range (`requests>=2`), a URL or a variable without a version and matches it to
-    no advisory, so such a line would pass unchecked. Options (`-r`, `--hash`, `--index-url`) are skipped.
+    no advisory, so such a line would pass unchecked. An editable install (`-e`, `--editable`) is a path or
+    a VCS URL, never a pin, so it counts too. Other options (`-r`, `--hash`, `--index-url`) are skipped.
     """
     out = []
     for path in files(root):
@@ -513,7 +514,8 @@ def unpinned(root: str) -> list[str]:
                     continue
                 text = re.sub(r"(^|\s)#.*", "", logical)
                 text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
-                if text and not text.startswith("-") and not PIN.fullmatch(text):
+                editable = re.match(r"(-e|--editable)(\s|=|$)", text)
+                if text and (editable or not text.startswith("-") and not PIN.fullmatch(text)):
                     out.append(f"{path}:{start}")
                 logical, start = "", 0
     return out

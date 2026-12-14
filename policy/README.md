@@ -88,7 +88,9 @@ file: `(file, ecosystem, package, vulnerability)`.
   `vendor/` and `testdata/` are not checked for manifests; lockfiles there are still scanned.
 - **Every requirements line is an exact pin** (`name==version`, hashes and markers allowed), or the
   check cannot run (exit 2): osv-scanner records a range, URL or variable without a version and matches
-  it to no advisory. pip-compile writes pins.
+  it to no advisory. An editable install (`-e`, `--editable`) is a path or VCS URL, so it is refused too.
+  pip-compile writes pins. A file included with `-r` or `-c` is scanned only if its own name matches the
+  lockfile names above; keep included pins in such a file.
 - A repository that must take a vulnerability with no fix records an exception first, in a
   contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
   it can add a file, and its exceptions must be valid. A pull request that changes `.github/policy/`
