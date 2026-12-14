@@ -99,7 +99,8 @@ toolchain/               the pinned image every tool is qualified in
   firing on a handler that logs `exc_info`), so preview stays off. Every block deeper than 5 is its own
   finding, so a new deep block is new even in a function that already has one. It counts as PLR1702 does
   (an `elif` adds no level; blocks around a nested `def` count inside it; a class body adds none) except
-  that `match` adds a level and module-level code is checked, both stricter. TypeScript reports
+  that `match` adds a level and blocks at module or class level are judged on their own, both stricter.
+  TypeScript reports
   unreachable code (`--allowUnreachableCode false`), and every TypeScript file the type check does not
   reach (`gecq:not-type-checked`, below). The TypeScript ceilings do not apply to `.astro` files. The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
@@ -200,9 +201,13 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
   its own directory, with findings named from the repository root. A file none of those projects
   checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
-  directory with no TypeScript of its own, or under a solution-style tsconfig (`"files": []` with
-  `references`, which `tsc -p` does not follow). Narrowing a tsconfig therefore produces new findings
-  instead of hiding type errors.
+  directory with no TypeScript of its own, under a solution-style tsconfig (`"files": []` with
+  `references`, which `tsc -p` does not follow), or a declaration file (`.d.ts`) under `skipLibCheck`.
+  Such a file is still linted, with every rule that needs no type information. Narrowing a tsconfig or
+  setting `skipLibCheck` therefore adds `gecq:not-type-checked` findings, which the ratchet refuses as new.
+  The strict options are forced from the command line, `strictBuiltinIteratorReturn` included; a
+  tsconfig cannot turn them off. `@ts-nocheck`, `@ts-ignore` and `@ts-expect-error` are findings in any
+  letter case.
 - Type-aware ESLint reads the repository's `tsconfig.json`; in a non-strict project several
   type-aware rules report that strict null checks are off.
 - Astro files are linted but not formatted (no Prettier plugin is installed for them).

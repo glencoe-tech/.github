@@ -264,37 +264,83 @@ def _project_dirs(directory: Path, name: str, selected: Sequence[str]) -> list[s
     return used or [""]
 
 
-def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
-                  env: Mapping[str, str] | None) -> list[dict[str, Any]]:
-    """Every selected file must be one the type check actually checks. The projects are the ones the
-    `types` check runs (`_project_dirs`), and each lists its files with the check's own argv
-    (`tsc --listFilesOnly -p .`), which follows `files`, `include`, `exclude` and imports.
+# A declaration file as tsc names one: .d.ts, .d.mts, .d.cts, and .d.<ext>.ts (allowArbitraryExtensions).
+DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
 
-    A file in none of them is a finding: outside every package, excluded, in a directory whose
-    tsconfig holds no file of its own, or under a solution-style tsconfig (`"files": []` with
-    `references`, which `tsc -p` does not follow). Narrowing a tsconfig therefore produces new
-    findings; it cannot move type errors out of sight."""
+
+def _tsc_output(profile: Mapping[str, Any], check: Mapping[str, Any], argv: Sequence[str], where: Path,
+                env: Mapping[str, str] | None, sub: str) -> str:
+    done = subprocess.run(_expand(profile["tools"][check["tool"]]["argv"] + list(argv), profile), cwd=where,
+                          capture_output=True, text=True, check=False, env=env)
+    if done.returncode != 0:
+        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} could not read the project in "
+                           f"{sub or '.'}: {(done.stdout + done.stderr).strip()[:300]}")
+    return done.stdout
+
+
+def _tsc_covered(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                 env: Mapping[str, str] | None) -> set[str]:
+    """The selected files the type check really checks. The projects are the ones the `types` check runs
+    (`_project_dirs`); each lists its files (`tsc --listFilesOnly`, which follows `files`, `include`,
+    `exclude`, `extends` and imports) and shows its effective options (`tsc --showConfig`). Under
+    `skipLibCheck` tsc checks no declaration file, so a listed `.d.ts` is not counted."""
     root = directory.resolve()
     covered: set[str] = set()
     for sub in _project_dirs(directory, check["project"], files):
-        argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile)
-        done = subprocess.run(argv, cwd=directory / sub if sub else directory, capture_output=True, text=True,
-                              check=False, env=env)
-        if done.returncode != 0:
-            raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} could not list the files of "
-                               f"{sub or '.'}: {(done.stdout + done.stderr).strip()[:300]}")
-        for line in done.stdout.splitlines():
+        where = directory / sub if sub else directory
+        try:
+            options = json.loads(_tsc_output(profile, check, check["config_argv"], where, env, sub)).get("compilerOptions", {})
+        except ValueError as error:
+            raise QualityError(f"{profile['name']}/{check['id']}: the options of {sub or '.'} could not be read ({error})") from error
+        skip_declarations = bool(options.get("skipLibCheck"))
+        for line in _tsc_output(profile, check, check["argv"], where, env, sub).splitlines():
             text = line.strip()
             if not text:
                 continue
             if not Path(text).is_absolute():
                 raise QualityError(f"{profile['name']}/{check['id']}: unexpected output from {check['tool']}: {text[:160]}")
             try:
-                covered.add(Path(text).resolve().relative_to(root).as_posix())
+                path = Path(text).resolve().relative_to(root).as_posix()
             except ValueError:
                 continue  # the standard library and packages outside the repository
-    return [{**_finding(check["rule"], path, 1, None, check["message"]), "rule": f"gecq:{check['rule']}",
-             "check": check["id"]} for path in files if path not in covered]
+            if not (skip_declarations and DECLARATION.search(path)):
+                covered.add(path)
+    return covered
+
+
+def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                  env: Mapping[str, str] | None) -> list[dict[str, Any]]:
+    """Every selected file must be one the type check actually checks (`_tsc_covered`).
+
+    A file it does not check is a finding: outside every package, excluded, in a directory whose
+    tsconfig holds no file of its own, under a solution-style tsconfig (`"files": []` with
+    `references`, which `tsc -p` does not follow), or a declaration file under `skipLibCheck`. Narrowing
+    a tsconfig therefore produces new findings. Such a file is still linted, without type information
+    (`GECQ_UNTYPED`, set by `run_profile`)."""
+    covered = _tsc_covered(profile, check, directory, files, env)
+    out = []
+    for path in files:
+        if path in covered:
+            continue
+        message = check["declaration_message"] if DECLARATION.search(path) else check["message"]
+        out.append({**_finding(check["rule"], path, 1, None, message), "rule": f"gecq:{check['rule']}", "check": check["id"]})
+    return out
+
+
+def untyped_env(profile: Mapping[str, Any], directory: Path, files: Sequence[str], env: dict[str, str]) -> dict[str, str]:
+    """The files the type check does not reach, for the linter (`GECQ_UNTYPED`, a JSON list of paths).
+    It lints them with every rule that needs no type information; without it, typescript-eslint could not
+    parse them and they would not be linted at all. The profile computes the list; a repository cannot set it."""
+    env = {key: value for key, value in env.items() if key != "GECQ_UNTYPED"}  # never taken from the caller
+    for check in profile["checks"]:
+        if check["parser"] != "tsc-coverage":
+            continue
+        env["GECQ_UNTYPED"] = "[]"
+        selected = _selected(check, files)
+        if selected:
+            covered = _tsc_covered(profile, check, directory, selected, env)
+            env = {**env, "GECQ_UNTYPED": json.dumps(sorted(path for path in selected if path not in covered))}
+    return env
 
 
 def _relative(path: str, directory: Path) -> str:
@@ -468,18 +514,18 @@ def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[s
     """Every block nested deeper than `max_depth` is a finding of its own, at its line, so a new deep
     block is a new finding even in a function that already has one.
 
-    Counting: if, for, while, with, try and match each add a level; an elif (an `if` alone in its
-    parent's else, in the parent's column) does not. A `def` or `class` adds no level and does not
-    reset the count: blocks around a nested function count inside it, as in ruff's PLR1702. Two
-    differences from PLR1702, both stricter: `match` adds a level, and module-level code is checked.
+    Counting: if, for, while, with, try and match each add a level; an `elif` (read from the source
+    line) does not. A `def` or `class` adds no level and does not reset the count: blocks around a
+    nested function count inside it, as in ruff's PLR1702. Differences from PLR1702, all stricter:
+    `match` adds a level, and blocks at module or class level are checked on their own.
     A file Python cannot parse is left to the linter, which reports it."""
     limit = int(check["max_depth"])
     out: list[dict[str, Any]] = []
 
-    def visit(nodes: Iterable[ast.AST], depth: int, scope: str, path: str) -> None:
+    def visit(nodes: Iterable[ast.AST], depth: int, scope: str, path: str, source: Sequence[str]) -> None:
         for node in nodes:
             if isinstance(node, _DEFINITIONS):
-                visit(node.body, depth, node.name, path)
+                visit(node.body, depth, node.name, path, source)
                 continue
             if not isinstance(node, _BLOCKS):
                 continue
@@ -495,20 +541,23 @@ def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[s
                 children.extend(case.body)
             orelse = getattr(node, "orelse", [])
             if (isinstance(node, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
-                    and orelse[0].col_offset == node.col_offset):
-                visit(orelse, depth, scope, path)  # elif (same column as its if): the same level
+                    and source[orelse[0].lineno - 1].lstrip().startswith("elif")):
+                visit(orelse, depth, scope, path, source)  # an elif is at its if's level; read from the text,
+                # not from columns, which a form feed or tab can make equal for an `else:` + `if`
             else:
                 children.extend(orelse)
-            visit(children, level, scope, path)
+            visit(children, level, scope, path, source)
 
     for path in files:
         try:
-            tree = ast.parse((directory / path).read_text(encoding="utf-8", errors="replace"), filename=path)
+            text = (directory / path).read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(text, filename=path)
         except SyntaxError:
             continue
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
-        visit(tree.body, 0, "<module>", path)
+        # The parser's own line breaks (\r\n, \r, \n), so a node's lineno indexes the right line.
+        visit(tree.body, 0, "<module>", path, re.split(r"\r\n|\r|\n", text))
     return out
 
 
@@ -534,7 +583,7 @@ def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[s
     for tool in profile["tools"]:
         tool_version(profile, tool)
     findings: list[dict[str, Any]] = list(unchecked)
-    env = overlay_env(profile, files if files is not None else listed)
+    env = untyped_env(profile, directory, listed, overlay_env(profile, files if files is not None else listed))
     for check in profile["checks"]:
         findings.extend(run_check(profile, check, directory, listed, env))
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))

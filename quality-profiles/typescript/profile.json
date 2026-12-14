@@ -142,6 +142,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--strictBuiltinIteratorReturn",
+        "true",
         "--allowUnreachableCode",
         "false",
         "--noCheck",
@@ -172,7 +174,13 @@
         "*.cts"
       ],
       "rule": "not-type-checked",
-      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig"
+      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig",
+      "config_argv": [
+        "--showConfig",
+        "-p",
+        "."
+      ],
+      "declaration_message": "a declaration file under skipLibCheck: tsc never checks it; set skipLibCheck to false or move its types into a .ts file"
     },
     {
       "id": "suppressions",
@@ -185,8 +193,8 @@
         },
         {
           "rule": "suppression-ts-ignore",
-          "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error",
-          "message": "a type-suppression directive is a finding; relief is a dated exception"
+          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
+          "message": "a type-suppression directive (any case) is a finding; relief is a dated exception"
         },
         {
           "rule": "focused-test",

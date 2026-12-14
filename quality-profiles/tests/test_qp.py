@@ -271,6 +271,20 @@ class Projects(unittest.TestCase):
             self.assertEqual(qp._project_dirs(repo, "tsconfig.json", ["src/x.ts"]), [""])
 
 
+class TypeSuppressions(unittest.TestCase):
+    """tsc honours `@ts-nocheck` in any case; the scan reports every case of every directive."""
+
+    def test_every_case_of_a_type_suppression_is_a_finding(self) -> None:
+        profile = qp.load_profile("typescript", ROOT)
+        check = next(c for c in profile["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            lines = ["// @TS-NOCHECK", "//@Ts-Nocheck", "// @ts-nocheck", "// @TS-IGNORE", "/* @Ts-Expect-Error */"]
+            (Path(directory) / "a.tsx").write_text("\n".join(lines) + "\n")
+            found = qp._scan(check, Path(directory), ["a.tsx"])
+        self.assertEqual([(f["rule"], f["line"]) for f in found if f["rule"] == "gecq:suppression-ts-ignore"],
+                         [("gecq:suppression-ts-ignore", n) for n in range(1, 6)])
+
+
 class Nesting(unittest.TestCase):
     """gecq:nesting-depth: every block nested deeper than 5 is a finding, counted as ruff's PLR1702 counts."""
 
@@ -348,6 +362,13 @@ class Nesting(unittest.TestCase):
             verdict = qp.ratchet(current, inventory)
         self.assertEqual(verdict["result"], "FAIL")
         self.assertEqual([f["line"] for f in verdict["new"]], [7])
+
+    def test_a_form_feed_cannot_make_else_if_look_like_elif(self) -> None:
+        # Four form feeds put the outer `if` at byte column 20, the column of the `if` under `else:`.
+        source = ("def f(x):\n    if x:\n        if x:\n            if x:\n\f\f\f\f                if x:\n"
+                  "                    pass\n                else:\n                    if x:\n"
+                  "                        if x:\n                            pass\n")
+        self.assertEqual([f["line"] for f in self.depth_findings(source)], [9])
 
     def test_a_file_python_cannot_parse_is_left_to_the_linter(self) -> None:
         self.assertEqual(self.depth_findings("def f(:\n"), [])
@@ -1306,8 +1327,53 @@ class LiveTypeCoverage(unittest.TestCase):
     def test_a_project_tsc_cannot_read_stops_the_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {"tsconfig.json": "{ not json\n", "src/a.ts": self.GOOD})
-            with self.assertRaisesRegex(qp.QualityError, "could not list the files"):
+            with self.assertRaisesRegex(qp.QualityError, "could not read the project"):
                 self.run_ids(repo, {"type-coverage"})
+
+    def inventory(self, repo: Path) -> dict[str, object]:
+        return {"findings": qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo)}
+
+    def test_a_file_outside_every_tsconfig_is_linted_without_types_and_ratcheted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD,
+                                         "vite.config.ts": "export default { base: 1 };\n",
+                                         "app/[id]/page.ts": "export const page = 1;\n"})
+            inventory = self.inventory(repo)
+            rules = sorted((f["rule"], f["path"]) for f in inventory["findings"])  # type: ignore[union-attr]
+            self.assertEqual(rules, [("gecq:not-type-checked", "app/[id]/page.ts"), ("gecq:not-type-checked", "vite.config.ts")],
+                             "linted without types: no eslint:fatal")
+            for path in ("vite.config.ts", "app/[id]/page.ts"):
+                with (repo / path).open("a") as handle:
+                    handle.write('export const same = Number("1") == 1;\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
+        self.assertEqual(verdict["result"], "FAIL")
+        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]),
+                         [("eslint:eqeqeq", "app/[id]/page.ts"), ("eslint:eqeqeq", "vite.config.ts")])
+
+    def test_a_declaration_file_under_skip_lib_check_is_reported_and_otherwise_checked(self) -> None:
+        declaration = "export declare const v: Missing;\n"
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/env.d.ts": declaration, "src/a.ts": self.GOOD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "src/env.d.ts", 1)])
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.CONFIG.replace('"skipLibCheck": true', '"skipLibCheck": false')
+            repo = self.repo(directory, {"tsconfig.json": config, "src/env.d.ts": declaration, "src/a.ts": self.GOOD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("tsc:TS2304", "src/env.d.ts", 1)])
+
+    def test_a_tsconfig_cannot_turn_off_strict_builtin_iterator_return(self) -> None:
+        config = self.CONFIG.replace('"strict": true', '"strict": true, "strictBuiltinIteratorReturn": false, "lib": ["ES2022"]')
+        source = "export function first(s: Set<number>): number {\n  return s.values().next().value;\n}\n"
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": config, "src/a.ts": source})
+            self.assertEqual(self.run_ids(repo, {"types"}), [("tsc:TS2322", "src/a.ts", 2)])
+
+    def test_a_caller_cannot_mark_files_untyped(self) -> None:
+        profile = qp.load_profile("typescript", ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD})
+            env = qp.untyped_env(profile, repo, ["src/a.ts"], {**os.environ, "GECQ_UNTYPED": '["src/a.ts"]'})
+        self.assertEqual(env["GECQ_UNTYPED"], "[]")
 
     def test_two_identical_errors_on_one_line_are_both_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -71,8 +71,8 @@
           "rule": "suppression-eslint-disable"
         },
         {
-          "message": "a type-suppression directive is a finding; relief is a dated exception",
-          "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error",
+          "message": "a type-suppression directive (any case) is a finding; relief is a dated exception",
+          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
           "rule": "suppression-ts-ignore"
         },
         {
@@ -98,6 +98,12 @@
         "-p",
         "."
       ],
+      "config_argv": [
+        "--showConfig",
+        "-p",
+        "."
+      ],
+      "declaration_message": "a declaration file under skipLibCheck: tsc never checks it; set skipLibCheck to false or move its types into a .ts file",
       "files": [
         "*.ts",
         "*.tsx",
@@ -145,6 +151,8 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--strictBuiltinIteratorReturn",
+        "true",
         "--allowUnreachableCode",
         "false",
         "--noCheck",
@@ -170,13 +178,13 @@
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "e7e57da177e79ca518414712ac791aee8257c38a9391835ad217676f3d8a5c92",
+    "eslint.config.mjs": "2d6e90890bd91d42f8fe524656037e7fee379bf698cc0b5497c578c6035213d8",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "4e23731f9a2a7aeddc3bafdac2651f93f42c4d0f62bd8ebf248fa53a820b5df1",
+    "profile.json": "7df73cb400238a4a63a61c913554d53ff09684b09ca18a6e93ba39005fdb355b",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "d1bbb73aec1cec493eb9a04113d6c197a155c91480ec3beebec9b1a66a1be044",
+  "digest": "31f53dab7bc92bc0f8ca14bc651c27bf79f455b828f04c6ba89925362916b2b9",
   "effective_sources": [
     {
       "argv": [
