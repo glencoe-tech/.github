@@ -944,11 +944,12 @@ class OsvScanner(Repository):
     def test_an_unreadable_lockfile_on_the_head_is_not_a_pass(self):
         code, out = self.base_then({}, {"package.json": '{"dependencies": {"minimist": "1.2.5"}}', "package-lock.json": "{not json"})
         self.assertEqual(code, 2, out)
+        self.assertIn("could not check: osv-scanner exited 127", out)
 
     def test_an_unscannable_base_hides_nothing(self):
         code, out = self.base_then({"package.json": '{"dependencies": {"minimist": "1.2.5"}}', "package-lock.json": "{not json"},
                                    {"package-lock.json": lockfile(minimist="1.2.5")})
-        self.refuses((code, out), "in npm minimist, package-lock.json")
+        self.refuses((code, out), "No vulnerability baseline", "osv-scanner exited 127", "in npm minimist, package-lock.json")
 
     def test_a_manifest_without_a_lockfile_is_not_a_pass(self):
         for path, text in (("package.json", '{"dependencies": {"minimist": "1.2.5"}}'),
