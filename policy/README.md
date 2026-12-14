@@ -93,14 +93,21 @@ file: `(file, ecosystem, package, vulnerability)`.
   dependencies, and `dynamic` dependencies. `node_modules/`,
   `vendor/` and `testdata/` are not checked for manifests or pins; lockfiles osv-scanner reads by name
   there are still scanned.
-- **Every requirements line is an exact pin** (`name==version`, hashes and markers allowed), or the
-  check cannot run (exit 2): osv-scanner cannot match a URL, a variable or most ranges to an advisory,
-  and records `>=`, `<=` or `~=` as that one bound. pip-compile writes pins. `-e` must be a directory in
-  the repository, whose own manifest is then covered as above; a VCS URL or a path outside is refused.
-  `-r` must name a requirements file in the repository (a name listed above), which is checked in turn.
-  `-c` constraints add no package and are not checked. `-r` and `-e` may not point into `node_modules/`,
-  `vendor/` or `testdata/`. A requirements file may not join lines with a carriage return, form feed
-  or Unicode line separator: pip splits on them, osv-scanner does not.
+- **Requirements files are in the form pip-compile writes, or the check cannot run** (exit 2). pip and
+  osv-scanner parse these files differently, so the check accepts a narrow form and interprets nothing
+  else. Each line is an exact pin, `name[extras]==version`, optionally followed by an environment
+  marker in plain characters and `--hash=sha256:…`, or a comment, or an option from a short list
+  (`-r`, `-e`, `-c`, index and binary options). osv-scanner cannot match a URL, a variable or most
+  ranges to an advisory, and drops a line holding `${…}`. Further rules:
+  - `-e` must be a directory in the repository, whose own manifest is then covered as above.
+  - `-r` must name a requirements file in the repository (a name listed above), which is checked in turn.
+  - Neither `-e` nor `-r` may point into `node_modules/`, `vendor/` or `testdata/`, or through a symbolic link.
+  - The file is plain UTF-8: no BOM and no coding declaration.
+  - Lines end in `\n` or `\r\n` only. pip also splits on a bare carriage return, a form feed or a
+    Unicode separator; osv-scanner does not.
+  - Lines join as pip joins them: a backslash continues a line, except on a comment line.
+- **Dependency files are not symbolic links** (exit 2): osv-scanner does not read a link, while pip and
+  npm do.
 - A repository that must take a vulnerability with no fix records an exception first, in a
   contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
   it can add a file, and its exceptions must be valid. If the base's exceptions file is invalid, such a

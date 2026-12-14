@@ -541,54 +541,94 @@ def needs_lock(root: str, path: str) -> str:
         return kind
 
 
-PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,\s-]*\])?\s*===?\s*[A-Za-z0-9][A-Za-z0-9.+!_-]*\s*(;.*)?")
+NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+# A requirements line this check accepts: an exact pin, an environment marker in plain characters, and
+# hashes. Anything else is refused, not interpreted: pip and osv-scanner read requirements files
+# differently (environment variables, encodings, line joins, options), and a line they read differently
+# could install a package osv-scanner never looks up. pip-compile writes only this form.
+PIN = re.compile(NAME + r"(\[\s*" + NAME + r"(\s*,\s*" + NAME + r")*\s*\])?\s*===?\s*[A-Za-z0-9][A-Za-z0-9.+!_-]*"
+                 r"(\s*;\s*[A-Za-z0-9_.<>=!~'\" ()-]+)?(\s+--hash[=\s](sha256|sha384|sha512):[0-9a-f]+)*")
+# Options pip-compile and hand-written lock files use. None installs a package but -r and -e, checked below.
+OPTIONS = {"-r", "--requirement", "-e", "--editable", "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+           "-f", "--find-links", "--trusted-host", "--no-binary", "--only-binary", "--prefer-binary", "--require-hashes",
+           "--pre", "--no-index"}
+MANIFESTS = {"go.mod", "go.sum", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile"}
+
+
+def logical_lines(content: str):
+    """(first line number, text) for each logical line, joined as pip joins them (pip req_file.join_lines)."""
+    pending, start = [], 0
+    for number, line in enumerate(content.split("\n"), 1):
+        line = line.removesuffix("\r")
+        comment = re.match(r"\s*#", line)
+        if line.endswith("\\") and not comment:
+            start = start if pending else number
+            pending.append(line[:-1])
+            continue
+        if pending:
+            yield start, "".join(pending) + (" " + line if comment else line)
+            pending = []
+        else:
+            yield number, line
+    if pending:
+        yield start, "".join(pending)
 
 
 def unpinned(root: str) -> list[str]:
-    """`file:line` for each requirement in a requirements file that is not an exact `==` pin.
+    """`file:line` for each requirements line this check cannot vouch osv-scanner reads as pip installs it.
 
-    osv-scanner matches a range (`requests>=2`), a URL or a variable to no advisory, so such a line would
-    pass unchecked. An editable install (`-e`) counts unless it is a directory in the tree, whose own
-    manifest must then be covered (`uncovered`). An include (`-r`) counts unless it names a requirements
-    file in the tree, which this checks in turn. Other options (`-c`, `--hash`, `--index-url`) add nothing.
+    Accepted: exact `==` pins (PIN), the options in OPTIONS, comments. `-e` must be a directory in the
+    tree, whose own manifest must then be covered (`uncovered`); `-r` a requirements file in the tree,
+    checked in turn; neither under UNSCANNED_DIRS or through a symlink. The file must be plain UTF-8: no
+    BOM, no coding declaration, no line break pip sees and osv-scanner (which splits on "\\n") does not.
     """
     out = []
+    real_root = os.path.realpath(root)
     for path in files(root):
         if not requirements_file(os.path.basename(path)):
             continue
-        with open(os.path.join(root, path), encoding="utf-8", errors="replace", newline="") as f:
-            content = f.read()
-        # osv-scanner splits lines on "\n" only; pip also on "\r", form feeds and Unicode separators. Two
-        # requirements joined by one of those would be one line to osv-scanner, so its second goes unscanned.
-        joined = re.search(r"\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", content)
+        with open(os.path.join(root, path), "rb") as f:
+            raw = f.read()
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            out.append(f"{path}:{raw.count(b'%c' % 10, 0, e.start) + 1}")
+            continue
+        joined = re.search(r"\ufeff|\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", content) or \
+            re.search(r"coding[:=]", "\n".join(content.split("\n")[:2]))  # pip honours a PEP 263 declaration
         if joined:
             out.append(f"{path}:{content.count(chr(10), 0, joined.start()) + 1}")
             continue
-        logical, number, start = "", 0, 0
-        for number, line in enumerate(content.split("\n"), 1):
-            start = start or number
-            logical += line.rstrip("\r")
-            if logical.endswith("\\"):
-                logical = logical[:-1] + " "
+        for number, logical in logical_lines(content):
+            text = re.sub(r"(^|\s)#.*", "", logical).strip()
+            if not text:
                 continue
-            text = re.sub(r"(^|\s)#.*", "", logical)
-            text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
-            option = re.match(r"(-e|--editable|-r|--requirement)(?:=|\s+)?(.*)", text)
-            if option:
-                target = local(root, path, option[2].strip())
-                full = os.path.join(root, target)
-                if UNSCANNED_DIRS & set(target.split("/")):  # not walked here, so not checked in turn
-                    bad = True
-                elif option[1] in ("-e", "--editable"):
-                    bad = not target or not os.path.isdir(full)
-                else:
-                    bad = not target or not os.path.isfile(full) or not requirements_file(os.path.basename(target))
+            if not text.startswith("-"):
+                bad = not PIN.fullmatch(text)
             else:
-                bad = bool(text) and not text.startswith("-") and not PIN.fullmatch(text)
+                if text.startswith("--"):
+                    long = re.match(r"(--[a-z-]+)(?:=|\s+|$)(.*)", text)
+                    option, value = (long[1], long[2]) if long else (None, "")
+                else:
+                    option, value = text[:2], text[2:].lstrip(" =")
+                bad = option not in OPTIONS
+                if not bad and option in ("-r", "--requirement", "-e", "--editable"):
+                    target = local(root, path, value.strip())
+                    full = os.path.join(root, target)
+                    bad = (not target or bool(UNSCANNED_DIRS & set(target.split("/")))
+                           or os.path.realpath(full) != os.path.normpath(os.path.join(real_root, target))
+                           or (not os.path.isdir(full) if option in ("-e", "--editable")
+                               else not os.path.isfile(full) or not requirements_file(os.path.basename(target))))
             if bad:
-                out.append(f"{path}:{start}")
-            logical, start = "", 0
+                out.append(f"{path}:{number}")
     return out
+
+
+def linked(root: str) -> list[str]:
+    """Dependency files committed as symbolic links: osv-scanner does not read them, pip and npm do."""
+    return [p for p in files(root) if os.path.islink(os.path.join(root, p))
+            and (os.path.basename(p) in MANIFESTS | NPM_LOCKS | PYTHON_LOCKS or python_lock(os.path.basename(p))
+                 or ("requirements" in os.path.basename(p) and os.path.basename(p).endswith(".in")))]
 
 
 def uncovered(root: str, sources: set[str]) -> list[str]:
@@ -695,10 +735,13 @@ def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
         export(source, "HEAD", os.path.join(scratch, "head"), scope)
         head, packages, sources = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
         print(f"head: {packages} packages in {len(sources)} files, {len(head)} vulnerabilities")
+        links = linked(os.path.join(scratch, "head"))
+        if links:
+            raise Unverifiable(f"{', '.join(links[:10])} are symbolic links, which osv-scanner does not read. Commit the file itself")
         loose = unpinned(os.path.join(scratch, "head"))
         if loose:
             raise Unverifiable(f"requirements lines that are not exact `==` pins, which osv-scanner cannot check: {', '.join(loose[:10])}"
-                               f"{' …' if len(loose) > 10 else ''}. Pin them (pip-compile writes pins)")
+                               f"{' …' if len(loose) > 10 else ''}. Pin them (pip-compile writes pins); see the policy README for the accepted form")
         missing = uncovered(os.path.join(scratch, "head"), sources)
         if missing:
             raise Unverifiable(f"{', '.join(missing)} declare dependencies that no lockfile osv-scanner read covers "

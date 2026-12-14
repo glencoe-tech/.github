@@ -926,8 +926,44 @@ class Pins(unittest.TestCase):
                                                  "dev-requirements.lock:13", "dev-requirements.lock:14",
                                                  "ff-requirements.txt:2"])
 
+    def test_lines_pip_and_osv_scanner_read_differently(self):
+        # Each is an exact pin to pip but not to osv-scanner, or the reverse: all refused, never interpreted.
+        cases = {
+            "env": 'v==1.2.5 ; python_version != "${NOPE}"\n',       # osv-scanner drops a line with ${...}
+            "envhash": "v==1.2.5 --hash=sha256:${H}\n",
+            "coding": "# -*- coding: latin-1 -*-\na==1.0\n",           # pip decodes as declared
+            "latin": "a==1.0 ; python_version > '1' \x85v==1.2.5\n",   # not UTF-8
+            "latincomment": "a==1.0  # x\x85v==1.2.5\n",                 # pip in a latin-1 locale splits it
+            "bom": "\ufeffa==1.0\n",
+            "comment": "# pinned below \\\nv @ https://x/v.whl\n",     # pip does not continue a comment
+            "eof": "a==1.0\nv @ https://x/v.whl \\",                     # a pending line at the end of the file
+            "option": "--use-feature x\n",
+        }
+        accepted = {"ok": "a[x, y]==1.0 ; sys_platform != 'win32' and platform_python_implementation != 'PyPy' \\\r\n"
+                          "    --hash=sha256:ab \\\r\n    --hash=sha512:cd\r\n# c \\\nb==2.0  # note\n-i https://x\n"}
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {**cases, **accepted}.items():
+            with open(os.path.join(root, f"{name}-requirements.txt"), "wb") as f:
+                f.write(text.encode("latin-1") if name.startswith("latin") else text.encode("utf-8"))
+        self.assertEqual(sorted(p.split("-")[0] for p in policy.unpinned(root)), sorted(cases))
+
+    def test_a_symlinked_dependency_file_is_refused(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "real"))
+        for name in ("deps.txt", "real/requirements.txt"):
+            with open(os.path.join(root, name), "w", encoding="utf-8") as f:
+                f.write("v==1.2.5\n")
+        os.symlink("deps.txt", os.path.join(root, "requirements.txt"))
+        os.symlink("real", os.path.join(root, "linkdir"))
+        with open(os.path.join(root, "app-requirements.txt"), "w", encoding="utf-8") as f:
+            f.write("-r linkdir/requirements.txt\n-r real/requirements.txt\n")
+        self.assertEqual(policy.linked(root), ["requirements.txt"])
+        self.assertEqual(policy.unpinned(root), ["app-requirements.txt:1"])
+
     def test_timeout_stays_under_osv_scanners_own(self):
-        # osv-scanner continues with partial results after its own 300 s OSV query timeout.
+        # A slow OSV fails here first, before osv-scanner's own 300 s query timeout.
         self.assertLessEqual(policy.OSV_TIMEOUT, 300)
 
 
