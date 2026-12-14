@@ -452,7 +452,7 @@ class Quality(Repository):
 
 
 def tool(name):
-    path = os.environ.get(f"POLICY_{name.upper()}") or (shutil.which(name) or "")
+    path = os.environ.get(f"POLICY_{name.upper().replace('-', '_')}") or (shutil.which(name) or "")
     if not path and os.environ.get("POLICY_REQUIRE_TOOLS"):
         raise RuntimeError(f"{name} is required here")
     return path
