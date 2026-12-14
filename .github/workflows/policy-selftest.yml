@@ -1,0 +1,42 @@
+name: policy self-test
+
+# Every rule in policy/ is exercised failing as well as passing, with the real pinned scanners.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: policy-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: policy self-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: tools
+        run: |
+          python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy/requirements.txt
+          policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
+      - name: unit tests
+        env:
+          POLICY_GITLEAKS: ${{ runner.temp }}/policy-bin/gitleaks
+          POLICY_ZIZMOR: ${{ runner.temp }}/policy-bin/zizmor
+          POLICY_REQUIRE_TOOLS: "1"
+          POLICY_ZIZMOR_TOKEN: ${{ github.token }}
+        run: python3 -I -m unittest discover -s policy/tests -v
+      - name: the policy workflow passes its own audit
+        run: |
+          "$RUNNER_TEMP/policy-bin/zizmor" --offline --no-config --no-ignores --min-severity=medium .github/workflows/policy.yml .github/workflows/policy-selftest.yml
