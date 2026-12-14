@@ -1,0 +1,43 @@
+name: quality-profiles qualification
+
+# Release qualification of the quality profiles on a native linux/amd64 GitHub-hosted runner.
+# Builds the pinned toolchain image from this commit and runs `qp.py qualify` inside it with no
+# network (quality-profiles/toolchain/qualify.sh). The record is printed to the log and the job
+# summary; the run is the evidence. It runs only when dispatched: qualification is a per-release
+# event, never a pull-request gate. The arm64 record is produced the same way on an arm64 host.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: quality-profiles-qualify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: quality-profiles qualification (linux/amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the toolchain image
+        run: docker build --platform linux/amd64 -f quality-profiles/toolchain/Dockerfile -t gecq-qp-toolchain quality-profiles
+      - name: qualify
+        run: |
+          set +e
+          quality-profiles/toolchain/qualify.sh > qualification.json
+          status=$?
+          set -e
+          uname -m
+          cat qualification.json
+          {
+            echo '```json'
+            cat qualification.json
+            echo '```'
+            echo "sha256 of the record: $(sha256sum qualification.json | cut -d' ' -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
