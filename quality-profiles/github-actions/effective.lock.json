@@ -62,9 +62,9 @@
   },
   "configuration": {
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
-    "profile.json": "a04a53b839f6de758477ae3b1bac3daeb6cf1681577c9313b36be9c85cee6155"
+    "profile.json": "93285047b9402d4f6af1c668142c61ef0ee197019133a330e5e7b28d2b21913f"
   },
-  "digest": "b59a97a59f51e106ac26cff2d115d0c4b13de6d5d4eb8d8f24403adf225fb5d8",
+  "digest": "2fc33b33991aa12336580bfe42c0e43a57c266643cee106c26ca693ebbef03f1",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -86,6 +86,10 @@
     {
       "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports",
       "rule": "actionlint:shellcheck"
+    },
+    {
+      "message": "^could not parse as YAML",
+      "rule": "actionlint:syntax-check"
     }
   ],
   "overlays": [],

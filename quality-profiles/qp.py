@@ -1160,6 +1160,8 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}
     gaps = [finding for finding in current if is_not_analysed(finding, matchers)]
     counted = [finding for finding in current if not is_not_analysed(finding, matchers)]
+    # Still found, whatever it says: an inventory entry naming a not-analysed finding is not resolved.
+    found = {finding["fingerprint"] for finding in current}
     present = {finding["fingerprint"] for finding in counted}
     new = gaps + [finding for finding in counted if finding["fingerprint"] not in known and finding["fingerprint"] not in live]
     used = [entry for entry in entries if entry["fingerprint"] in present and entry["fingerprint"] not in known]
@@ -1170,8 +1172,8 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     return {
         "result": result,
         "new": new,
-        "resolved": sorted(known - present),
-        "remaining": len(known & present),
+        "resolved": sorted(known - found),
+        "remaining": len(known & found),
         "excepted": len(live & present),
         "exceptions_used": [{key: entry[key] for key in EXCEPTION_FIELDS} for entry in used_live],
         "expired_exceptions_in_use": [entry["id"] for entry in used if entry["_expires"] < today],

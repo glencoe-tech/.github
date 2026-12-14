@@ -923,7 +923,8 @@ class Ratchet(unittest.TestCase):
         today = dt.date(2026, 12, 13)
         exceptions = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
         verdict = qp.ratchet(current, self.inventory(current), exceptions, today, not_analysed={"eslint:fatal"})
-        self.assertEqual((verdict["result"], len(verdict["new"]), verdict["remaining"]), ("FAIL", 2, 0))
+        # Still found, so still remaining and not resolved, though the inventory entry does not cover it.
+        self.assertEqual((verdict["result"], len(verdict["new"]), verdict["remaining"], verdict["resolved"]), ("FAIL", 2, 2, []))
         control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
         self.assertEqual(control["result"], "PASS")
 
@@ -934,7 +935,7 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
                                   ("squawk:syntax-error", None), ("prettier:SyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
-                                  ("actionlint:shellcheck", self.STOPPED)})
+                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
                              self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
         self.assertEqual(verdict["result"], "FAIL")
@@ -954,6 +955,16 @@ class Ratchet(unittest.TestCase):
         current = [{**f, "message": stopped["message"]} for f in self.findings(self.SOURCE, rule="actionlint:shellcheck")]
         verdict = qp.ratchet(current, self.inventory(current), not_analysed=entries)
         self.assertEqual((verdict["result"], len(verdict["new"])), ("FAIL", 2))
+
+    def test_a_carried_not_analysed_finding_still_found_is_not_reported_resolved(self) -> None:
+        """Review of 962a0e2: an inventory written before an entry was declared can hold such a finding."""
+        stopped = [{**f, "message": "SC1072: Fix any mentioned problems and try again."}
+                   for f in self.findings(self.SOURCE, rule="shellcheck:SC1072")]
+        ordinary = self.findings(self.SOURCE, rule="shellcheck:SC2086")
+        current = stopped + ordinary
+        verdict = qp.ratchet(current, self.inventory(current), not_analysed=[{"rule": "shellcheck:SC1*", "message": "Fix any"}])
+        self.assertEqual((verdict["result"], verdict["resolved"], verdict["remaining"]), ("FAIL", [], len(current)))
+        self.assertEqual(len(verdict["new"]), len(stopped))
 
     def test_an_exception_naming_a_finding_that_was_not_analysed_is_not_reported_as_used(self) -> None:
         current = self.findings(self.SOURCE, rule="eslint:fatal")

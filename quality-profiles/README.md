@@ -120,7 +120,9 @@ unnoticed until that shrunk inventory is committed, so the caller commits it on 
 Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
 package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
 `not_analysed`, as a rule (`eslint:fatal`, `golangci-lint:typecheck`, `hadolint:DL1000`,
-`squawk:syntax-error`, `prettier:SyntaxError`) or as a rule pattern with a message pattern. ShellCheck,
+`squawk:syntax-error`, `prettier:SyntaxError`) or as a rule pattern with a message pattern
+(`actionlint:syntax-check` when it "could not parse as YAML", which zizmor and Prettier can let through
+for a file such as one with a `%YAML 1.2` directive). ShellCheck,
 whether run directly, by hadolint on a `RUN` script, or by actionlint on a `run:` step, says it stopped
 only in its wording ("Parsing stopped here", "Fix any mentioned problems and try again", "Fix to allow
 more checks", "ShellCheck only supports"), and its stop codes (SC1070, SC1071, SC1072, SC1073, SC1089)
@@ -129,7 +131,7 @@ went on did. The self-test requires a fail fixture that produces each entry.
 
 Such a finding is a gap to fix, never debt to carry. `inventory` refuses to write an inventory holding
 one. The ratchet counts one as new whatever an inventory entry or exception says, and never reports an
-exception as used for it; it refuses an inventory that lists a rule-only entry (an inventory keeps no
+exception as used for it, and an inventory entry naming one is still found, not resolved; it refuses an inventory that lists a rule-only entry (an inventory keeps no
 message, so the message patterns are enforced on the findings themselves). Declaring an entry is a
 strengthening; removing one is a weakening. The python, opentofu and styles profiles stop the run
 (exit 2) when their formatter cannot parse a file, so nothing of theirs reaches an inventory.
