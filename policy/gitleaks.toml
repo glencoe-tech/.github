@@ -1,0 +1,4 @@
+# The only gitleaks configuration policy.py uses. Repositories cannot change or extend it. A known
+# false positive is excepted here, by commit and fingerprint, in a reviewed pull request.
+[extend]
+useDefault = true

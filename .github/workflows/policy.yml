@@ -1,0 +1,127 @@
+name: policy
+
+# The security and quality policy (policy/README.md), run as an organization ruleset's required
+# workflow. GitHub then runs this file at the revision the ruleset names, not the pull request's copy.
+# Every job refuses a revision that is not on this repository's `main`: a guard against a mistaken
+# reference only. The ruleset's immovable reference is the control (policy/README.md).
+# Repositories in organizations without rulesets call it instead, pinned by SHA.
+#
+# No job holds a secret or write permission. `security` and `gate` never execute the repository's
+# code and run on fresh GitHub-hosted machines, so code from another job cannot reach them. `quality`
+# runs the repository's code, so it trusts nothing that code could change: its contract and commands
+# come from the protected base branch. `gate` fails unless both ran and succeeded.
+# No concurrency group: another workflow joining it could cancel these runs.
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: policy security
+    # This repository is public and tests the policy in policy-selftest.yml, on hosted runners.
+    if: github.repository != 'glencoe-tech/.github'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: the policy is the pinned one
+        env:
+          POLICY: ${{ job.workflow_repository }}@${{ job.workflow_sha }}
+        run: |
+          [[ "$POLICY" =~ ^glencoe-tech/\.github@[0-9a-f]{40}$ ]] || { echo "::error::unexpected policy source $POLICY"; exit 1; }
+          echo "policy source: $POLICY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: tools
+        run: |
+          python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
+          policy-source/policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
+      - name: workflow rules
+        env:
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: python3 -I policy-source/policy/policy.py workflows source --base "$BASE"
+      - name: secrets
+        if: ${{ !cancelled() }}
+        env:
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: python3 -I policy-source/policy/policy.py secrets source --base "$BASE" --gitleaks "$RUNNER_TEMP/policy-bin/gitleaks"
+      - name: workflow audit
+        if: ${{ !cancelled() }}
+        env:
+          # Read-only, and no step in this job runs the repository's code. For the impostor-commit audit.
+          ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I policy-source/policy/policy.py zizmor source --zizmor "$RUNNER_TEMP/policy-bin/zizmor"
+
+  quality:
+    name: policy quality
+    if: github.repository != 'glencoe-tech/.github'
+    runs-on: forge-ci-k8s
+    timeout-minutes: 20
+    steps:
+      - name: the policy is the pinned one
+        env:
+          POLICY: ${{ job.workflow_repository }}@${{ job.workflow_sha }}
+        run: |
+          [[ "$POLICY" =~ ^glencoe-tech/\.github@[0-9a-f]{40}$ ]] || { echo "::error::unexpected policy source $POLICY"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        # Only for a repository that declares a Node version; other stacks bring their own tools.
+        if: hashFiles('source/.nvmrc') != ''
+        with:
+          node-version-file: source/.nvmrc
+          package-manager-cache: false
+      - run: |
+          python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
+      - name: the contract's quality commands
+        env:
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: python3 -I policy-source/policy/policy.py quality source --base "$BASE"
+
+  gate:
+    name: policy gate
+    if: ${{ always() && github.repository != 'glencoe-tech/.github' }}
+    needs: [security, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: both ran and succeeded
+        env:
+          SECURITY: ${{ needs.security.result }}
+          QUALITY: ${{ needs.quality.result }}
+        run: |
+          echo "security=$SECURITY quality=$QUALITY"
+          [[ "$SECURITY" == success && "$QUALITY" == success ]] || { echo "::error::a policy job did not succeed"; exit 1; }
