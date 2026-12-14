@@ -6,14 +6,15 @@ at the revision the ruleset names, so a pull request cannot change, skip or repl
 here changes nothing anywhere until the ruleset's reference moves, which is a reviewed change in the
 Terraform that owns it.
 
-**The ruleset's reference is the control.** It is a commit SHA only if GitHub accepts one there (the
-Terraform provider has no `sha` field; stage 1 test N9). Otherwise it is a `policy-v*` tag that no
-one may move or delete, and the daily drift check compares the revision recent runs used with the
-declared one. Each job also refuses a revision that is not on this repository's `main`: that catches
-a mistaken reference, not a deliberate one, because a revision without the check skips it, and an
-older revision on `main` passes it.
+**The ruleset's reference is the control.** GitHub does not accept a commit SHA as a required
+workflow's `ref` (stage 1 test N9), so the reference is the tag `policy-v1`. One tag ruleset lets no
+one move or delete a `policy-v*` tag, with no bypass; another lets only an admin create one. Each job
+also refuses a revision that is not on this repository's `main`: that catches a mistaken reference,
+not a deliberate one, because a revision without the check skips it, and an older revision on `main`
+passes it.
 
-Status: GECI-001 pilot. No ruleset requires it yet.
+Status: GECI-001 pilot. Required on glencoe-hq-bot's throwaway `geci-pilot` branch only (stage 1);
+no default branch requires it yet.
 
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
@@ -72,6 +73,20 @@ Every other workflow must have no way to a credential, and no repository can rel
 
 Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitattributes`, `zizmor.yml`,
 inline ignores) have no effect.
+
+## Operating it
+
+- **The admin merges with `gh pr merge --admin`** (or the pull request page's bypass option). Only
+  the admin may update a protected branch, so a plain `gh pr merge` stops before it asks GitHub.
+  The required workflow still applies on that path: a red pull request is refused.
+- **A pull request with no policy run cannot merge.** Retargeting a pull request onto a protected
+  branch starts no run, and neither does a head commit whose message contains `[skip ci]`. Push a
+  new commit to start one.
+- **Use the REST API for policy runs.** The workflow lives in this repository, so `gh run view` and
+  `gh run cancel` in the protected repository return 404. Read `/repos/{owner}/{repo}/actions/runs/{id}`
+  and its `jobs` instead.
+- **Break-glass** is for when the policy cannot run: the owner joins the `breakglass` team, merges,
+  and leaves. Rule insights record the merge as a bypass.
 
 ## What it does not prove
 
