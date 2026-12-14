@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import policy  # noqa: E402
@@ -451,7 +452,7 @@ class Quality(Repository):
 
 
 def tool(name):
-    path = os.environ.get(f"POLICY_{name.upper()}") or (shutil.which(name) or "")
+    path = os.environ.get(f"POLICY_{name.upper().replace('-', '_')}") or (shutil.which(name) or "")
     if not path and os.environ.get("POLICY_REQUIRE_TOOLS"):
         raise RuntimeError(f"{name} is required here")
     return path
@@ -629,6 +630,495 @@ class ZizmorMissing(Repository):
     def test_a_missing_scanner_is_not_a_pass(self):
         self.assertEqual(self.check("zizmor", zizmor="/no/such/zizmor")[0], 2)
         self.assertEqual(self.check("zizmor", zizmor=shutil.which("false"))[0], 2)
+
+
+FAKE_OSV = """\
+#!{python}
+# A stand-in for osv-scanner: each `deps.txt` line "package id score" is a finding in that file.
+import json, os, sys
+args = sys.argv[1:]
+root, report = args[-1], args[args.index("--output-file") + 1]
+ignored = open(args[args.index("--config") + 1]).read()
+mode = {mode!r}
+if mode == "logs-an-error":
+    print("Failed to parse lockfile", file=sys.stderr)
+if mode in ("exit-127", "exit-129"):
+    sys.exit(int(mode[5:]))
+if mode == "base-fails" and os.path.basename(root) == "base":
+    sys.exit(129)
+results = []
+for d, _, files in os.walk(root):
+    if "deps.txt" in files:
+        packages = []
+        for line in open(os.path.join(d, "deps.txt")):
+            name, vid, score = line.split()
+            hit = vid not in ignored
+            packages.append({{"package": {{"name": name, "version": "1", "ecosystem": "npm"}},
+                             "vulnerabilities": [{{"id": vid}}] if hit else [],
+                             "groups": [{{"ids": [vid], "max_severity": "" if score == "-" else score}}] if hit else []}})
+        results.append({{"source": {{"path": os.path.join(d, "deps.txt"), "type": "lockfile"}}, "packages": packages}})
+if mode != "no-report":
+    json.dump({{"results": results}}, open(report, "w"))
+found = any(p["vulnerabilities"] for r in results for p in r["packages"])
+sys.exit(0 if mode == "exit-0-anyway" else 1 if found else 0)
+"""
+
+
+class Vulnerabilities(Repository):
+    """The new-vulnerability check, against a stand-in scanner: what is trusted, what is new, what is excepted."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("deps.txt", "lodash GHSA-old 7.2\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+
+    def scanner(self, mode="normal"):
+        if not hasattr(self, "bin"):
+            self.bin = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, self.bin)
+        path = os.path.join(self.bin, f"osv-{mode}")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(FAKE_OSV.format(python=sys.executable, mode=mode))
+        os.chmod(path, 0o755)
+        return path
+
+    def scan(self, mode="normal"):
+        return self.check("vulnerabilities", **{"osv-scanner": self.scanner(mode)})
+
+    def test_an_unchanged_finding_is_existing_not_new(self):
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Existing vulnerabilities", out)
+        self.assertIn("GHSA-old (high 7.2) in npm lodash, deps.txt", out)
+
+    def test_a_new_finding_is_refused_at_any_severity(self):
+        for score, label in (("9.8", "critical 9.8"), ("2.0", "low 2"), ("-", "unknown severity")):
+            with self.subTest(score):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write("deps.txt", f"lodash GHSA-old 7.2\nminimist GHSA-new {score}\n")
+                self.commit()
+                self.refuses(self.scan(), f"adds GHSA-new ({label}) in npm minimist, deps.txt")
+
+    def test_a_fix_passes_and_is_reported(self):
+        self.write("deps.txt", "")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixed: GHSA-old", out)
+
+    def test_the_same_package_in_a_new_file_is_new(self):
+        self.write("service/deps.txt", "lodash GHSA-old 7.2\n")
+        self.commit()
+        self.refuses(self.scan(), "adds GHSA-old (high 7.2) in npm lodash, service/deps.txt")
+
+    def test_repository_files_cannot_hide_a_finding(self):
+        for path, text in {".gitattributes": "deps.txt export-ignore\nnew/** export-ignore\n",
+                           "osv-scanner.toml": "[[IgnoredVulns]]\nid = 'GHSA-new'\n"}.items():
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.write("new/deps.txt", "minimist GHSA-new 9.8\n")
+                self.commit()
+                self.refuses(self.scan(), "adds GHSA-new")
+
+    def test_an_untrustworthy_scan_is_not_a_pass(self):
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        for mode in ("logs-an-error", "exit-127", "exit-129", "no-report", "exit-0-anyway"):
+            with self.subTest(mode):
+                self.assertEqual(self.scan(mode)[0], 2)
+        self.assertEqual(self.check("vulnerabilities", **{"osv-scanner": "/no/such/osv-scanner"})[0], 2)
+        self.assertEqual(self.check("vulnerabilities", **{"osv-scanner": shutil.which("false")})[0], 2)
+
+    def test_an_unscannable_base_makes_every_finding_new(self):
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan("base-fails")
+        self.refuses((code, out), "No vulnerability baseline", "adds GHSA-old")
+
+    def except_new(self, entry):
+        self.write(policy.OSV_IGNORED, entry)
+        self.commit()
+        return self.scan()
+
+    def test_a_contract_only_change_records_an_exception_and_then_admits_the_finding(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        code, out = self.except_new(f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'no fixed release'\neffectiveUntil = {until}\n")
+        self.assertEqual(code, 0, out)
+        git(self.dir, "branch", "-f", "base")
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_an_exception_in_the_change_itself_does_not_apply(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {until}\n")
+        self.write("deps.txt", "lodash GHSA-old 7.2\nminimist GHSA-new 9.8\n")
+        self.commit()
+        self.refuses(self.scan(), "change the contract in a pull request of its own")
+
+    def test_exceptions_must_be_explained_and_expire(self):
+        far = date.fromordinal(date.today().toordinal() + policy.OSV_MAX_DAYS + 1).isoformat()
+        for entry, text in (("[[IgnoredVulns]]\nid = 'GHSA-new'\neffectiveUntil = 2027-01-01\n", "must have exactly"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n", "must have exactly"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = ''\neffectiveUntil = {far}\n", "non-empty id and reason"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = '2027-01-01'\n", "unquoted effectiveUntil"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {far}\n", "must end after today"),
+                            ("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = 0001-01-01\n", "must end after today"),
+                            (f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {date.today().isoformat()}\n",
+                             "must end after today"),
+                            ("[[IgnoredVulns]]\nid = 'A'\nreason = 'r'\neffectiveUntil = 2099-01-01\n" * 2, "repeats A"),
+                            ("[[PackageOverrides]]\nname = 'minimist'\nignore = true\n", "only [[IgnoredVulns]]"),
+                            ("not toml [", "is not TOML")):
+            with self.subTest(text):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.refuses(self.except_new(entry), text)
+
+    def test_an_invalid_exception_file_on_the_base_is_not_a_pass(self):
+        self.write(policy.OSV_IGNORED, "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        self.assertEqual(self.scan()[0], 2)
+
+    def test_a_contract_only_change_can_repair_an_invalid_exception_file(self):
+        # An invalid file that reached the base (break-glass) must not need a second break-glass to fix.
+        self.write(policy.OSV_IGNORED, "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        code, out = self.except_new(f"[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = {until}\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Invalid exceptions on the base", out)
+        git(self.dir, "checkout", "-q", "-B", "main", "base")
+        self.refuses(self.except_new("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n"), "must have exactly")
+
+    def test_an_expired_exception_on_the_base_still_reads(self):
+        self.write(policy.OSV_IGNORED, "[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = 2020-01-01\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+
+    def test_a_contract_only_change_is_scanned_where_it_can_add_a_file(self):
+        self.write(".github/policy/deps.txt", "minimist GHSA-new 9.8\n")
+        self.commit()
+        code, out = self.scan()
+        self.refuses((code, out), "Contract change", "adds GHSA-new (critical 9.8) in npm minimist, .github/policy/deps.txt")
+        self.assertIn("scanning .github/policy/ only", out)
+
+
+class Coverage(unittest.TestCase):
+    """A manifest that declares dependencies needs a lockfile osv-scanner read, beside it or above it."""
+
+    def uncovered(self, tree, sources=()):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        for path, text in tree.items():
+            os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        return policy.uncovered(root, set(sources))
+
+    NPM = '{"dependencies": {"a": "1"}}'
+    PY = '[project]\nname = "t"\ndependencies = ["requests"]\n'
+
+    def test_npm(self):
+        self.assertEqual(self.uncovered({"package.json": self.NPM}), ["package.json"])
+        self.assertEqual(self.uncovered({"package.json": self.NPM}, ["package-lock.json"]), [])
+        # A lockfile above a manifest covers it only if it names it: otherwise `npm install` there is unscanned.
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "package-lock.json": "{}"},
+                                        ["package-lock.json"]), ["docs/package.json"])
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "package-lock.json":
+                                         '{"packages": {"": {}, "docs": {}, "node_modules/docs": {}}}'},
+                                        ["package-lock.json"]), [])
+        self.assertEqual(self.uncovered({"node/package.json": self.NPM, "package-lock.json":
+                                         '{"packages": {"node_modules/node": {}}}'}, ["package-lock.json"]), ["node/package.json"])
+        pnpm = "lockfileVersion: '9.0'\nimporters:\n\n  .:\n    dependencies: {}\n\n  packages/a:\n    dependencies: {}\n\npackages:\n\n  b@1.0.0:\n    resolution: {}\n"
+        self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM, "packages/b/package.json": self.NPM,
+                                         "pnpm-lock.yaml": pnpm}, ["pnpm-lock.yaml"]), ["packages/b/package.json"])
+        self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM}, ["pnpm-lock.yaml"]), ["packages/a/package.json"])
+        self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "yarn.lock": ""}, ["yarn.lock"]), ["docs/package.json"])
+        self.assertEqual(self.uncovered({"package.json": self.NPM}, ["sub/package-lock.json"]), ["package.json"])
+        self.assertEqual(self.uncovered({"package.json": self.NPM}, ["requirements.lock"]), ["package.json"])
+        self.assertEqual(self.uncovered({"package.json": '{"name": "t", "scripts": {}}'}), [])
+        self.assertEqual(self.uncovered({"package.json": '{"peerDependencies": {"a": "1"}}'}), ["package.json"])
+        self.assertEqual(self.uncovered({"package.json": "{not json"}), ["package.json"])
+
+    def test_python(self):
+        self.assertEqual(self.uncovered({"pyproject.toml": self.PY}), ["pyproject.toml"])
+        self.assertEqual(self.uncovered({"pyproject.toml": self.PY, "requirements-build.in": "hatchling\n"},
+                                        ["requirements.lock"]), [])
+        self.assertEqual(self.uncovered({"pyproject.toml": self.PY}, ["uv.lock"]), [])
+        uv = '[[package]]\nname = "a"\nsource = { editable = "svc/a" }\n[[package]]\nname = "r"\nsource = { virtual = "." }\n'
+        self.assertEqual(self.uncovered({"svc/a/pyproject.toml": self.PY, "svc/b/pyproject.toml": self.PY, "uv.lock": uv},
+                                        ["uv.lock"]), ["svc/b/pyproject.toml"])
+        self.assertEqual(self.uncovered({"svc/pyproject.toml": self.PY, "requirements.lock": "a==1\n"}, ["requirements.lock"]),
+                         ["svc/pyproject.toml"])
+        self.assertEqual(self.uncovered({"svc/pyproject.toml": self.PY, "requirements.lock": "-e ./svc\na==1\n"},
+                                        ["requirements.lock"]), [])
+        for shape in ('[tool.poetry.group.dev.dependencies]\npytest = "*"\n', '[tool.poetry.dev-dependencies]\npytest = "*"\n', '[project]\nname = "t"\ndynamic = ["dependencies"]\n',
+                      '[tool.pdm.dev-dependencies]\ntest = ["pytest"]\n', '[tool.uv]\ndev-dependencies = ["pytest"]\n'):
+            self.assertEqual(self.uncovered({"pyproject.toml": shape}), ["pyproject.toml"], shape)
+        self.assertEqual(self.uncovered({"pyproject.toml": "[build-system]\nrequires = ['hatchling']\n[tool.ruff]\n"}), [])
+        self.assertEqual(self.uncovered({"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.12"\n'}), [])
+        self.assertEqual(self.uncovered({"requirements.in": "# none\n\n"}), [])
+        self.assertEqual(self.uncovered({"requirements.in": "requests\n"}), ["requirements.in"])
+
+    def test_go(self):
+        # osv-scanner reports nothing for a go.mod without `require`: it drops the `go` line's stdlib.
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\n"}), [])
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\ngo 1.24.0\nrequire x v1.0.0\n"}), ["go.mod"])
+        self.assertEqual(self.uncovered({"go.mod": "module t\n\nrequire (\n\tx v1.0.0\n)\n"}, ["go.mod"]), [])
+        self.assertEqual(self.uncovered({"svc/go.mod": "module t\nrequire x v1.0.0\n"}, ["go.mod"]), ["svc/go.mod"])
+
+    def test_other_python_manifests(self):
+        self.assertEqual(self.uncovered({"setup.cfg": "[options]\ninstall_requires =\n    requests\n"}), ["setup.cfg"])
+        self.assertEqual(self.uncovered({"setup.py": "setup(install_requires=['requests'])\n"}, ["requirements.txt"]), [])
+        self.assertEqual(self.uncovered({"setup.py": "setup(name='t')\n"}), [])
+        self.assertEqual(self.uncovered({"setup.py": "setup(extras_require={'x': ['requests']})\n"}), ["setup.py"])
+        self.assertEqual(self.uncovered({"pyproject.toml": self.PY}, ["pylock.toml"]), [])
+        self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}), ["Pipfile"])
+        self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}, ["Pipfile.lock"]), [])
+        self.assertEqual(self.uncovered({"dev-requirements.in": "pytest\n"}, ["dev-requirements.lock"]), [])
+
+    def test_fixtures_and_installed_packages_are_not_manifests(self):
+        self.assertEqual(self.uncovered({"testdata/package.json": self.NPM, "node_modules/a/package.json": self.NPM,
+                                         "vendor/x/go.mod": "module x\ngo 1.24\n"}), [])
+
+
+class Pins(unittest.TestCase):
+    """A requirements line osv-scanner can check is an exact pin; anything else would pass unchecked."""
+
+    def test_pins(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        files = {"requirements.lock": "a==1.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n# c\n-r requirements.private.txt\n"
+                                      "--index-url x\n-c constraints.txt\n-e .\n-e file:pkg\n"
+                                      "b[x]==2.0 ; python_version < '3.13'\nc===3\n",
+                 "requirements.private.txt": "glencoe-platform==1.0.4  # private\n",
+                 "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n-e git+https://x/h.git#egg=h\n"
+                                          "--editable=./local\n-e ./other\n--extra-index-url y\n-r base.txt\n"
+                                          "-r ../requirements.txt\n--requirement=missing-requirements.txt\n"
+                                          "-rrequirements.private.txt\n-r testdata/requirements.txt\n-e vendor/x\n",
+                 # pip splits on a bare "\r" (and form feeds, Unicode separators); osv-scanner does not
+                 "cr-requirements.txt": "a==1.0\rvulnerable==1.2.5\n", "ff-requirements.txt": "a==1.0\n\x0cb==2.0\n",
+                 "crlf-requirements.txt": "a==1.0\r\nb==2.0 \\\r\n    --hash=sha256:aa\r\n", "vendor/x/setup.cfg": "",
+                 "base.txt": "flask\n", "pkg/setup.cfg": "",
+                 "requirements.in": "loose>=1\n", "testdata/requirements.txt": "x>=1\n"}
+        for path, text in files.items():
+            os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.assertEqual(policy.unpinned(root), ["cr-requirements.txt:1", "dev-requirements.lock:1", "dev-requirements.lock:2",
+                                                 "dev-requirements.lock:3", "dev-requirements.lock:4",
+                                                 "dev-requirements.lock:5", "dev-requirements.lock:6",
+                                                 "dev-requirements.lock:7", "dev-requirements.lock:9",
+                                                 "dev-requirements.lock:10", "dev-requirements.lock:11",
+                                                 "dev-requirements.lock:13", "dev-requirements.lock:14",
+                                                 "ff-requirements.txt:2"])
+
+    def test_lines_pip_and_osv_scanner_read_differently(self):
+        # Each is an exact pin to pip but not to osv-scanner, or the reverse: all refused, never interpreted.
+        cases = {
+            "env": 'v==1.2.5 ; python_version != "${NOPE}"\n',       # osv-scanner drops a line with ${...}
+            "envhash": "v==1.2.5 --hash=sha256:${H}\n",
+            "coding": "# -*- coding: latin-1 -*-\na==1.0\n",           # pip decodes as declared
+            "latin": "a==1.0 ; python_version > '1' \x85v==1.2.5\n",   # not UTF-8
+            "latincomment": "a==1.0  # x\x85v==1.2.5\n",                 # pip in a latin-1 locale splits it
+            "bom": "\ufeffa==1.0\n",
+            "comment": "# pinned below \\\nv @ https://x/v.whl\n",     # pip does not continue a comment
+            "eof": "a==1.0\nv @ https://x/v.whl \\",                     # a pending line at the end of the file
+            "option": "--use-feature x\n",
+        }
+        accepted = {"ok": "a[x, y]==1.0 ; sys_platform != 'win32' and platform_python_implementation != 'PyPy' \\\r\n"
+                          "    --hash=sha256:ab \\\r\n    --hash=sha512:cd\r\n# c \\\nb==2.0  # note\n-i https://x\n"}
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {**cases, **accepted}.items():
+            with open(os.path.join(root, f"{name}-requirements.txt"), "wb") as f:
+                f.write(text.encode("latin-1") if name.startswith("latin") else text.encode("utf-8"))
+        self.assertEqual(sorted(p.split("-")[0] for p in policy.unpinned(root)), sorted(cases))
+
+    def test_a_symlinked_dependency_file_is_refused(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "real"))
+        for name in ("deps.txt", "real/requirements.txt"):
+            with open(os.path.join(root, name), "w", encoding="utf-8") as f:
+                f.write("v==1.2.5\n")
+        os.symlink("deps.txt", os.path.join(root, "requirements.txt"))
+        os.symlink("real", os.path.join(root, "linkdir"))
+        with open(os.path.join(root, "app-requirements.txt"), "w", encoding="utf-8") as f:
+            f.write("-r linkdir/requirements.txt\n-r real/requirements.txt\n")
+        self.assertEqual(policy.linked(root), ["requirements.txt"])
+        self.assertEqual(policy.unpinned(root), ["app-requirements.txt:1"])
+
+    def test_timeout_stays_under_osv_scanners_own(self):
+        # A slow OSV fails here first, before osv-scanner's own 300 s query timeout.
+        self.assertLessEqual(policy.OSV_TIMEOUT, 300)
+
+
+LOCK = """{{"name": "t", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": {{
+  "": {{"name": "t", "version": "1.0.0", "dependencies": {{{deps}}}}},
+  {entries}}}}}
+"""
+
+
+def lockfile(**versions):
+    deps = ", ".join(f'"{n}": "{v}"' for n, v in versions.items())
+    entries = ",\n  ".join(f'"node_modules/{n}": {{"version": "{v}", "resolved": "https://registry.npmjs.org/{n}/-/{n}-{v}.tgz"}}'
+                           for n, v in versions.items())
+    return LOCK.format(deps=deps, entries=entries)
+
+
+@unittest.skipUnless(tool("osv-scanner"), "osv-scanner is not installed")
+class OsvScanner(Repository):
+    """The real pinned scanner and the OSV database: the stand-in's assumptions hold for it."""
+
+    def scan(self):
+        return self.check("vulnerabilities", **{"osv-scanner": tool("osv-scanner")})
+
+    def test_no_dependencies(self):
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("head: 0 packages", out)
+
+    def test_a_clean_dependency(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.8"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("head: 1 packages in 1 files, 0 vulnerabilities", out)
+
+    def test_a_vulnerable_dependency_is_refused_and_an_existing_one_is_not(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        self.refuses(self.scan(), "in npm minimist, package-lock.json")
+        git(self.dir, "branch", "-f", "base")
+        self.write("README", "x\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_the_fix_passes(self):
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("package-lock.json", lockfile(minimist="1.2.8"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("fixed: ", out)
+
+    def test_repository_files_cannot_hide_a_finding(self):
+        for path, text in {".gitattributes": "package-lock.json export-ignore\n",
+                           ".gitignore": "package-lock.json\n",
+                           "osv-scanner.toml": "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n",
+                           ".osv-scanner.toml": "[[PackageOverrides]]\nname = 'minimist'\nignore = true\n"}.items():
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.write("package-lock.json", lockfile(minimist="1.2.5"))
+                git(self.dir, "add", "-f", "package-lock.json")
+                self.commit()
+                self.refuses(self.scan(), "in npm minimist, package-lock.json")
+
+    def test_a_base_exception_is_honoured(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\neffectiveUntil = {until}\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def base_then(self, base, head):
+        for path, text in base.items():
+            self.write(path, text)
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        for path, text in head.items():
+            self.write(path, text)
+        self.commit()
+        return self.scan()
+
+    def test_an_expired_exception_does_not_apply(self):
+        self.refuses(self.base_then(
+            {policy.OSV_IGNORED: "[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\neffectiveUntil = 2020-01-01\n"},
+            {"package-lock.json": lockfile(minimist="1.2.5")}), "in npm minimist, package-lock.json")
+
+    def test_a_version_change_keeps_a_finding_and_adds_only_what_is_new(self):
+        code, out = self.base_then({"package-lock.json": lockfile(minimist="1.2.5")}, {"package-lock.json": lockfile(minimist="1.2.4")})
+        self.assertEqual(code, 0, out)
+        code, out = self.base_then({}, {"package-lock.json": lockfile(minimist="1.2.0")})
+        self.refuses((code, out), "in npm minimist, package-lock.json")
+        self.assertEqual(out.count("::error::policy vulnerabilities: adds"), 1, out)
+
+    def test_an_unreadable_lockfile_on_the_head_is_not_a_pass(self):
+        code, out = self.base_then({}, {"package.json": '{"dependencies": {"minimist": "1.2.5"}}', "package-lock.json": "{not json"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("could not check: osv-scanner exited 127", out)
+
+    def test_an_unscannable_base_hides_nothing(self):
+        code, out = self.base_then({"package.json": '{"dependencies": {"minimist": "1.2.5"}}', "package-lock.json": "{not json"},
+                                   {"package-lock.json": lockfile(minimist="1.2.5")})
+        self.refuses((code, out), "No vulnerability baseline", "osv-scanner exited 127", "in npm minimist, package-lock.json")
+
+    def test_a_manifest_without_a_lockfile_is_not_a_pass(self):
+        for path, text in (("package.json", '{"dependencies": {"minimist": "1.2.5"}}'),
+                           ("pyproject.toml", '[project]\nname = "t"\ndependencies = ["requests==2.19.1"]\n')):
+            with self.subTest(path):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(path, text)
+                self.commit()
+                code, out = self.scan()
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"{path} declare dependencies", out)
+
+    def test_go_profile(self):
+        go = "module example.com/t\n\ngo 1.24.0\n"
+        code, out = self.base_then({"go.mod": go, "clients/typescript/package.json": '{"dependencies": {"minimist": "1.2.8"}}',
+                                    "clients/typescript/package-lock.json": lockfile(minimist="1.2.8")},
+                                   {"go.mod": go + "\nrequire golang.org/x/net v0.1.0\n"})
+        self.refuses((code, out), "in Go golang.org/x/net, go.mod")
+
+    def test_python_profile(self):
+        project = '[project]\nname = "t"\ndependencies = ["requests"]\n'
+        code, out = self.base_then({"pyproject.toml": project, "requirements-build.in": "hatchling\n",
+                                    "requirements.private.txt": "glencoe-platform==1.0.4\n",
+                                    "requirements.lock": "idna==3.10 \\\n    --hash=sha256:" + "0" * 64 + "\n"},
+                                   {"requirements.runtime.lock": "requests==2.19.1\n"})
+        self.refuses((code, out), "in PyPI requests, requirements.runtime.lock")
+
+    def test_a_contract_only_change_cannot_add_a_dependency(self):
+        code, out = self.base_then({}, {".github/policy/package-lock.json": lockfile(minimist="1.2.5")})
+        self.refuses((code, out), "in npm minimist, .github/policy/package-lock.json")
+
+    def test_a_year_one_exception_does_not_apply(self):
+        # osv-scanner reads a zero date as never expiring; the policy never hands it an ended entry.
+        self.refuses(self.base_then(
+            {policy.OSV_IGNORED: "[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\neffectiveUntil = 0001-01-01\n"},
+            {"package-lock.json": lockfile(minimist="1.2.5")}), "in npm minimist, package-lock.json")
+
+    def test_an_unpinned_requirement_is_not_a_pass(self):
+        code, out = self.base_then({}, {"pyproject.toml": '[project]\nname = "t"\ndependencies = ["requests"]\n',
+                                        "requirements.txt": "requests>=2\n"})
+        self.assertEqual(code, 2, out)
+        self.assertIn("not exact `==` pins", out)
+
+    def test_a_standard_library_only_go_module_passes(self):
+        code, out = self.base_then({}, {"go.mod": "module example.com/t\n\ngo 1.24.0\n"})
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 policy.py workflows SOURCE --base REF            check SOURCE's workflows against its contract's locks and the rules
 policy.py secrets   SOURCE --base REF --gitleaks BIN   scan SOURCE's history, ignoring every setting SOURCE carries
 policy.py zizmor    SOURCE --zizmor BIN          audit SOURCE's workflows, ignoring every setting SOURCE carries
+policy.py vulnerabilities SOURCE --base REF --osv-scanner BIN   refuse dependency vulnerabilities the change adds
 policy.py quality   SOURCE --base REF            run the contract's quality commands
 policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
@@ -14,6 +15,7 @@ commit under test. It changes through a pull request that changes nothing else. 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -21,6 +23,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import tomllib
+from datetime import date
 
 import yaml
 
@@ -28,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 POLICY_DIR = ".github/policy"
 CONTRACT = POLICY_DIR + "/contract.json"
 IGNORED = POLICY_DIR + "/gitleaksignore"
+OSV_IGNORED = POLICY_DIR + "/osv-scanner.toml"
 WORKFLOWS = ".github/workflows"
 TRIGGERS = {"pull_request", "push", "workflow_dispatch", "schedule", "workflow_call"}
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
@@ -363,6 +369,406 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
     return ["zizmor found a medium or high finding"] if code else []
 
 
+# --- vulnerabilities -----------------------------------------------------------------------------
+OSV_FIELDS = {"id", "reason", "effectiveUntil"}
+OSV_MAX_DAYS = 366
+# A scan is stopped after this long (an untrustworthy scan). It stays at or under osv-scanner's own 300 s
+# OSV query timeout (pkg/osvscanner/scan.go), so a slow OSV fails fast here, before osv-scanner's own error.
+OSV_TIMEOUT = 300
+NPM_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"}
+PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml"}
+UNSCANNED_DIRS = {"node_modules", "vendor", "testdata"}
+
+
+def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, list[str]]:
+    """The osv-scanner config holding the exceptions at `ref` that are in effect today, and the refusals.
+
+    The file is osv-scanner's own format, restricted to `[[IgnoredVulns]]` entries that each carry an `id`,
+    a `reason` and an `effectiveUntil` date, so no exception is silent or indefinite. The config handed to
+    osv-scanner is written here and holds only the entries whose date is after today: osv-scanner reads a
+    zero date (year 1 in UTC) as never expiring (internal/config/config.go isInEffect), so its own expiry
+    is never relied on. A proposed entry must end after today and within OSV_MAX_DAYS. Ids are unique.
+    """
+    if not git(source, "ls-tree", ref, OSV_IGNORED):
+        return "", []
+    text = git(source, "show", f"{ref}:{OSV_IGNORED}")
+    where = f"{OSV_IGNORED} on {ref}"
+    try:
+        entries = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        return "", [f"{where} is not TOML: {e}"]
+    out, config, seen, today = [], [], set(), date.today().toordinal()
+    if set(entries) - {"IgnoredVulns"}:
+        out.append(f"{where} may hold only [[IgnoredVulns]] entries, not {sorted(set(entries) - {'IgnoredVulns'})}")
+    for n, e in enumerate(entries.get("IgnoredVulns", [])):
+        if not isinstance(e, dict) or set(e) != OSV_FIELDS:
+            out.append(f"{where}: entry {n + 1} must have exactly {sorted(OSV_FIELDS)}")
+            continue
+        if not all(isinstance(e[k], str) and e[k].strip() for k in ("id", "reason")) or not isinstance(e["effectiveUntil"], date):
+            out.append(f"{where}: entry {n + 1} needs a non-empty id and reason and an unquoted effectiveUntil date")
+            continue
+        until = e["effectiveUntil"] if type(e["effectiveUntil"]) is date else e["effectiveUntil"].date()
+        if e["id"] in seen:
+            out.append(f"{where}: entry {n + 1} repeats {e['id']}")
+        seen.add(e["id"])
+        if proposed and not today < until.toordinal() <= today + OSV_MAX_DAYS:
+            out.append(f"{where}: entry {n + 1} ({e['id']}) is in effect until {until}: it must end after today and "
+                       f"within {OSV_MAX_DAYS} days")
+        elif until.toordinal() > today:
+            config.append(f"[[IgnoredVulns]]\nid = {json.dumps(e['id'])}\nreason = {json.dumps(e['reason'])}\n"
+                          f"effectiveUntil = {until.isoformat()}\n")
+        else:
+            print(f"exception for {e['id']} ended {until}: not applied")
+    return "\n".join(config), out
+
+
+def export(source: str, rev: str, dest: str, subtree: str = "") -> None:
+    """The files committed at `rev` (only those under `subtree`, if given), every one of them.
+
+    Not `git archive`: it leaves out what a committed `.gitattributes` marks `export-ignore`, even with
+    GIT_ATTR_SOURCE set (git 2.51). A throwaway index and `checkout-index` have no such attribute, and
+    the empty attribute tree and the config without system or global files leave no filter to run.
+    """
+    env = {"PATH": os.environ["PATH"], "HOME": os.path.dirname(dest), "GIT_INDEX_FILE": dest + ".index",
+           "GIT_ATTR_SOURCE": git(source, "hash-object", "-t", "tree", "-w", "/dev/null"),
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    os.makedirs(dest)
+    if subtree and not git(source, "ls-tree", rev, subtree):
+        return
+    for args in (["read-tree", f"{rev}:{subtree}" if subtree else rev], ["checkout-index", "--all", "--force", f"--prefix={dest}/"]):
+        done = subprocess.run(["git", "-C", source, *args], capture_output=True, text=True, env=env)
+        if done.returncode:
+            raise Unverifiable(f"cannot export {rev}: git {args[0]}: {done.stderr.strip()}")
+    os.remove(dest + ".index")
+
+
+def files(root: str):
+    """Every file under `root` but those in UNSCANNED_DIRS, as paths relative to it."""
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in UNSCANNED_DIRS)
+        for n in sorted(names):
+            yield os.path.relpath(os.path.join(directory, n), root)
+
+
+def requirements_lock(name: str) -> bool:
+    """A pip-compile lock (`requirements.lock`, `dev-requirements.lock`): osv-scanner reads only `*requirements*.txt` by name."""
+    return "requirements" in name and name.endswith(".lock")
+
+
+def requirements_file(name: str) -> bool:
+    return requirements_lock(name) or ("requirements" in name and name.endswith(".txt"))
+
+
+def python_lock(name: str) -> bool:
+    return name in PYTHON_LOCKS or requirements_file(name)
+
+
+def local(root: str, path: str, target: str) -> str:
+    """`target`, named in `path`, as a path relative to `root` if it is a local path inside it, else ""."""
+    target = target.removeprefix("file:")
+    if not target or "://" in target or re.match(r"[a-z]+\+", target) or os.path.isabs(target):
+        return ""
+    resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    return "" if resolved == ".." or resolved.startswith("../") else resolved
+
+
+@functools.lru_cache(maxsize=None)
+def members(root: str, lock: str) -> frozenset[str]:
+    """The directories (relative to `root`) whose manifests the lockfile `lock` resolves, beyond its own.
+
+    Only formats that name their members: npm `packages`, pnpm `importers`, uv editable or virtual sources,
+    and a requirements file's local `-e` lines. Any other lockfile covers its own directory only.
+    """
+    here, name, out = os.path.dirname(lock), os.path.basename(lock), set()
+    try:
+        with open(os.path.join(root, lock), "rb") as f:
+            raw = f.read()
+        if name in ("package-lock.json", "npm-shrinkwrap.json"):
+            out = {k for k in json.loads(raw).get("packages", {}) if k and "node_modules" not in k.split("/")}
+        elif name == "pnpm-lock.yaml":
+            text = raw.decode()
+            block = re.search(r"^importers:\n((?:[ \t]+.*\n|\n)*)", text, re.M)
+            out = set(re.findall(r"^  ['\"]?([^'\"\s:][^'\"]*?)['\"]?:\s*$", block[1], re.M)) - {"."} if block else set()
+        elif name == "uv.lock":
+            for package in tomllib.loads(raw.decode()).get("package", []):
+                source = package.get("source") or {}
+                out |= {source[k] for k in ("editable", "virtual") if isinstance(source.get(k), str)}
+        elif requirements_file(name):
+            for m in re.finditer(r"^\s*(?:-e|--editable)(?:\s+|=)(\S+)", raw.decode(), re.M):
+                target = local(root, lock, m[1])
+                out |= {os.path.relpath(target, here) if here else target} if target else set()
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return frozenset()
+    return frozenset(os.path.normpath(os.path.join(here, m)) for m in out)
+
+
+def needs_lock(root: str, path: str) -> str:
+    """The ecosystem whose lockfile `path` needs, if it is a manifest that declares dependencies. Unreadable counts."""
+    name = os.path.basename(path)
+    if name not in ("go.mod", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile") \
+            and not ("requirements" in name and name.endswith(".in")):
+        return ""
+    kind = {"go.mod": "go", "package.json": "npm"}.get(name, "python")
+    try:
+        with open(os.path.join(root, path), "rb") as f:
+            raw = f.read()
+        if name == "go.mod":
+            # Only `require` declares a dependency: osv-scanner does not report the `go` line's stdlib
+            # (pkg/osvscanner/osvscanner.go filterAndOverrideGoVersion), so a go.mod without one yields nothing.
+            return kind if re.search(rb"^\s*require\b", raw, re.M) else ""
+        if name in ("setup.py", "setup.cfg"):
+            return kind if b"install_requires" in raw or b"extras_require" in raw else ""
+        if name == "Pipfile":
+            data = tomllib.loads(raw.decode())
+            return kind if data.get("packages") or data.get("dev-packages") else ""
+        if name == "package.json":
+            data = json.loads(raw)
+            return kind if any(isinstance(data.get(k), dict) and data[k]
+                               for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")) else ""
+        if name == "pyproject.toml":
+            data = tomllib.loads(raw.decode())
+            project, tool = data.get("project", {}), data.get("tool", {})
+            poetry = tool.get("poetry", {})
+            declared = [project.get("dependencies"), project.get("optional-dependencies"), data.get("dependency-groups"),
+                        {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])),
+                        {k: v for k, v in (poetry.get("dependencies") or {}).items() if k != "python"},
+                        poetry.get("dev-dependencies"),
+                        any(isinstance(g, dict) and g.get("dependencies") for g in (poetry.get("group") or {}).values()),
+                        tool.get("pdm", {}).get("dev-dependencies"), tool.get("uv", {}).get("dev-dependencies")]
+            return kind if any(declared) else ""
+        return kind if any(line.split("#")[0].strip() for line in raw.decode().splitlines()) else ""
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return kind
+
+
+NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+# A requirements line this check accepts: an exact pin, an environment marker in plain characters, and
+# hashes. Anything else is refused, not interpreted: pip and osv-scanner read requirements files
+# differently (environment variables, encodings, line joins, options), and a line they read differently
+# could install a package osv-scanner never looks up. pip-compile writes only this form.
+PIN = re.compile(NAME + r"(\[\s*" + NAME + r"(\s*,\s*" + NAME + r")*\s*\])?\s*===?\s*[A-Za-z0-9][A-Za-z0-9.+!_-]*"
+                 r"(\s*;\s*[A-Za-z0-9_.<>=!~'\" ()-]+)?(\s+--hash[=\s](sha256|sha384|sha512):[0-9a-f]+)*")
+# Options pip-compile and hand-written lock files use. None installs a package but -r and -e, checked below.
+OPTIONS = {"-r", "--requirement", "-e", "--editable", "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+           "-f", "--find-links", "--trusted-host", "--no-binary", "--only-binary", "--prefer-binary", "--require-hashes",
+           "--pre", "--no-index"}
+MANIFESTS = {"go.mod", "go.sum", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile"}
+
+
+def logical_lines(content: str):
+    """(first line number, text) for each logical line, joined as pip joins them (pip req_file.join_lines)."""
+    pending, start = [], 0
+    for number, line in enumerate(content.split("\n"), 1):
+        line = line.removesuffix("\r")
+        comment = re.match(r"\s*#", line)
+        if line.endswith("\\") and not comment:
+            start = start if pending else number
+            pending.append(line[:-1])
+            continue
+        if pending:
+            yield start, "".join(pending) + (" " + line if comment else line)
+            pending = []
+        else:
+            yield number, line
+    if pending:
+        yield start, "".join(pending)
+
+
+def unpinned(root: str) -> list[str]:
+    """`file:line` for each requirements line this check cannot vouch osv-scanner reads as pip installs it.
+
+    Accepted: exact `==` pins (PIN), the options in OPTIONS, comments. `-e` must be a directory in the
+    tree, whose own manifest must then be covered (`uncovered`); `-r` a requirements file in the tree,
+    checked in turn; neither under UNSCANNED_DIRS or through a symlink. The file must be plain UTF-8: no
+    BOM, no coding declaration, no line break pip sees and osv-scanner (which splits on "\\n") does not.
+    """
+    out = []
+    real_root = os.path.realpath(root)
+    for path in files(root):
+        if not requirements_file(os.path.basename(path)):
+            continue
+        with open(os.path.join(root, path), "rb") as f:
+            raw = f.read()
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            out.append(f"{path}:{raw.count(b'%c' % 10, 0, e.start) + 1}")
+            continue
+        joined = re.search(r"\ufeff|\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", content) or \
+            re.search(r"coding[:=]", "\n".join(content.split("\n")[:2]))  # pip honours a PEP 263 declaration
+        if joined:
+            out.append(f"{path}:{content.count(chr(10), 0, joined.start()) + 1}")
+            continue
+        for number, logical in logical_lines(content):
+            text = re.sub(r"(^|\s)#.*", "", logical).strip()
+            if not text:
+                continue
+            if not text.startswith("-"):
+                bad = not PIN.fullmatch(text)
+            else:
+                if text.startswith("--"):
+                    long = re.match(r"(--[a-z-]+)(?:=|\s+|$)(.*)", text)
+                    option, value = (long[1], long[2]) if long else (None, "")
+                else:
+                    option, value = text[:2], text[2:].lstrip(" =")
+                bad = option not in OPTIONS
+                if not bad and option in ("-r", "--requirement", "-e", "--editable"):
+                    target = local(root, path, value.strip())
+                    full = os.path.join(root, target)
+                    bad = (not target or bool(UNSCANNED_DIRS & set(target.split("/")))
+                           or os.path.realpath(full) != os.path.normpath(os.path.join(real_root, target))
+                           or (not os.path.isdir(full) if option in ("-e", "--editable")
+                               else not os.path.isfile(full) or not requirements_file(os.path.basename(target))))
+            if bad:
+                out.append(f"{path}:{number}")
+    return out
+
+
+def linked(root: str) -> list[str]:
+    """Dependency files committed as symbolic links: osv-scanner does not read them, pip and npm do."""
+    return [p for p in files(root) if os.path.islink(os.path.join(root, p))
+            and (os.path.basename(p) in MANIFESTS | NPM_LOCKS | PYTHON_LOCKS or python_lock(os.path.basename(p))
+                 or ("requirements" in os.path.basename(p) and os.path.basename(p).endswith(".in")))]
+
+
+def uncovered(root: str, sources: set[str]) -> list[str]:
+    """Manifests that declare dependencies with no lockfile osv-scanner read beside them, or above them naming them."""
+    out = []
+    for path in files(root):
+        kind = needs_lock(root, path)
+        if not kind:
+            continue
+        here = os.path.dirname(path)
+        if kind == "go":
+            covered = path in sources
+        else:
+            covered = any((os.path.basename(s) in NPM_LOCKS if kind == "npm" else python_lock(os.path.basename(s)))
+                          and (os.path.dirname(s) == here or (here or ".") in members(root, s)) for s in sources)
+        if not covered:
+            out.append(path)
+    return out
+
+
+def severity(score: str) -> tuple[float, str]:
+    try:
+        s = float(score)
+    except (TypeError, ValueError):
+        return 11.0, "unknown severity"  # sorts first: an unrated finding is never assumed low
+    return s, ("critical" if s >= 9 else "high" if s >= 7 else "medium" if s >= 4 else "low") + f" {s:g}"
+
+
+def osv_scan(osv: str, root: str, config: str, scratch: str) -> tuple[dict, int, set[str]]:
+    """Every (file, ecosystem, package, vulnerability) osv-scanner reports under `root`, the package count and the files read.
+
+    Trusted only when osv-scanner exits 0 (none) or 1 (some), logged no error and wrote a complete report.
+    Its exit 1 outranks a logged error (cmd/osv-scanner/internal/cmd/run.go), so with --verbosity=error any
+    output on stderr is an error and the scan is not trusted. Call analysis is off: it builds the code.
+    Resolution is off: locked versions need none, and it would query registries for private packages.
+    """
+    report = os.path.join(scratch, os.path.basename(root) + ".json")
+    locks = [x for p in files(root) if requirements_lock(os.path.basename(p)) for x in ("-L", "requirements.txt:" + os.path.join(root, p))]
+    command = [osv, "scan", "source", "--recursive", "--no-ignore", "--allow-no-lockfiles", "--all-packages",
+               "--no-call-analysis=all", "--no-resolve", "--config", config, "--format", "json", "--output-file", report,
+               "--verbosity", "error", *locks, root]
+    print("+", " ".join(command), flush=True)
+    started = time.monotonic()
+    done = subprocess.run(command, cwd=scratch, env={"PATH": os.environ["PATH"], "HOME": scratch},
+                          capture_output=True, text=True, timeout=OSV_TIMEOUT)
+    print(f"osv-scanner exited {done.returncode} after {time.monotonic() - started:.1f} s")
+    if done.returncode not in (0, 1) or done.stderr.strip():
+        raise Unverifiable(f"osv-scanner exited {done.returncode}: {done.stderr.strip()[-2000:] or 'no message'}")
+    try:
+        with open(report, encoding="utf-8") as f:
+            results = json.load(f)["results"]
+    except (OSError, ValueError, KeyError) as e:
+        raise Unverifiable(f"osv-scanner wrote no readable report: {e!r}") from e
+    found, packages, sources = {}, 0, set()
+    for r in results:
+        path = os.path.relpath(r["source"]["path"], root)
+        for p in r["packages"]:
+            packages += 1
+            sources.add(path)
+            groups = p.get("groups") or []
+            if p.get("vulnerabilities") and not groups:
+                raise Unverifiable(f"osv-scanner reported vulnerabilities without groups for {p['package']['name']}")
+            for g in groups:
+                found[(path, p["package"]["ecosystem"], p["package"]["name"], min(g["ids"]))] = g.get("max_severity", "")
+    if (done.returncode == 1) != bool(found):
+        raise Unverifiable(f"osv-scanner exited {done.returncode} but reported {len(found)} vulnerabilities")
+    return found, packages, sources
+
+
+def describe(key: tuple, score: str) -> str:
+    path, ecosystem, name, vid = key
+    return f"{vid} ({severity(score)[1]}) in {ecosystem} {name}, {path}"
+
+
+def scan_vulnerabilities(source: str, base: str, osv: str) -> list[str]:
+    """Refuses every known vulnerability the change adds to its dependencies, at any severity.
+
+    The baseline is the merge base, scanned in the same job against the same database, so an advisory
+    published today for a dependency already on the base is not this change's: it is reported as
+    existing. A finding is a (file, ecosystem, package, vulnerability); changing a version keeps it.
+    If the base cannot be scanned, the baseline is empty and every finding counts as new: a stricter
+    check, never a looser one. A head whose manifests declare dependencies that no lockfile osv-scanner
+    read covers cannot be checked. Exceptions are the base's OSV_IGNORED. A contract-only change is
+    scanned within `.github/policy/` only, where it can add a file, and its exceptions must be valid.
+    """
+    _, proposed, refused = contract(source, base)
+    if refused:
+        return refused
+    out = osv_ignores(source, "HEAD", proposed=True)[1] if proposed is not None else []
+    ignores, invalid = osv_ignores(source, base)
+    if invalid and proposed is None:
+        raise Unverifiable("; ".join(invalid))
+    if invalid:  # a contract-only change may be the repair: scan it with no exceptions at all
+        print(f"::warning title=Invalid exceptions on the base::{'; '.join(invalid)}. Applying none.")
+        ignores = ""
+    scope = POLICY_DIR if proposed is not None else ""
+    if scope:
+        print(f"contract-only change: scanning {scope}/ only")
+    merge_base, _ = changed_paths(source, base)
+    with tempfile.TemporaryDirectory() as scratch:
+        config = os.path.join(scratch, "osv-scanner.toml")
+        with open(config, "w", encoding="utf-8") as f:
+            f.write(ignores)
+        export(source, "HEAD", os.path.join(scratch, "head"), scope)
+        head, packages, sources = osv_scan(osv, os.path.join(scratch, "head"), config, scratch)
+        print(f"head: {packages} packages in {len(sources)} files, {len(head)} vulnerabilities")
+        links = linked(os.path.join(scratch, "head"))
+        if links:
+            raise Unverifiable(f"{', '.join(links[:10])} are symbolic links, which osv-scanner does not read. Commit the file itself")
+        loose = unpinned(os.path.join(scratch, "head"))
+        if loose:
+            raise Unverifiable(f"requirements lines that are not exact `==` pins, which osv-scanner cannot check: {', '.join(loose[:10])}"
+                               f"{' …' if len(loose) > 10 else ''}. Pin them (pip-compile writes pins); see the policy README for the accepted form")
+        missing = uncovered(os.path.join(scratch, "head"), sources)
+        if missing:
+            raise Unverifiable(f"{', '.join(missing)} declare dependencies that no lockfile osv-scanner read covers "
+                               "(npm: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock; Python: uv.lock, poetry.lock, "
+                               "pdm.lock, requirements*.txt or requirements*.lock; Go: go.mod itself). Commit or fix the lockfile")
+        export(source, merge_base, os.path.join(scratch, "base"), scope)
+        scoped = lambda found: {(os.path.join(scope, k[0]), *k[1:]): v for k, v in found.items()}  # noqa: E731
+        try:
+            before, packages, sources = osv_scan(osv, os.path.join(scratch, "base"), config, scratch)
+            print(f"base {merge_base[:12]}: {packages} packages in {len(sources)} files, {len(before)} vulnerabilities")
+        except (Unverifiable, subprocess.SubprocessError, OSError) as e:
+            print(f"::warning title=No vulnerability baseline::the base {merge_base[:12]} could not be scanned ({e}). "
+                  "Every finding counts as new.")
+            before = {}
+    head, before = scoped(head), scoped(before)
+    order = lambda k: (-severity(head.get(k, before.get(k)))[0], k)  # noqa: E731
+    existing = [k for k in sorted(head.keys() & before.keys(), key=order) if severity(head[k])[0] >= 7]
+    if existing:
+        print(f"::warning title=Existing vulnerabilities::{len(existing)} critical, high or unrated vulnerabilities are "
+              "already on the base. Not this change's; Renovate's Dependency Dashboard tracks them.")
+        for k in existing:
+            print(f"  existing: {describe(k, head[k])}")
+    for k in sorted(before.keys() - head.keys(), key=order):
+        print(f"  fixed: {describe(k, before[k])}")
+    return out + [f"adds {describe(k, head[k])}" for k in sorted(head.keys() - before.keys(), key=order)]
+
+
 # --- quality -------------------------------------------------------------------------------------
 def quality(source: str, base: str) -> list[str]:
     declared, proposed, out = contract(source, base)
@@ -411,11 +817,12 @@ def check_report(path: str, minimum: int) -> list[str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "quality", "lock"])
+    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "vulnerabilities", "quality", "lock"])
     ap.add_argument("source")
     ap.add_argument("--base", default="")
     ap.add_argument("--gitleaks", default="")
     ap.add_argument("--zizmor", default="")
+    ap.add_argument("--osv-scanner", default="")
     a = ap.parse_args(argv)
     try:
         if a.check == "lock":
@@ -426,6 +833,7 @@ def main(argv=None) -> int:
         refused = {"workflows": lambda: check_workflows(a.source, a.base),
                    "secrets": lambda: scan_secrets(a.source, a.base, a.gitleaks),
                    "zizmor": lambda: scan_zizmor(a.source, a.zizmor),
+                   "vulnerabilities": lambda: scan_vulnerabilities(a.source, a.base, a.osv_scanner),
                    "quality": lambda: quality(a.source, a.base)}[a.check]()
     except (Unverifiable, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as e:
         print(f"::error::policy {a.check}: could not check: {e}")
