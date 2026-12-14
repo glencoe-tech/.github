@@ -1,0 +1,29 @@
+{
+  "name": "shell",
+  "version": "0.1.0",
+  "applies": ["*.sh", "*.bash"],
+  "tools": {
+    "shellcheck": {"version": "0.11.0", "argv": ["shellcheck"], "version_argv": ["shellcheck", "--version"]},
+    "shfmt": {"version": "3.13.1", "argv": ["shfmt"], "version_argv": ["shfmt", "--version"]}
+  },
+  "always_on_tools": ["shellcheck"],
+  "checks": [
+    {"id": "lint", "tool": "shellcheck", "parser": "shellcheck-json",
+     "argv": ["--norc", "--format=json1", "--severity=style", "--external-sources", "{files}"]},
+    {"id": "format", "tool": "shfmt", "parser": "regex-lines", "rule": "format", "message": "shfmt would change this file",
+     "pattern": "^(?P<path>.+\\.(?:sh|bash))$", "ok_exit": [0, 1],
+     "argv": ["-l", "-i", "2", "-ci", "-bn", "{files}"]},
+    {"id": "suppressions", "parser": "scan", "rules": [
+      {"rule": "suppression-shellcheck-disable", "pattern": "#\\s*shellcheck\\s+disable=", "message": "a shellcheck disable directive is a finding; relief is a dated exception"}
+    ]}
+  ],
+  "effective": [],
+  "exclusions": [],
+  "thresholds": {},
+  "material_rules": [
+    {"rule": "shellcheck:SC2086", "fixture": "unquoted"},
+    {"rule": "shellcheck:SC2045", "fixture": "ls-loop"},
+    {"rule": "shfmt:format", "fixture": "unformatted"},
+    {"rule": "gecq:suppression-shellcheck-disable", "fixture": "suppressed"}
+  ]
+}

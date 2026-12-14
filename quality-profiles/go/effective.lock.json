@@ -1,0 +1,166 @@
+{
+  "checks": {
+    "format": {
+      "argv": [
+        "-l",
+        "."
+      ],
+      "message": "gofmt would change this file",
+      "ok_exit": [
+        0
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>.+\\.go)$",
+      "rule": "format",
+      "tool": "gofmt"
+    },
+    "lint": {
+      "argv": [
+        "run",
+        "--config",
+        "{profile}/golangci.json",
+        "--output.json.path",
+        "stdout",
+        "--output.text.path",
+        "/dev/null",
+        "./..."
+      ],
+      "parser": "golangci-json",
+      "tool": "golangci-lint"
+    },
+    "suppressions": {
+      "files": [
+        "*.go"
+      ],
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a nolint directive is a finding; relief is a dated exception",
+          "pattern": "//\\s*nolint\\b",
+          "rule": "suppression-nolint"
+        }
+      ]
+    }
+  },
+  "digest": "15180650927ea92146654c7df08926cd8ddb87d32efe193edbb855e2142bcc15",
+  "exclusions": [
+    "generated code (strict detection by the standard generated-file header)",
+    "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
+  ],
+  "material_rules": [
+    "gecq:suppression-nolint",
+    "gofmt:format",
+    "golangci-lint:errcheck",
+    "golangci-lint:errorlint",
+    "golangci-lint:gosec",
+    "golangci-lint:noctx"
+  ],
+  "profile": "go",
+  "rules": {
+    "golangci-lint:bodyclose": {
+      "severity": "error"
+    },
+    "golangci-lint:contextcheck": {
+      "severity": "error"
+    },
+    "golangci-lint:errcheck": {
+      "severity": "error"
+    },
+    "golangci-lint:errorlint": {
+      "severity": "error"
+    },
+    "golangci-lint:exhaustive": {
+      "severity": "error"
+    },
+    "golangci-lint:gocyclo": {
+      "severity": "error"
+    },
+    "golangci-lint:gosec": {
+      "severity": "error"
+    },
+    "golangci-lint:govet": {
+      "severity": "error"
+    },
+    "golangci-lint:ineffassign": {
+      "severity": "error"
+    },
+    "golangci-lint:misspell": {
+      "severity": "error"
+    },
+    "golangci-lint:noctx": {
+      "severity": "error"
+    },
+    "golangci-lint:nolintlint": {
+      "severity": "error"
+    },
+    "golangci-lint:predeclared": {
+      "severity": "error"
+    },
+    "golangci-lint:revive": {
+      "severity": "error"
+    },
+    "golangci-lint:staticcheck": {
+      "severity": "error"
+    },
+    "golangci-lint:unconvert": {
+      "severity": "error"
+    },
+    "golangci-lint:unused": {
+      "severity": "error"
+    },
+    "golangci-lint:usestdlibvars": {
+      "severity": "error"
+    }
+  },
+  "settings": {
+    "golangci.json": {
+      "linters": {
+        "default": "standard",
+        "enable": [
+          "bodyclose",
+          "contextcheck",
+          "errorlint",
+          "exhaustive",
+          "gocyclo",
+          "gosec",
+          "misspell",
+          "noctx",
+          "nolintlint",
+          "predeclared",
+          "revive",
+          "unconvert",
+          "usestdlibvars"
+        ],
+        "exclusions": {
+          "generated": "strict",
+          "rules": [
+            {
+              "linters": [
+                "gosec"
+              ],
+              "path": "_test\\.go"
+            }
+          ]
+        },
+        "settings": {
+          "gocyclo": {
+            "min-complexity": 20
+          },
+          "nolintlint": {
+            "require-explanation": true,
+            "require-specific": true
+          }
+        }
+      },
+      "version": "2"
+    }
+  },
+  "thresholds": {
+    "complexity_ceiling": 20
+  },
+  "tools": {
+    "gofmt": "go1.26",
+    "golangci-lint": "2.12.2"
+  },
+  "version": "0.1.0"
+}

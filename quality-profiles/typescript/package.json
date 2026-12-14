@@ -1,0 +1,17 @@
+{
+  "name": "glencoe-quality-profile-typescript",
+  "private": true,
+  "description": "Pinned toolchain for the GECQ-001 typescript profile. The gate installs this, never the repository's own linters.",
+  "type": "module",
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "eslint": "9.39.5",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-simple-import-sort": "14.0.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

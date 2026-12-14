@@ -1,0 +1,36 @@
+{
+  "checks": {
+    "migrations": {
+      "argv": [
+        "--config",
+        "{profile}/squawk.toml",
+        "--reporter",
+        "json",
+        "{files}"
+      ],
+      "parser": "squawk-json",
+      "tool": "squawk"
+    }
+  },
+  "digest": "d6585bedc25038405ee58b4f876a3b0bcc9a75aed7eba82c3c2eb5ebb90a602e",
+  "exclusions": [],
+  "material_rules": [
+    "squawk:adding-required-field",
+    "squawk:ban-drop-column",
+    "squawk:require-concurrent-index-creation",
+    "squawk:require-timeout-settings"
+  ],
+  "profile": "sql-postgres",
+  "rules": {},
+  "settings": {
+    "squawk.toml": {
+      "assume_in_transaction": true,
+      "pg_version": "15.0"
+    }
+  },
+  "thresholds": {},
+  "tools": {
+    "squawk": "2.43.0"
+  },
+  "version": "0.1.0"
+}

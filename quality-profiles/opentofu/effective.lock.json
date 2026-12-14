@@ -1,0 +1,60 @@
+{
+  "checks": {
+    "format": {
+      "argv": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ],
+      "message": "tofu fmt would change this file",
+      "ok_exit": [
+        0,
+        3
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>.+\\.tf)$",
+      "rule": "format",
+      "tool": "tofu"
+    },
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/tflint.hcl",
+        "--format",
+        "json",
+        "--recursive"
+      ],
+      "ok_exit": [
+        0,
+        2
+      ],
+      "parser": "tflint-json",
+      "tool": "tflint"
+    }
+  },
+  "digest": "a11b2e09a730982d4d02b0e8be82d9429b38c1f4428579213e01e5a2d813b575",
+  "exclusions": [],
+  "material_rules": [
+    "tflint:terraform_required_providers",
+    "tflint:terraform_required_version",
+    "tflint:terraform_unused_declarations",
+    "tofu:format"
+  ],
+  "profile": "opentofu",
+  "rules": {},
+  "settings": {
+    "tflint.hcl": [
+      "plugin \"terraform\" {",
+      "enabled = true",
+      "preset  = \"all\"",
+      "}"
+    ]
+  },
+  "thresholds": {},
+  "tools": {
+    "tflint": "0.63.1",
+    "tofu": "1.11.5"
+  },
+  "version": "0.1.0"
+}

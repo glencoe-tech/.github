@@ -1,0 +1,57 @@
+{
+  "name": "typescript",
+  "version": "0.1.0",
+  "applies": ["*.ts", "*.tsx", "*.mts", "*.cts"],
+  "tools": {
+    "eslint": {"version": "9.39.5", "argv": ["{profile}/node_modules/.bin/eslint"], "version_argv": ["{profile}/node_modules/.bin/eslint", "--version"]},
+    "prettier": {"version": "3.10.2", "argv": ["{profile}/node_modules/.bin/prettier"], "version_argv": ["{profile}/node_modules/.bin/prettier", "--version"]},
+    "tsc": {"version": "5.9.3", "argv": ["{profile}/node_modules/.bin/tsc"], "version_argv": ["{profile}/node_modules/.bin/tsc", "--version"]}
+  },
+  "always_on_tools": ["tsc"],
+  "checks": [
+    {"id": "format", "tool": "prettier", "parser": "regex-lines", "rule": "format", "message": "prettier would change this file",
+     "pattern": "^\\[warn\\] (?P<path>(?!Code style issues).+)$",
+     "argv": ["--check", "--config", "{profile}/prettier.config.mjs", "--ignore-path", "{profile}/prettierignore", "--no-editorconfig", "."]},
+    {"id": "lint", "tool": "eslint", "parser": "eslint-json",
+     "argv": ["--config", "{profile}/eslint.config.mjs", "--no-inline-config", "--no-warn-ignored", "--format", "json", "."]},
+    {"id": "types", "tool": "tsc", "parser": "regex-lines",
+     "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$", "ok_exit": [0, 1, 2],
+     "argv": ["--noEmit", "--pretty", "false", "-p", ".", "--strict", "--noUncheckedIndexedAccess", "--noImplicitOverride",
+              "--noFallthroughCasesInSwitch", "--noImplicitReturns", "--exactOptionalPropertyTypes"]},
+    {"id": "suppressions", "parser": "scan", "rules": [
+      {"rule": "suppression-eslint-disable", "pattern": "eslint-disable|oxlint-disable|biome-ignore", "message": "a lint-disable directive has no effect on the gate and is itself a finding"},
+      {"rule": "suppression-ts-ignore", "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error", "message": "a type-suppression directive is a finding; relief is a dated exception"},
+      {"rule": "focused-test", "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(", "message": "a focused test silently skips every other test"}
+    ]}
+  ],
+  "effective": [
+    {"kind": "eslint-print-config", "tool": "eslint", "label": "ts", "cwd": "fixtures/pass/clean",
+     "argv": ["--config", "{profile}/eslint.config.mjs", "--print-config", "src/money.ts"]},
+    {"kind": "eslint-print-config", "tool": "eslint", "label": "tsx", "cwd": "fixtures/pass/clean",
+     "argv": ["--config", "{profile}/eslint.config.mjs", "--print-config", "src/Total.tsx"]},
+    {"kind": "eslint-print-config", "tool": "eslint", "label": "test", "cwd": "fixtures/pass/clean",
+     "argv": ["--config", "{profile}/eslint.config.mjs", "--print-config", "src/money.test.ts"]},
+    {"kind": "tsc-showconfig", "tool": "tsc", "argv": ["--showConfig", "-p", "{profile}/tsconfig.base.json"]},
+    {"kind": "json", "file": "package.json"},
+    {"kind": "text", "file": "prettierignore"}
+  ],
+  "exclusions": [
+    "eslint:@typescript-eslint/unbound-method in test files: matchers are passed unbound by design",
+    "build output and dependency directories: node_modules, dist, .next, .open-next, .wrangler, coverage"
+  ],
+  "thresholds": {"complexity_reported_above": 10, "complexity_ceiling": 20, "parameters_ceiling": 8, "nesting_ceiling": 5},
+  "material_rules": [
+    {"rule": "eslint:@typescript-eslint/no-floating-promises", "fixture": "floating-promise"},
+    {"rule": "eslint:@typescript-eslint/no-explicit-any", "fixture": "explicit-any"},
+    {"rule": "eslint:@typescript-eslint/no-unsafe-assignment", "fixture": "explicit-any"},
+    {"rule": "eslint:@typescript-eslint/no-unused-vars", "fixture": "unused-variable"},
+    {"rule": "eslint:simple-import-sort/imports", "fixture": "unsorted-imports"},
+    {"rule": "eslint:react-hooks/rules-of-hooks", "fixture": "conditional-hook"},
+    {"rule": "eslint:jsx-a11y/alt-text", "fixture": "image-without-alt"},
+    {"rule": "tsc:TS7006", "fixture": "implicit-any"},
+    {"rule": "tsc:TS2532", "fixture": "unchecked-index"},
+    {"rule": "prettier:format", "fixture": "unformatted"},
+    {"rule": "gecq:suppression-eslint-disable", "fixture": "suppressed"},
+    {"rule": "gecq:focused-test", "fixture": "focused-test"}
+  ]
+}

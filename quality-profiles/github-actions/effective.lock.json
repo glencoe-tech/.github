@@ -1,0 +1,78 @@
+{
+  "checks": {
+    "discarded-results": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a step that discards its failure cannot gate anything",
+          "pattern": "continue-on-error:\\s*true|\\|\\|\\s*true\\b",
+          "rule": "result-discarded"
+        },
+        {
+          "message": "a zizmor ignore directive is a finding; relief is a dated exception",
+          "pattern": "#\\s*zizmor:\\s*ignore",
+          "rule": "suppression-zizmor-ignore"
+        }
+      ]
+    },
+    "security": {
+      "argv": [
+        "--no-config",
+        "--no-online-audits",
+        "--persona",
+        "pedantic",
+        "--format",
+        "json",
+        "{files}"
+      ],
+      "ok_exit": [
+        0,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "parser": "zizmor-json",
+      "tool": "zizmor"
+    },
+    "syntax": {
+      "argv": [
+        "-config-file",
+        "{profile}/actionlint.yaml",
+        "-format",
+        "{{json .}}",
+        "{files}"
+      ],
+      "parser": "actionlint-json",
+      "tool": "actionlint"
+    }
+  },
+  "digest": "95a310c5a5506134a827101c9d417c8501a005e684f815d86d00622b3e10cc78",
+  "exclusions": [],
+  "material_rules": [
+    "actionlint:expression",
+    "gecq:result-discarded",
+    "zizmor:dangerous-triggers",
+    "zizmor:excessive-permissions",
+    "zizmor:unpinned-uses"
+  ],
+  "profile": "github-actions",
+  "rules": {},
+  "settings": {
+    "actionlint.yaml": [
+      "self-hosted-runner:",
+      "labels:",
+      "- forge-ci-k8s",
+      "- forge-ci-container",
+      "- forge-ci-docker",
+      "- forge-ci-build"
+    ]
+  },
+  "thresholds": {},
+  "tools": {
+    "actionlint": "1.7.12",
+    "zizmor": "1.33.1"
+  },
+  "version": "0.1.0"
+}

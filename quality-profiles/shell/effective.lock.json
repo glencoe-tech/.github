@@ -1,0 +1,61 @@
+{
+  "checks": {
+    "format": {
+      "argv": [
+        "-l",
+        "-i",
+        "2",
+        "-ci",
+        "-bn",
+        "{files}"
+      ],
+      "message": "shfmt would change this file",
+      "ok_exit": [
+        0,
+        1
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>.+\\.(?:sh|bash))$",
+      "rule": "format",
+      "tool": "shfmt"
+    },
+    "lint": {
+      "argv": [
+        "--norc",
+        "--format=json1",
+        "--severity=style",
+        "--external-sources",
+        "{files}"
+      ],
+      "parser": "shellcheck-json",
+      "tool": "shellcheck"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a shellcheck disable directive is a finding; relief is a dated exception",
+          "pattern": "#\\s*shellcheck\\s+disable=",
+          "rule": "suppression-shellcheck-disable"
+        }
+      ]
+    }
+  },
+  "digest": "eb6ff53ad7dfcaeec6d673b0341e5678906a87c83ba224dae9dc3e498df0ac12",
+  "exclusions": [],
+  "material_rules": [
+    "gecq:suppression-shellcheck-disable",
+    "shellcheck:SC2045",
+    "shellcheck:SC2086",
+    "shfmt:format"
+  ],
+  "profile": "shell",
+  "rules": {},
+  "settings": {},
+  "thresholds": {},
+  "tools": {
+    "shellcheck": "0.11.0",
+    "shfmt": "3.13.1"
+  },
+  "version": "0.1.0"
+}

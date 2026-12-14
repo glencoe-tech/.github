@@ -1,0 +1,36 @@
+{
+  "name": "go",
+  "version": "0.1.0",
+  "applies": ["*.go"],
+  "tools": {
+    "golangci-lint": {"version": "2.12.2", "argv": ["golangci-lint"], "version_argv": ["golangci-lint", "version"]},
+    "gofmt": {"version": "go1.26", "argv": ["gofmt"], "version_argv": ["go", "version"]}
+  },
+  "always_on_tools": [],
+  "checks": [
+    {"id": "format", "tool": "gofmt", "parser": "regex-lines", "rule": "format", "message": "gofmt would change this file",
+     "pattern": "^(?P<path>.+\\.go)$", "ok_exit": [0], "argv": ["-l", "."]},
+    {"id": "lint", "tool": "golangci-lint", "parser": "golangci-json",
+     "argv": ["run", "--config", "{profile}/golangci.json", "--output.json.path", "stdout", "--output.text.path", "/dev/null", "./..."]},
+    {"id": "suppressions", "parser": "scan", "files": ["*.go"], "rules": [
+      {"rule": "suppression-nolint", "pattern": "//\\s*nolint\\b", "message": "a nolint directive is a finding; relief is a dated exception"}
+    ]}
+  ],
+  "effective": [
+    {"kind": "golangci-linters", "tool": "golangci-lint", "argv": ["linters", "--config", "{profile}/golangci.json", "--json"]},
+    {"kind": "json", "file": "golangci.json"}
+  ],
+  "exclusions": [
+    "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose",
+    "generated code (strict detection by the standard generated-file header)"
+  ],
+  "thresholds": {"complexity_ceiling": 20},
+  "material_rules": [
+    {"rule": "golangci-lint:errcheck", "fixture": "unchecked-error"},
+    {"rule": "golangci-lint:errorlint", "fixture": "error-comparison"},
+    {"rule": "golangci-lint:gosec", "fixture": "command-injection"},
+    {"rule": "golangci-lint:noctx", "fixture": "no-context"},
+    {"rule": "gofmt:format", "fixture": "unformatted"},
+    {"rule": "gecq:suppression-nolint", "fixture": "suppressed"}
+  ]
+}
