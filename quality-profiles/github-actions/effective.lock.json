@@ -1,4 +1,8 @@
 {
+  "applies": [
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml"
+  ],
   "checks": {
     "discarded-results": {
       "parser": "scan",
@@ -40,6 +44,10 @@
       "argv": [
         "-config-file",
         "{profile}/actionlint.yaml",
+        "-shellcheck",
+        "shellcheck",
+        "-pyflakes",
+        "",
         "-format",
         "{{json .}}",
         "{files}"
@@ -48,15 +56,23 @@
       "tool": "actionlint"
     }
   },
-  "digest": "95a310c5a5506134a827101c9d417c8501a005e684f815d86d00622b3e10cc78",
-  "exclusions": [],
+  "configuration": {
+    "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
+    "profile.json": "21f60be47d42daece4ebbb54ece781b3ed304a4e414cbe5c10af34550fe12fd0"
+  },
+  "digest": "705a73327691f30d14f45a327a279335792bee016c75c478fac4c7322894abdf",
+  "exclusions": [
+    "actionlint's pyflakes integration is switched off explicitly: Python in run steps is not linted by this profile"
+  ],
   "material_rules": [
     "actionlint:expression",
+    "actionlint:shellcheck",
     "gecq:result-discarded",
     "zizmor:dangerous-triggers",
     "zizmor:excessive-permissions",
     "zizmor:unpinned-uses"
   ],
+  "overlays": [],
   "profile": "github-actions",
   "rules": {},
   "settings": {
@@ -70,8 +86,38 @@
     ]
   },
   "thresholds": {},
+  "tool_commands": {
+    "actionlint": {
+      "argv": [
+        "actionlint"
+      ],
+      "version_argv": [
+        "actionlint",
+        "-version"
+      ]
+    },
+    "shellcheck": {
+      "argv": [
+        "shellcheck"
+      ],
+      "version_argv": [
+        "shellcheck",
+        "--version"
+      ]
+    },
+    "zizmor": {
+      "argv": [
+        "zizmor"
+      ],
+      "version_argv": [
+        "zizmor",
+        "--version"
+      ]
+    }
+  },
   "tools": {
     "actionlint": "1.7.12",
+    "shellcheck": "0.11.0",
     "zizmor": "1.33.1"
   },
   "version": "0.1.0"

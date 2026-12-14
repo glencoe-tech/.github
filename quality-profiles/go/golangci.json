@@ -2,14 +2,43 @@
   "version": "2",
   "linters": {
     "default": "standard",
-    "enable": ["bodyclose", "contextcheck", "errorlint", "exhaustive", "gocyclo", "gosec", "misspell", "noctx", "nolintlint", "predeclared", "revive", "unconvert", "usestdlibvars"],
+    "enable": [
+      "bodyclose",
+      "contextcheck",
+      "errorlint",
+      "exhaustive",
+      "gocyclo",
+      "gosec",
+      "misspell",
+      "noctx",
+      "nolintlint",
+      "predeclared",
+      "revive",
+      "unconvert",
+      "usestdlibvars"
+    ],
     "settings": {
-      "gocyclo": {"min-complexity": 20},
-      "nolintlint": {"require-explanation": true, "require-specific": true}
+      "gocyclo": {
+        "min-complexity": 20
+      },
+      "nolintlint": {
+        "require-explanation": true,
+        "require-specific": true
+      }
     },
     "exclusions": {
       "generated": "strict",
-      "rules": [{"path": "_test\\.go", "linters": ["gosec"]}]
+      "rules": [
+        {
+          "path": "_test\\.go",
+          "linters": [
+            "gosec"
+          ]
+        }
+      ]
     }
+  },
+  "run": {
+    "relative-path-mode": "wd"
   }
 }

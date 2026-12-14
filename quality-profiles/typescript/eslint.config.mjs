@@ -1,44 +1,36 @@
-// GECQ-001 typescript profile. The gate passes this file with --config and --no-inline-config, so a
-// repository's own ESLint configuration and its eslint-disable comments have no effect.
+// GECQ-001 typescript profile (TypeScript, JavaScript, React, Next.js, Astro). The gate passes this
+// file with --config and --no-inline-config, so a repository's own ESLint configuration and its
+// eslint-disable comments have no effect.
 import js from "@eslint/js";
+import nextPlugin from "@next/eslint-plugin-next";
+import astro from "eslint-plugin-astro";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import reactHooks from "eslint-plugin-react-hooks";
 import simpleImportSort from "eslint-plugin-simple-import-sort";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-const TESTS = ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test/**", "**/tests/**", "**/e2e/**"];
+const TS = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"];
+const JS = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
+const TESTS = ["**/*.test.*", "**/*.spec.*", "**/test/**", "**/tests/**", "**/e2e/**"];
 
-export default tseslint.config(
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/.open-next/**", "**/.wrangler/**", "**/coverage/**"] },
+const config = [
+  { ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/.open-next/**", "**/.wrangler/**", "**/.astro/**", "**/coverage/**"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
   {
-    files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
-    languageOptions: {
-      parserOptions: { projectService: true },
-      globals: { ...globals.browser, ...globals.node },
-    },
+    files: [...TS, ...JS],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
     linterOptions: { reportUnusedDisableDirectives: "error" },
     plugins: { "simple-import-sort": simpleImportSort },
     rules: {
       // Imports: grouped and ordered mechanically, never by hand.
       "simple-import-sort/imports": "error",
       "simple-import-sort/exports": "error",
-      "@typescript-eslint/consistent-type-imports": "error",
-      // Naming.
-      "@typescript-eslint/naming-convention": [
-        "error",
-        { selector: "typeLike", format: ["PascalCase"] },
-        { selector: "variable", format: ["camelCase", "UPPER_CASE", "PascalCase"], leadingUnderscore: "allow" },
-        { selector: "function", format: ["camelCase", "PascalCase"] },
-      ],
       // Correctness.
       eqeqeq: ["error", "always"],
       "no-console": ["error", { allow: ["warn", "error"] }],
-      "@typescript-eslint/switch-exhaustiveness-check": "error",
-      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       // Ceilings, set well above the level at which review should already be asking questions.
       complexity: ["error", 20],
       "max-depth": ["error", 5],
@@ -46,7 +38,36 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.tsx"],
+    files: TS,
+    // Tool configuration files usually sit outside the project's `include`; they are linted with the
+    // default project instead of failing the run.
+    languageOptions: {
+      parserOptions: {
+        projectService: { allowDefaultProject: ["*.config.ts", "*.config.mts", "*.config.cts"] },
+        // The project is the repository being checked (the working directory), not this profile.
+        tsconfigRootDir: process.cwd(),
+      },
+    },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": "error",
+      "@typescript-eslint/naming-convention": [
+        "error",
+        { selector: "typeLike", format: ["PascalCase"] },
+        { selector: "variable", format: ["camelCase", "UPPER_CASE", "PascalCase"], leadingUnderscore: "allow" },
+        { selector: "function", format: ["camelCase", "PascalCase"] },
+      ],
+      "@typescript-eslint/switch-exhaustiveness-check": "error",
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+  // JavaScript has no type information: the type-aware rules are switched off for it, the rest stay.
+  { files: JS, ...tseslint.configs.disableTypeChecked },
+  {
+    files: JS,
+    rules: { "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }] },
+  },
+  {
+    files: ["**/*.tsx", "**/*.jsx"],
     plugins: { "react-hooks": reactHooks, "jsx-a11y": jsxA11y },
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
     rules: {
@@ -55,11 +76,29 @@ export default tseslint.config(
       ...jsxA11y.flatConfigs.recommended.rules,
     },
   },
+  // Astro components.
+  ...astro.configs.recommended,
+  { files: ["**/*.astro", "**/*.astro/*.ts", "**/*.astro/*.js"], ...tseslint.configs.disableTypeChecked },
   {
     files: TESTS,
     rules: {
-      // A test asserts on values the type checker cannot follow; unbound methods are how matchers are passed.
+      // Matchers are passed unbound by design.
       "@typescript-eslint/unbound-method": "off",
     },
   },
-);
+];
+
+// Next.js rules apply only where the tree holds a next.config file. The profile runner sets this
+// from the files it finds; a repository cannot switch it.
+if (process.env.GECQ_NEXT === "1") {
+  config.push({
+    files: ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"],
+    plugins: { "@next/next": nextPlugin },
+    rules: {
+      ...nextPlugin.configs["core-web-vitals"].rules,
+      "@next/next/no-img-element": "error",
+    },
+  });
+}
+
+export default config;

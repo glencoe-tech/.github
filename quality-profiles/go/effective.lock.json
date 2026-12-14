@@ -1,4 +1,7 @@
 {
+  "applies": [
+    "*.go"
+  ],
   "checks": {
     "format": {
       "argv": [
@@ -25,6 +28,9 @@
         "/dev/null",
         "./..."
       ],
+      "fresh_cache_env": [
+        "GOLANGCI_LINT_CACHE"
+      ],
       "parser": "golangci-json",
       "tool": "golangci-lint"
     },
@@ -42,7 +48,11 @@
       ]
     }
   },
-  "digest": "15180650927ea92146654c7df08926cd8ddb87d32efe193edbb855e2142bcc15",
+  "configuration": {
+    "golangci.json": "ae5fec3917c26cef837fdfd2abd823cb58e8467d796d89436a928a89d4aa09ee",
+    "profile.json": "4c94c81aa38ac458ddcbdea2645e2a2b7800cfbcd7ad034454705990f7d9b911"
+  },
+  "digest": "f0518977113cbda6d678e2dbf950f78e6c3c355170c36f5db74296ef4199445a",
   "exclusions": [
     "generated code (strict detection by the standard generated-file header)",
     "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
@@ -55,6 +65,7 @@
     "golangci-lint:gosec",
     "golangci-lint:noctx"
   ],
+  "overlays": [],
   "profile": "go",
   "rules": {
     "golangci-lint:bodyclose": {
@@ -152,14 +163,37 @@
           }
         }
       },
+      "run": {
+        "relative-path-mode": "wd"
+      },
       "version": "2"
     }
   },
   "thresholds": {
     "complexity_ceiling": 20
   },
+  "tool_commands": {
+    "gofmt": {
+      "argv": [
+        "gofmt"
+      ],
+      "version_argv": [
+        "go",
+        "version"
+      ]
+    },
+    "golangci-lint": {
+      "argv": [
+        "golangci-lint"
+      ],
+      "version_argv": [
+        "golangci-lint",
+        "version"
+      ]
+    }
+  },
   "tools": {
-    "gofmt": "go1.26",
+    "gofmt": "go1.26.5",
     "golangci-lint": "2.12.2"
   },
   "version": "0.1.0"

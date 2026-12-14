@@ -1,4 +1,8 @@
 {
+  "applies": [
+    "*.sh",
+    "*.bash"
+  ],
   "checks": {
     "format": {
       "argv": [
@@ -41,7 +45,10 @@
       ]
     }
   },
-  "digest": "eb6ff53ad7dfcaeec6d673b0341e5678906a87c83ba224dae9dc3e498df0ac12",
+  "configuration": {
+    "profile.json": "5df2b579d740fc034fa69333f33b7d50c04150f8bd1aaaf7209e3134fc2c6a47"
+  },
+  "digest": "d5ae6fdcd318e272b2ef96cc6d7effc2d4251fd8d93b97ad76aae290cfc84e98",
   "exclusions": [],
   "material_rules": [
     "gecq:suppression-shellcheck-disable",
@@ -49,10 +56,31 @@
     "shellcheck:SC2086",
     "shfmt:format"
   ],
+  "overlays": [],
   "profile": "shell",
   "rules": {},
   "settings": {},
   "thresholds": {},
+  "tool_commands": {
+    "shellcheck": {
+      "argv": [
+        "shellcheck"
+      ],
+      "version_argv": [
+        "shellcheck",
+        "--version"
+      ]
+    },
+    "shfmt": {
+      "argv": [
+        "shfmt"
+      ],
+      "version_argv": [
+        "shfmt",
+        "--version"
+      ]
+    }
+  },
   "tools": {
     "shellcheck": "0.11.0",
     "shfmt": "3.13.1"

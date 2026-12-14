@@ -1,6 +1,8 @@
 # GECQ-001 python profile. Passed with --config, which makes ruff use this file alone: a repository's
 # own pyproject.toml or ruff.toml is not read.
 line-length = 100
+# Files are passed explicitly; a repository's .gitignore must not be able to hide one from the linter.
+respect-gitignore = false
 
 [lint]
 select = [

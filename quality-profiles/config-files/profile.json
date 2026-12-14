@@ -1,0 +1,82 @@
+{
+  "name": "config-files",
+  "version": "0.1.0",
+  "applies": [
+    "*.json",
+    "*.jsonc",
+    "*.yaml",
+    "*.yml"
+  ],
+  "tools": {
+    "prettier": {
+      "version": "3.10.2",
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "prettier"
+  ],
+  "checks": [
+    {
+      "id": "syntax-and-format",
+      "tool": "prettier",
+      "parser": "regex-lines",
+      "rule": "format",
+      "message": "prettier would change this file",
+      "pattern": "^\\[(?:warn|error)\\] (?P<path>(?!Code style issues)[^:\\n]+?)(?:: (?P<rule>SyntaxError)(?P<message>.*))?$",
+      "ok_exit": [
+        0,
+        1,
+        2
+      ],
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/prettierignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "**/*.{json,jsonc,yaml,yml}"
+      ],
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "text",
+      "file": "prettierignore"
+    }
+  ],
+  "exclusions": [
+    "lock files and build output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, dist, .next, .open-next, .wrangler, coverage, .terraform"
+  ],
+  "thresholds": {},
+  "material_rules": [
+    {
+      "rule": "prettier:SyntaxError",
+      "fixture": "invalid-json"
+    },
+    {
+      "rule": "prettier:SyntaxError",
+      "fixture": "invalid-yaml"
+    },
+    {
+      "rule": "prettier:format",
+      "fixture": "unformatted"
+    }
+  ]
+}

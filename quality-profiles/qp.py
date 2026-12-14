@@ -8,6 +8,7 @@
     python3 -I quality-profiles/qp.py classify  OLD.lock.json NEW.lock.json
     python3 -I quality-profiles/qp.py inventory DIR -o INVENTORY.json
     python3 -I quality-profiles/qp.py ratchet   DIR --inventory INVENTORY.json [--exceptions FILE]
+    python3 -I quality-profiles/qp.py qualify   [-o RECORD.json]     release qualification: nothing may be missing or skipped
 
 A profile is a directory holding `profile.json`, the tool configuration, `effective.lock.json` and
 fixtures. Every tool is an established one, run with the profile's configuration and never the
@@ -25,11 +26,14 @@ import datetime as dt
 from fnmatch import fnmatch
 import hashlib
 import json
+import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -53,6 +57,7 @@ def load_profile(name: str, root: Path = ROOT) -> dict[str, Any]:
         raise QualityError(f"no such profile: {name}")
     profile = json.loads(path.read_text(encoding="utf-8"))
     profile["dir"] = str(root / name)
+    profile["root"] = str(root)
     return profile
 
 
@@ -85,8 +90,19 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
         if arg == "{files}":
             out.extend(files)
         else:
-            out.append(arg.replace("{profile}", profile["dir"]))
+            out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
     return out
+
+
+def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, str]:
+    """Environment for the tools: the process environment plus each overlay whose files are present.
+    An overlay turns on framework rules (for example Next.js) only where that framework is used; the
+    profile decides from the tree, never from a setting in the repository."""
+    env = dict(os.environ)
+    for overlay in profile.get("overlays") or []:
+        if any(fnmatch(path, pattern) for path in files for pattern in overlay["when"]):
+            env.update(overlay["env"])
+    return env
 
 
 def tool_version(profile: Mapping[str, Any], tool: str) -> str:
@@ -97,8 +113,12 @@ def tool_version(profile: Mapping[str, Any], tool: str) -> str:
         raise QualityError(f"{profile['name']}: tool {tool!r} is not installed ({argv[0]})")
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
     reported = (done.stdout + done.stderr).strip()
-    if spec["version"] not in reported:
-        raise QualityError(f"{profile['name']}: {tool} must be {spec['version']}, found: {reported.splitlines()[0] if reported else 'nothing'}")
+    first = reported.splitlines()[0] if reported else "nothing"
+    if done.returncode != 0:
+        raise QualityError(f"{profile['name']}: {tool}: the version command exited {done.returncode}: {first}")
+    # The pinned version as a whole token: 0.11.0 must not be satisfied by 0.11.00 or 10.11.0.
+    if not re.search(rf"(?<![0-9.]){re.escape(spec['version'])}(?![0-9A-Za-z]|\.[0-9])", reported):
+        raise QualityError(f"{profile['name']}: {tool} must be {spec['version']}, found: {first}")
     return spec["version"]
 
 
@@ -109,7 +129,8 @@ def _selected(check: Mapping[str, Any], files: Sequence[str]) -> list[str]:
     return [path for path in files if any(fnmatch(path, pattern) for pattern in patterns)]
 
 
-def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
+def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+              env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     selected = _selected(check, files)
     if check.get("files") and not selected:
         return []
@@ -117,7 +138,11 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         return _scan(check, directory, selected)
     tool_version(profile, check["tool"])
     argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
-    done = subprocess.run(argv, cwd=directory, capture_output=True, text=True, check=False)
+    # A tool that caches results by content can answer with what it found in another directory.
+    # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
+    with tempfile.TemporaryDirectory(prefix="qp-cache-") as cache:
+        run_env = {**(env if env is not None else os.environ), **{name: cache for name in check.get("fresh_cache_env", [])}}
+        done = subprocess.run(argv, cwd=directory, capture_output=True, text=True, check=False, env=run_env)
     if done.returncode not in check.get("ok_exit", [0, 1]):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[:400]}")
@@ -130,6 +155,9 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
                            f"was read: {(done.stderr or done.stdout).strip()[:300]}")
     for item in found:
         item["path"] = _relative(item["path"], directory)
+        if item["path"].startswith("../") or Path(item["path"]).is_absolute():
+            raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} reported a file outside the directory "
+                               f"being checked: {item['path']}")
         item["rule"] = f"{check['tool']}:{item['rule']}"
         item["check"] = check["id"]
     return found
@@ -145,18 +173,29 @@ def _relative(path: str, directory: Path) -> str:
     return candidate.as_posix().removeprefix("./")
 
 
+def _json(text: str, kind: type, what: str) -> Any:
+    """Parse a tool's JSON report and insist on its shape. Empty output, the wrong top-level type or
+    trailing garbage is an unreadable report, never an empty one."""
+    if not text.strip():
+        raise ValueError(f"{what} produced no report")
+    value = json.loads(text)
+    if not isinstance(value, kind):
+        raise ValueError(f"{what} report is a {type(value).__name__}, expected a {kind.__name__}")
+    return value
+
+
 def _finding(rule: str, path: str, line: int, end: int | None, message: str) -> dict[str, Any]:
     return {"rule": str(rule), "path": path, "line": int(line), "end_line": int(end or line), "message": message.strip()}
 
 
 def _ruff_json(done, _check):
     return [_finding(i["code"] or "syntax-error", i["filename"], i["location"]["row"], i["end_location"]["row"], i["message"])
-            for i in json.loads(done.stdout or "[]")]
+            for i in _json(done.stdout, list, "ruff")]
 
 
 def _eslint_json(done, _check):
     out = []
-    for item in json.loads(done.stdout or "[]"):
+    for item in _json(done.stdout, list, "eslint"):
         for message in item["messages"]:
             out.append(_finding(message.get("ruleId") or "fatal", item["filePath"], message.get("line") or 1,
                                 message.get("endLine"), message["message"]))
@@ -165,18 +204,25 @@ def _eslint_json(done, _check):
 
 def _shellcheck_json(done, _check):
     return [_finding(f"SC{i['code']}", i["file"], i["line"], i["endLine"], i["message"])
-            for i in json.loads(done.stdout or "{}").get("comments", [])]
+            for i in _json(done.stdout, dict, "shellcheck")["comments"]]
 
 
 def _golangci_json(done, _check):
     # golangci-lint prints its JSON report first and may print a text summary after it.
-    report, _ = json.JSONDecoder().raw_decode(done.stdout.lstrip() or "{}")
-    issues = report.get("Issues") or []
+    text = done.stdout.lstrip()
+    if not text:
+        raise ValueError("golangci-lint produced no report")
+    report, _ = json.JSONDecoder().raw_decode(text)
+    if not isinstance(report, dict) or "Issues" not in report or "Report" not in report:
+        raise ValueError("golangci-lint report has no Issues and Report sections")
+    issues = report["Issues"] or []
     return [_finding(i["FromLinter"], i["Pos"]["Filename"], i["Pos"]["Line"], None, i["Text"]) for i in issues]
 
 
 def _tflint_json(done, _check):
-    data = json.loads(done.stdout or "{}")
+    data = _json(done.stdout, dict, "tflint")
+    if "issues" not in data:
+        raise ValueError("tflint report has no issues section")
     if data.get("errors"):
         raise ValueError(data["errors"][0].get("message", "tflint error"))
     return [_finding(i["rule"]["name"], i["range"]["filename"], i["range"]["start"]["line"], i["range"]["end"]["line"], i["message"])
@@ -185,16 +231,16 @@ def _tflint_json(done, _check):
 
 def _squawk_json(done, _check):
     return [_finding(i["rule_name"], i["file"], int(i["line"]) + 1, int(i.get("line_end", i["line"])) + 1, i["message"])
-            for i in json.loads(done.stdout or "[]")]
+            for i in _json(done.stdout, list, "squawk")]
 
 
 def _actionlint_json(done, _check):
-    return [_finding(i["kind"], i["filepath"], i["line"], None, i["message"]) for i in json.loads(done.stdout or "[]")]
+    return [_finding(i["kind"], i["filepath"], i["line"], None, i["message"]) for i in _json(done.stdout, list, "actionlint")]
 
 
 def _zizmor_json(done, _check):
     out = []
-    for item in json.loads(done.stdout or "[]"):
+    for item in _json(done.stdout, list, "zizmor"):
         location = next((loc for loc in item["locations"] if loc.get("symbolic", {}).get("kind") == "Primary"), item["locations"][0])
         path = location["symbolic"]["key"]["Local"]["verbatim_path"] if "Local" in location["symbolic"]["key"] else "?"
         start = location["concrete"]["location"]["start_point"]["row"] + 1
@@ -203,15 +249,37 @@ def _zizmor_json(done, _check):
     return out
 
 
+def _stylelint_json(done, _check):
+    out = []
+    for item in _json(done.stdout if done.stdout.strip() else done.stderr, list, "stylelint"):
+        if item.get("parseErrors"):
+            raise ValueError(f"{item.get('source')}: {item['parseErrors'][0].get('text', 'parse error')}")
+        for warning in item.get("warnings", []):
+            out.append(_finding(warning["rule"], item["source"], warning.get("line") or 1, warning.get("endLine"), warning["text"]))
+    return out
+
+
+def _hadolint_json(done, _check):
+    return [_finding(i["code"], i["file"], i["line"], None, i["message"]) for i in _json(done.stdout, list, "hadolint")]
+
+
 def _regex_lines(done, check):
+    """One finding per matching line. Every other non-empty line must be one the check declares as
+    harmless (`quiet`); an unexpected line is an unreadable report, so a crash cannot pass as clean."""
     pattern = re.compile(check["pattern"])
+    quiet = [re.compile(item) for item in check.get("quiet", [])]
     out = []
     for line in (done.stdout + "\n" + done.stderr).splitlines():
-        match = pattern.match(line.strip())
+        text = line.strip()
+        if not text or line[:1] in (" ", "\t"):  # blank, or the indented continuation of the line above
+            continue
+        match = pattern.match(text)
         if match:
             groups = match.groupdict()
             out.append(_finding(groups.get("rule") or check["rule"], groups["path"], int(groups.get("line") or 1), None,
-                                groups.get("message") or check.get("message", line.strip())))
+                                groups.get("message") or check.get("message", text)))
+        elif not any(item.search(text) for item in quiet):
+            raise ValueError(f"unexpected output: {text[:160]}")
     return out
 
 
@@ -235,6 +303,7 @@ PARSERS = {
     "ruff-json": _ruff_json, "eslint-json": _eslint_json, "shellcheck-json": _shellcheck_json,
     "golangci-json": _golangci_json, "tflint-json": _tflint_json, "squawk-json": _squawk_json,
     "actionlint-json": _actionlint_json, "zizmor-json": _zizmor_json, "regex-lines": _regex_lines,
+    "stylelint-json": _stylelint_json, "hadolint-json": _hadolint_json,
 }
 
 
@@ -245,8 +314,9 @@ def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[s
     if not listed:
         raise QualityError(f"{name}: no file in {directory} matches the profile; a check over nothing is not a pass")
     findings: list[dict[str, Any]] = []
+    env = overlay_env(profile, files if files is not None else listed)
     for check in profile["checks"]:
-        findings.extend(run_check(profile, check, directory, listed))
+        findings.extend(run_check(profile, check, directory, listed, env))
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))
 
 
@@ -274,7 +344,8 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
             settings[source["file"]] = {"toml": tomllib.loads, "json": json.loads, "ini": _ini, "text": _normal_text}[kind](text)
             continue
         argv = _expand(profile["tools"][source["tool"]]["argv"] + source["argv"], profile)
-        done = subprocess.run(argv, cwd=base / source.get("cwd", "."), capture_output=True, text=True, check=False)
+        done = subprocess.run(argv, cwd=base / source.get("cwd", "."), capture_output=True, text=True, check=False,
+                              env={**os.environ, **(source.get("env") or {})})
         if done.returncode != 0:
             raise QualityError(f"{profile['name']}: {' '.join(argv[:3])} exited {done.returncode}: {done.stderr.strip()[:300]}")
         tool = source["tool"]
@@ -316,6 +387,14 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "profile": profile["name"],
         "version": profile["version"],
         "tools": {tool: spec["version"] for tool, spec in sorted(profile["tools"].items())},
+        # How each tool is found and started is part of what is enforced.
+        "tool_commands": {tool: {"argv": spec["argv"], "version_argv": spec["version_argv"]}
+                          for tool, spec in sorted(profile["tools"].items())},
+        "applies": list(profile.get("applies", [])),
+        # Every file of the profile except its fixtures and this lock, by content hash. The rule list
+        # above is sampled per file class; this is what makes any other change to the configuration
+        # (an override for one directory, a formatter option) show up as a difference.
+        "configuration": configuration_digests(base),
         "rules": dict(sorted(rules.items())),
         "settings": settings,
         # How each tool is invoked is part of what is enforced: a dropped flag weakens a check as
@@ -324,9 +403,21 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "exclusions": sorted(profile.get("exclusions", [])),
         "material_rules": material,
         "thresholds": profile.get("thresholds", {}),
+        "overlays": profile.get("overlays", []),
     }
     lock["digest"] = digest(lock)
     return lock
+
+
+def configuration_digests(base: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for path in sorted(base.rglob("*")):
+        relative = path.relative_to(base).as_posix()
+        if (not path.is_file() or path.is_symlink() or relative.split("/")[0] in ("fixtures", "__pycache__", "node_modules")
+                or relative == "effective.lock.json"):
+            continue
+        out[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
 
 
 def _rule_is_builtin(profile: Mapping[str, Any], rule: str) -> bool:
@@ -397,6 +488,16 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     for key in sorted(set(old.get("thresholds", {})) | set(new.get("thresholds", {}))):
         if old.get("thresholds", {}).get(key) != new.get("thresholds", {}).get(key):
             add("review", f"threshold changed: {key}")
+    if old.get("overlays", []) != new.get("overlays", []):
+        add("review", "overlays changed")
+    if old.get("applies", []) != new.get("applies", []):
+        add("review", "applies changed: which files the profile covers")
+    if old.get("tool_commands", {}) != new.get("tool_commands", {}):
+        add("review", "tool command changed: how a tool is found or started")
+    before, after = old.get("configuration", {}), new.get("configuration", {})
+    for path in sorted(set(before) | set(after)):
+        if before.get(path) != after.get(path):
+            add("review", f"configuration file changed: {path}")
     for tool in sorted(set(old.get("tools", {})) | set(new.get("tools", {}))):
         if old.get("tools", {}).get(tool) != new.get("tools", {}).get(tool):
             add("tool", f"tool version: {tool} {old.get('tools', {}).get(tool)} -> {new.get('tools', {}).get(tool)}")
@@ -450,36 +551,99 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
     return failures
 
 
+# --------------------------------------------------------------------------- release qualification
+def qualify(root: Path = ROOT) -> dict[str, Any]:
+    """The mandatory conformance run. Every tool must be present at its pinned version, every profile
+    must pass its self-test, and the whole test suite must run with the real tools and skip nothing.
+    A run in which a tool was missing or a test was skipped is a failure, never a qualification."""
+    record: dict[str, Any] = {
+        "kind": "gecq-profile-qualification",
+        "date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "platform": f"{platform.system()} {platform.machine()} {platform.release()}",
+        "python": platform.python_version(),
+        "profiles": {},
+    }
+    ok = True
+    for name in profile_names(root):
+        profile = load_profile(name, root)
+        entry: dict[str, Any] = {"version": profile["version"], "tools": {}, "material_rules": len(profile.get("material_rules", []))}
+        try:
+            for tool in profile["tools"]:
+                entry["tools"][tool] = tool_version(profile, tool)
+            entry["lock_digest"] = read_lock(profile)["digest"]
+            entry["selftest_failures"] = selftest(name, root)
+        except QualityError as error:
+            entry["error"] = str(error)
+        entry["result"] = "PASS" if not entry.get("error") and not entry.get("selftest_failures") else "FAIL"
+        ok = ok and entry["result"] == "PASS"
+        record["profiles"][name] = entry
+    done = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", str(root / "tests")],
+                          capture_output=True, text=True, check=False, env={**os.environ, "QP_LIVE": "1", "QP_REQUIRE_LIVE": "1"})
+    tail = done.stderr.strip().splitlines()[-4:]
+    ran = re.search(r"Ran (\d+) tests?", done.stderr)
+    skipped = re.search(r"skipped=(\d+)", done.stderr)
+    record["tests"] = {"ran": int(ran.group(1)) if ran else 0, "skipped": int(skipped.group(1)) if skipped else 0,
+                       "exit": done.returncode, "summary": tail[-1] if tail else ""}
+    if done.returncode != 0 or record["tests"]["skipped"] or not record["tests"]["ran"]:
+        ok = False
+    record["result"] = "QUALIFIED" if ok else "NOT QUALIFIED"
+    return record
+
+
 # --------------------------------------------------------------------------- finding-level ratchet
-# One non-blank line either side. More context catches more relocated duplicates but makes an edit to
-# a neighbouring statement turn an untouched finding into a "new" one; one line was the smallest
-# value that still tells apart identical statements in different functions. To be measured in the canary.
-CONTEXT_LINES = 1
-
-
 def _normal(line: str) -> str:
     return " ".join(line.split())
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _ancestors(lines: Sequence[str], start: int) -> list[str]:
+    """The headers of the blocks that enclose line `start` (1-based), outermost first: each earlier
+    line indented less than everything found so far. For `return x` inside `def second():` inside
+    `class Store:` this is the class line and the def line. It places a finding in its function or
+    block without depending on line numbers or on the statements next to it."""
+    found: list[str] = []
+    limit = _indent(lines[start - 1]) if 0 < start <= len(lines) else 0
+    for line in reversed(lines[: start - 1]):
+        if not line.strip():
+            continue
+        depth = _indent(line)
+        if depth < limit:
+            found.append(_normal(line))
+            limit = depth
+            if depth == 0:
+                break
+    return list(reversed(found))
+
+
 def fingerprints(findings: Sequence[Mapping[str, Any]], directory: Path) -> list[dict[str, Any]]:
-    """A stable identity for each finding: its rule, file, the flagged text and the lines around it.
-    Line numbers are not part of it, so an edit elsewhere in the file leaves it unchanged. Identical
-    findings in identical surroundings are told apart by their order."""
+    """A stable identity for each finding: its rule, its file, the flagged text and the chain of
+    blocks that enclose it. Line numbers and neighbouring statements are not part of it, so editing
+    elsewhere in the file, or the line next door, leaves it unchanged; the same statement in another
+    function is a different finding. Identical findings in the same block are told apart by order.
+
+    Limits, stated: renaming the file or the enclosing function makes its findings new; and replacing
+    one statement with an identical one in the same block cannot be seen (it is the same code).
+
+    A finding whose file cannot be read is an error, never a fingerprint of nothing."""
     cache: dict[str, list[str]] = {}
     seen: dict[str, int] = {}
     out = []
     for finding in sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"])):
         if finding["path"] not in cache:
+            source = directory / finding["path"]
             try:
-                cache[finding["path"]] = (directory / finding["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
-                cache[finding["path"]] = []
+                cache[finding["path"]] = source.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError as error:
+                raise QualityError(f"{finding['rule']}: cannot read {finding['path']} to identify the finding ({error.strerror})") from error
         lines = cache[finding["path"]]
         start, end = max(finding["line"], 1), max(finding.get("end_line") or finding["line"], finding["line"], 1)
+        if start > len(lines) + 1:
+            raise QualityError(f"{finding['rule']}: {finding['path']}:{start} is beyond the end of the file")
         region = [_normal(line) for line in lines[start - 1 : end]]
-        before = [_normal(line) for line in lines[: start - 1] if line.strip()][-CONTEXT_LINES:]
-        after = [_normal(line) for line in lines[end:] if line.strip()][:CONTEXT_LINES]
-        base = hashlib.sha256(json.dumps([finding["rule"], finding["path"], region, before, after]).encode()).hexdigest()
+        base = hashlib.sha256(json.dumps([finding["rule"], finding["path"], region, _ancestors(lines, start)]).encode()).hexdigest()
         ordinal = seen.get(base, 0)
         seen[base] = ordinal + 1
         out.append({**finding, "fingerprint": hashlib.sha256(f"{base}:{ordinal}".encode()).hexdigest()[:32]})
@@ -534,7 +698,7 @@ def collect(directory: Path, root: Path = ROOT) -> list[dict[str, Any]]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("census", "run", "lock", "selftest", "classify", "inventory", "ratchet"))
+    parser.add_argument("command", choices=("census", "run", "lock", "selftest", "classify", "inventory", "ratchet", "qualify"))
     parser.add_argument("args", nargs="*")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--write", action="store_true")
@@ -551,6 +715,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _dispatch(options: argparse.Namespace) -> int:
     args = options.args
+    if options.command == "qualify":
+        record = qualify()
+        text = json.dumps(record, indent=2)
+        if options.output:
+            options.output.write_text(text + "\n", encoding="utf-8")
+        print(text)
+        return int(record["result"] != "QUALIFIED")
     if options.command == "census":
         print(json.dumps(census(tree(Path(args[0])))))
         return 0

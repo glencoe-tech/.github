@@ -1,30 +1,136 @@
 {
   "name": "github-actions",
   "version": "0.1.0",
-  "applies": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
-  "tools": {
-    "actionlint": {"version": "1.7.12", "argv": ["actionlint"], "version_argv": ["actionlint", "-version"]},
-    "zizmor": {"version": "1.33.1", "argv": ["uvx", "zizmor@1.33.1"], "version_argv": ["uvx", "zizmor@1.33.1", "--version"]}
-  },
-  "always_on_tools": ["actionlint", "zizmor"],
-  "checks": [
-    {"id": "syntax", "tool": "actionlint", "parser": "actionlint-json",
-     "argv": ["-config-file", "{profile}/actionlint.yaml", "-format", "{{json .}}", "{files}"]},
-    {"id": "security", "tool": "zizmor", "parser": "zizmor-json", "ok_exit": [0, 10, 11, 12, 13, 14],
-     "argv": ["--no-config", "--no-online-audits", "--persona", "pedantic", "--format", "json", "{files}"]},
-    {"id": "discarded-results", "parser": "scan", "rules": [
-      {"rule": "result-discarded", "pattern": "continue-on-error:\\s*true|\\|\\|\\s*true\\b", "message": "a step that discards its failure cannot gate anything"},
-      {"rule": "suppression-zizmor-ignore", "pattern": "#\\s*zizmor:\\s*ignore", "message": "a zizmor ignore directive is a finding; relief is a dated exception"}
-    ]}
+  "applies": [
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml"
   ],
-  "effective": [{"kind": "text", "file": "actionlint.yaml"}],
-  "exclusions": [],
+  "tools": {
+    "actionlint": {
+      "version": "1.7.12",
+      "argv": [
+        "actionlint"
+      ],
+      "version_argv": [
+        "actionlint",
+        "-version"
+      ]
+    },
+    "zizmor": {
+      "version": "1.33.1",
+      "argv": [
+        "zizmor"
+      ],
+      "version_argv": [
+        "zizmor",
+        "--version"
+      ]
+    },
+    "shellcheck": {
+      "version": "0.11.0",
+      "argv": [
+        "shellcheck"
+      ],
+      "version_argv": [
+        "shellcheck",
+        "--version"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "actionlint",
+    "zizmor"
+  ],
+  "checks": [
+    {
+      "id": "syntax",
+      "tool": "actionlint",
+      "parser": "actionlint-json",
+      "argv": [
+        "-config-file",
+        "{profile}/actionlint.yaml",
+        "-shellcheck",
+        "shellcheck",
+        "-pyflakes",
+        "",
+        "-format",
+        "{{json .}}",
+        "{files}"
+      ]
+    },
+    {
+      "id": "security",
+      "tool": "zizmor",
+      "parser": "zizmor-json",
+      "ok_exit": [
+        0,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "argv": [
+        "--no-config",
+        "--no-online-audits",
+        "--persona",
+        "pedantic",
+        "--format",
+        "json",
+        "{files}"
+      ]
+    },
+    {
+      "id": "discarded-results",
+      "parser": "scan",
+      "rules": [
+        {
+          "rule": "result-discarded",
+          "pattern": "continue-on-error:\\s*true|\\|\\|\\s*true\\b",
+          "message": "a step that discards its failure cannot gate anything"
+        },
+        {
+          "rule": "suppression-zizmor-ignore",
+          "pattern": "#\\s*zizmor:\\s*ignore",
+          "message": "a zizmor ignore directive is a finding; relief is a dated exception"
+        }
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "text",
+      "file": "actionlint.yaml"
+    }
+  ],
+  "exclusions": [
+    "actionlint's pyflakes integration is switched off explicitly: Python in run steps is not linted by this profile"
+  ],
   "thresholds": {},
   "material_rules": [
-    {"rule": "actionlint:expression", "fixture": "script-injection"},
-    {"rule": "zizmor:unpinned-uses", "fixture": "unpinned-action"},
-    {"rule": "zizmor:excessive-permissions", "fixture": "write-all"},
-    {"rule": "zizmor:dangerous-triggers", "fixture": "pull-request-target"},
-    {"rule": "gecq:result-discarded", "fixture": "discarded-result"}
+    {
+      "rule": "actionlint:expression",
+      "fixture": "script-injection"
+    },
+    {
+      "rule": "zizmor:unpinned-uses",
+      "fixture": "unpinned-action"
+    },
+    {
+      "rule": "zizmor:excessive-permissions",
+      "fixture": "write-all"
+    },
+    {
+      "rule": "zizmor:dangerous-triggers",
+      "fixture": "pull-request-target"
+    },
+    {
+      "rule": "gecq:result-discarded",
+      "fixture": "discarded-result"
+    },
+    {
+      "rule": "actionlint:shellcheck",
+      "fixture": "shell-in-run-step"
+    }
   ]
 }

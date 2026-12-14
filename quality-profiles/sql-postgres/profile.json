@@ -1,22 +1,78 @@
 {
   "name": "sql-postgres",
   "version": "0.1.0",
-  "applies": ["migrations/*.sql", "*/migrations/*.sql"],
-  "tools": {
-    "squawk": {"version": "2.43.0", "argv": ["squawk"], "version_argv": ["squawk", "--version"]}
-  },
-  "always_on_tools": ["squawk"],
-  "checks": [
-    {"id": "migrations", "tool": "squawk", "parser": "squawk-json",
-     "argv": ["--config", "{profile}/squawk.toml", "--reporter", "json", "{files}"]}
+  "applies": [
+    "migrations/*.sql",
+    "*/migrations/*.sql"
   ],
-  "effective": [{"kind": "toml", "file": "squawk.toml"}],
+  "tools": {
+    "squawk": {
+      "version": "2.43.0",
+      "argv": [
+        "squawk"
+      ],
+      "version_argv": [
+        "squawk",
+        "--version"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "squawk"
+  ],
+  "checks": [
+    {
+      "id": "migrations",
+      "tool": "squawk",
+      "parser": "squawk-json",
+      "argv": [
+        "--config",
+        "{profile}/squawk.toml",
+        "--reporter",
+        "json",
+        "{files}"
+      ]
+    },
+    {
+      "id": "suppressions",
+      "parser": "scan",
+      "rules": [
+        {
+          "rule": "suppression-squawk-ignore",
+          "pattern": "squawk-ignore",
+          "message": "a squawk-ignore comment is a finding; relief is a dated exception"
+        }
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "toml",
+      "file": "squawk.toml"
+    }
+  ],
   "exclusions": [],
   "thresholds": {},
   "material_rules": [
-    {"rule": "squawk:require-concurrent-index-creation", "fixture": "blocking-index"},
-    {"rule": "squawk:adding-required-field", "fixture": "not-null-column"},
-    {"rule": "squawk:ban-drop-column", "fixture": "drop-column"},
-    {"rule": "squawk:require-timeout-settings", "fixture": "no-timeout"}
+    {
+      "rule": "squawk:require-concurrent-index-creation",
+      "fixture": "blocking-index"
+    },
+    {
+      "rule": "squawk:adding-required-field",
+      "fixture": "not-null-column"
+    },
+    {
+      "rule": "squawk:ban-drop-column",
+      "fixture": "drop-column"
+    },
+    {
+      "rule": "squawk:require-timeout-settings",
+      "fixture": "no-timeout"
+    },
+    {
+      "rule": "gecq:suppression-squawk-ignore",
+      "fixture": "suppressed"
+    }
   ]
 }

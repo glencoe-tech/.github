@@ -1,4 +1,7 @@
 {
+  "applies": [
+    "*.tf"
+  ],
   "checks": {
     "format": {
       "argv": [
@@ -31,16 +34,32 @@
       ],
       "parser": "tflint-json",
       "tool": "tflint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a tflint-ignore annotation is a finding; relief is a dated exception",
+          "pattern": "tflint-ignore",
+          "rule": "suppression-tflint-ignore"
+        }
+      ]
     }
   },
-  "digest": "a11b2e09a730982d4d02b0e8be82d9429b38c1f4428579213e01e5a2d813b575",
+  "configuration": {
+    "profile.json": "e46c41fa8e62e13e414b0e80d997573751e2106bfedd3cf73b791a4dc30bdec2",
+    "tflint.hcl": "2865616df7d609f7c67687404ead6bddec30c0885328915ae6bfd73e7f6eda71"
+  },
+  "digest": "6c9c9ea035fa44d5666f5bab83ffe9e9d8b6ada96c926f4dd8afad39b582bb04",
   "exclusions": [],
   "material_rules": [
+    "gecq:suppression-tflint-ignore",
     "tflint:terraform_required_providers",
     "tflint:terraform_required_version",
     "tflint:terraform_unused_declarations",
     "tofu:format"
   ],
+  "overlays": [],
   "profile": "opentofu",
   "rules": {},
   "settings": {
@@ -52,6 +71,26 @@
     ]
   },
   "thresholds": {},
+  "tool_commands": {
+    "tflint": {
+      "argv": [
+        "tflint"
+      ],
+      "version_argv": [
+        "tflint",
+        "--version"
+      ]
+    },
+    "tofu": {
+      "argv": [
+        "tofu"
+      ],
+      "version_argv": [
+        "tofu",
+        "version"
+      ]
+    }
+  },
   "tools": {
     "tflint": "0.63.1",
     "tofu": "1.11.5"

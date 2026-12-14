@@ -1,17 +1,24 @@
 {
+  "applies": [
+    "*.py"
+  ],
   "checks": {
     "format": {
       "argv": [
         "format",
         "--check",
         "--no-cache",
+        "--force-exclude",
         "--config",
         "{profile}/ruff.toml",
-        "."
+        "{files}"
       ],
       "message": "ruff format would change this file",
       "parser": "regex-lines",
       "pattern": "^Would reformat: (?P<path>.+)$",
+      "quiet": [
+        "^\\d+ files? (would be reformatted|already formatted|left unchanged)"
+      ],
       "rule": "format",
       "tool": "ruff"
     },
@@ -19,12 +26,13 @@
       "argv": [
         "check",
         "--no-cache",
+        "--force-exclude",
         "--ignore-noqa",
         "--config",
         "{profile}/ruff.toml",
         "--output-format",
         "json",
-        "."
+        "{files}"
       ],
       "parser": "ruff-json",
       "tool": "ruff"
@@ -34,7 +42,7 @@
       "rules": [
         {
           "message": "a noqa directive has no effect on the gate and is itself a finding",
-          "pattern": "#\\s*noqa\\b",
+          "pattern": "#.*\\bnoqa\\b",
           "rule": "suppression-noqa"
         },
         {
@@ -43,9 +51,24 @@
           "rule": "suppression-type-ignore"
         },
         {
+          "message": "an inline mypy configuration comment can switch checking off for the file",
+          "pattern": "^\\s*#\\s*mypy:",
+          "rule": "suppression-mypy-directive"
+        },
+        {
+          "message": "a formatter or import-sort opt-out is a finding",
+          "pattern": "#\\s*fmt:\\s*(off|skip)|#\\s*ruff:\\s*(isort:\\s*skip|noqa)",
+          "rule": "suppression-format-off"
+        },
+        {
           "message": "a coverage exclusion in code is a finding; exclusions are declared by path",
           "pattern": "pragma:\\s*no cover",
           "rule": "suppression-no-cover"
+        },
+        {
+          "message": "an unconditional skip hides a test; use skipif or skipUnless with a real condition and a reason",
+          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@unittest\\.skip\\(",
+          "rule": "unconditional-skip"
         }
       ]
     },
@@ -59,19 +82,31 @@
         "--hide-error-context",
         "--no-incremental",
         "--cache-dir=/dev/null",
-        "."
+        "--explicit-package-bases",
+        "{files}"
       ],
       "parser": "regex-lines",
       "pattern": "^(?P<path>[^:]+):(?P<line>\\d+): error: (?P<message>.*?)\\s+\\[(?P<rule>[\\w-]+)\\]$",
+      "quiet": [
+        ": note: "
+      ],
       "tool": "mypy"
     }
   },
-  "digest": "c6f4cfc4bb089c7cd3c97c31b48b92cfe08669abaa906f539b25b3c0e99c47fd",
+  "configuration": {
+    "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
+    "profile.json": "f4784efd04781e1c2798ea7a853ff866082cae9b4bda7bc79a37bc0f91e2c720",
+    "ruff.toml": "d7a96d5060231b27a75cd6f5b4cc13f4c76559c88048b50155ded849c7d4b064"
+  },
+  "digest": "55139b8841970c55585a52e48e0530837ecb7730520416272c9dfa2c68dcd8fa",
   "exclusions": [
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
   ],
   "material_rules": [
+    "gecq:suppression-format-off",
+    "gecq:suppression-mypy-directive",
     "gecq:suppression-noqa",
+    "gecq:unconditional-skip",
     "mypy:arg-type",
     "mypy:no-untyped-def",
     "ruff:BLE001",
@@ -80,6 +115,7 @@
     "ruff:S608",
     "ruff:format"
   ],
+  "overlays": [],
   "profile": "python",
   "rules": {
     "ruff:A001": {
@@ -1618,7 +1654,8 @@
           "PT",
           "ERA"
         ]
-      }
+      },
+      "respect-gitignore": false
     },
     "ruff:linter.line_length": "100",
     "ruff:linter.mccabe.max_complexity": "20",
@@ -1632,6 +1669,26 @@
     "complexity_reported_above": 10,
     "nesting_ceiling": 5,
     "parameters_ceiling": 8
+  },
+  "tool_commands": {
+    "mypy": {
+      "argv": [
+        "mypy"
+      ],
+      "version_argv": [
+        "mypy",
+        "--version"
+      ]
+    },
+    "ruff": {
+      "argv": [
+        "ruff"
+      ],
+      "version_argv": [
+        "ruff",
+        "--version"
+      ]
+    }
   },
   "tools": {
     "mypy": "2.2.0",

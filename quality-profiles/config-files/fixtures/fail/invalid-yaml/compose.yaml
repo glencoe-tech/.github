@@ -1,0 +1,5 @@
+services:
+  web:
+    image: example/web
+    image: example/other
+   ports: [8080

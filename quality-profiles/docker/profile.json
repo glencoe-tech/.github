@@ -1,0 +1,29 @@
+{
+  "name": "docker",
+  "version": "0.1.0",
+  "applies": ["Dockerfile", "*/Dockerfile", "Dockerfile.*", "*/Dockerfile.*", "*.Dockerfile"],
+  "tools": {
+    "hadolint": {"version": "2.16.1", "argv": ["hadolint"], "version_argv": ["hadolint", "--version"]}
+  },
+  "always_on_tools": ["hadolint"],
+  "checks": [
+    {"id": "lint", "tool": "hadolint", "parser": "hadolint-json",
+     "argv": ["--config", "{profile}/hadolint.yaml", "--disable-ignore-pragma", "--no-color", "--format", "json", "{files}"]},
+    {"id": "suppressions", "parser": "scan", "rules": [
+      {"rule": "suppression-hadolint-ignore", "pattern": "#\\s*hadolint\\s+ignore=", "message": "a hadolint ignore pragma has no effect on the gate and is itself a finding"}
+    ]}
+  ],
+  "effective": [{"kind": "text", "file": "hadolint.yaml"}],
+  "exclusions": [
+    "hadolint:DL3008 and hadolint:DL3018 (pin every apt and apk package version): impractical, the base image is pinned instead"
+  ],
+  "thresholds": {},
+  "material_rules": [
+    {"rule": "hadolint:DL3007", "fixture": "latest-tag"},
+    {"rule": "hadolint:DL3006", "fixture": "untagged-image"},
+    {"rule": "hadolint:DL3002", "fixture": "root-user"},
+    {"rule": "hadolint:DL3020", "fixture": "add-instead-of-copy"},
+    {"rule": "hadolint:DL4006", "fixture": "pipe-without-pipefail"},
+    {"rule": "gecq:suppression-hadolint-ignore", "fixture": "suppressed"}
+  ]
+}

@@ -1,4 +1,8 @@
 {
+  "applies": [
+    "migrations/*.sql",
+    "*/migrations/*.sql"
+  ],
   "checks": {
     "migrations": {
       "argv": [
@@ -10,16 +14,32 @@
       ],
       "parser": "squawk-json",
       "tool": "squawk"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a squawk-ignore comment is a finding; relief is a dated exception",
+          "pattern": "squawk-ignore",
+          "rule": "suppression-squawk-ignore"
+        }
+      ]
     }
   },
-  "digest": "d6585bedc25038405ee58b4f876a3b0bcc9a75aed7eba82c3c2eb5ebb90a602e",
+  "configuration": {
+    "profile.json": "e394ac5ddf83a743e72115f9126746638ebb2821300edfbe4f4e68e8c7d0235e",
+    "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
+  },
+  "digest": "6a6ca5e503bc55aa45fa8e8d0136e9865825eb080fbaff6ee1acafa4b1e9f510",
   "exclusions": [],
   "material_rules": [
+    "gecq:suppression-squawk-ignore",
     "squawk:adding-required-field",
     "squawk:ban-drop-column",
     "squawk:require-concurrent-index-creation",
     "squawk:require-timeout-settings"
   ],
+  "overlays": [],
   "profile": "sql-postgres",
   "rules": {},
   "settings": {
@@ -29,6 +49,17 @@
     }
   },
   "thresholds": {},
+  "tool_commands": {
+    "squawk": {
+      "argv": [
+        "squawk"
+      ],
+      "version_argv": [
+        "squawk",
+        "--version"
+      ]
+    }
+  },
   "tools": {
     "squawk": "2.43.0"
   },

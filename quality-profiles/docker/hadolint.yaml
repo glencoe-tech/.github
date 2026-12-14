@@ -1,0 +1,7 @@
+# GECQ-001 docker profile. Passed with --config; inline "hadolint ignore" pragmas are disabled.
+failure-threshold: warning
+ignored:
+  # Pinning every apt and apk package version breaks builds whenever a mirror drops an old version.
+  # The base image is what is pinned.
+  - DL3008
+  - DL3018

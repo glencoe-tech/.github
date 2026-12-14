@@ -1,0 +1,135 @@
+{
+  "applies": [
+    "*.css",
+    "*.scss"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "{files}"
+      ],
+      "message": "prettier would change this file",
+      "parser": "regex-lines",
+      "pattern": "^\\[warn\\] (?P<path>(?!Code style issues).+)$",
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ],
+      "rule": "format",
+      "tool": "prettier"
+    },
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--ignore-disables",
+        "--formatter",
+        "json",
+        "{files}"
+      ],
+      "ok_exit": [
+        0,
+        2
+      ],
+      "parser": "stylelint-json",
+      "tool": "stylelint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a stylelint-disable directive has no effect on the gate and is itself a finding",
+          "pattern": "stylelint-disable",
+          "rule": "suppression-stylelint-disable"
+        },
+        {
+          "message": "a prettier-ignore directive is a finding",
+          "pattern": "prettier-ignore",
+          "rule": "suppression-prettier-ignore"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "ignore": "371d8f4d5bf9adfb6bbf9896efdd06f8a898ee6a2ccacb21e1bc86b1a9febc8b",
+    "prettier.config.mjs": "02a886728843c126be3983b4036d9e4ff7bcdd0b980b6a745ef7ccaa33edb6d2",
+    "profile.json": "dd70d70e59fbf45ce9dbb921b733eab5565d048c365b0f295581fbf43d751987",
+    "stylelint.config.mjs": "1e06a42825e5e39bc27f994fcfbc129508ff182727d0d7f4262927f97f4429c9"
+  },
+  "digest": "a4a5e3a5244621aa884045ab6ad4c22988902edfe02b8b823956e3a5d02a80c8",
+  "exclusions": [
+    "Tailwind at-rules are accepted by at-rule-no-unknown",
+    "class, keyframe and custom-property naming patterns: BEM, CSS modules and utility classes name things differently on purpose"
+  ],
+  "material_rules": [
+    "gecq:suppression-stylelint-disable",
+    "prettier:format",
+    "stylelint:block-no-empty",
+    "stylelint:declaration-block-no-duplicate-properties",
+    "stylelint:declaration-property-value-no-unknown",
+    "stylelint:property-no-unknown"
+  ],
+  "overlays": [],
+  "profile": "styles",
+  "rules": {},
+  "settings": {
+    "stylelint.config.mjs": [
+      "// GECQ-001 styles profile. Passed with --config and --ignore-disables: a repository's own Stylelint",
+      "// configuration and stylelint-disable comments have no effect.",
+      "export default {",
+      "extends: [\"stylelint-config-standard\"],",
+      "overrides: [{ files: [\"**/*.scss\"], extends: [\"stylelint-config-standard-scss\"] }],",
+      "rules: {",
+      "// Tailwind's at-rules are part of the stack in use.",
+      "\"at-rule-no-unknown\": [",
+      "true,",
+      "{ ignoreAtRules: [\"tailwind\", \"apply\", \"config\", \"theme\", \"source\", \"utility\", \"variant\", \"custom-variant\", \"plugin\", \"reference\"] },",
+      "],",
+      "// Class and keyframe naming differs legitimately between BEM, CSS modules and utility classes.",
+      "\"selector-class-pattern\": null,",
+      "\"keyframes-name-pattern\": null,",
+      "\"custom-property-pattern\": null,",
+      "},",
+      "};"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "prettier": {
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    },
+    "stylelint": {
+      "argv": [
+        "{root}/node_modules/.bin/stylelint"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/stylelint",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "prettier": "3.10.2",
+    "stylelint": "18.2.0"
+  },
+  "version": "0.1.0"
+}

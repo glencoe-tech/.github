@@ -1,46 +1,211 @@
 {
   "name": "python",
   "version": "0.1.0",
-  "applies": ["*.py"],
+  "applies": [
+    "*.py"
+  ],
   "tools": {
-    "ruff": {"version": "0.15.20", "argv": ["ruff"], "version_argv": ["ruff", "--version"]},
-    "mypy": {"version": "2.2.0", "argv": ["mypy"], "version_argv": ["mypy", "--version"]}
+    "ruff": {
+      "version": "0.15.20",
+      "argv": [
+        "ruff"
+      ],
+      "version_argv": [
+        "ruff",
+        "--version"
+      ]
+    },
+    "mypy": {
+      "version": "2.2.0",
+      "argv": [
+        "mypy"
+      ],
+      "version_argv": [
+        "mypy",
+        "--version"
+      ]
+    }
   },
-  "always_on_tools": ["mypy"],
+  "always_on_tools": [
+    "mypy"
+  ],
   "checks": [
-    {"id": "format", "tool": "ruff", "parser": "regex-lines", "rule": "format", "message": "ruff format would change this file",
-     "pattern": "^Would reformat: (?P<path>.+)$",
-     "argv": ["format", "--check", "--no-cache", "--config", "{profile}/ruff.toml", "."]},
-    {"id": "lint", "tool": "ruff", "parser": "ruff-json",
-     "argv": ["check", "--no-cache", "--ignore-noqa", "--config", "{profile}/ruff.toml", "--output-format", "json", "."]},
-    {"id": "types", "tool": "mypy", "parser": "regex-lines",
-     "pattern": "^(?P<path>[^:]+):(?P<line>\\d+): error: (?P<message>.*?)\\s+\\[(?P<rule>[\\w-]+)\\]$",
-     "argv": ["--config-file", "{profile}/mypy.ini", "--no-error-summary", "--show-error-codes", "--no-color-output",
-              "--hide-error-context", "--no-incremental", "--cache-dir=/dev/null", "."]},
-    {"id": "suppressions", "parser": "scan", "rules": [
-      {"rule": "suppression-noqa", "pattern": "#\\s*noqa\\b", "message": "a noqa directive has no effect on the gate and is itself a finding"},
-      {"rule": "suppression-type-ignore", "pattern": "#\\s*(type:\\s*ignore|pyright:\\s*ignore)", "message": "a type-ignore directive is a finding; relief is a dated exception"},
-      {"rule": "suppression-no-cover", "pattern": "pragma:\\s*no cover", "message": "a coverage exclusion in code is a finding; exclusions are declared by path"}
-    ]}
+    {
+      "id": "format",
+      "tool": "ruff",
+      "parser": "regex-lines",
+      "rule": "format",
+      "message": "ruff format would change this file",
+      "pattern": "^Would reformat: (?P<path>.+)$",
+      "argv": [
+        "format",
+        "--check",
+        "--no-cache",
+        "--force-exclude",
+        "--config",
+        "{profile}/ruff.toml",
+        "{files}"
+      ],
+      "quiet": [
+        "^\\d+ files? (would be reformatted|already formatted|left unchanged)"
+      ]
+    },
+    {
+      "id": "lint",
+      "tool": "ruff",
+      "parser": "ruff-json",
+      "argv": [
+        "check",
+        "--no-cache",
+        "--force-exclude",
+        "--ignore-noqa",
+        "--config",
+        "{profile}/ruff.toml",
+        "--output-format",
+        "json",
+        "{files}"
+      ]
+    },
+    {
+      "id": "types",
+      "tool": "mypy",
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>[^:]+):(?P<line>\\d+): error: (?P<message>.*?)\\s+\\[(?P<rule>[\\w-]+)\\]$",
+      "argv": [
+        "--config-file",
+        "{profile}/mypy.ini",
+        "--no-error-summary",
+        "--show-error-codes",
+        "--no-color-output",
+        "--hide-error-context",
+        "--no-incremental",
+        "--cache-dir=/dev/null",
+        "--explicit-package-bases",
+        "{files}"
+      ],
+      "quiet": [
+        ": note: "
+      ]
+    },
+    {
+      "id": "suppressions",
+      "parser": "scan",
+      "rules": [
+        {
+          "rule": "suppression-noqa",
+          "pattern": "#.*\\bnoqa\\b",
+          "message": "a noqa directive has no effect on the gate and is itself a finding"
+        },
+        {
+          "rule": "suppression-type-ignore",
+          "pattern": "#\\s*(type:\\s*ignore|pyright:\\s*ignore)",
+          "message": "a type-ignore directive is a finding; relief is a dated exception"
+        },
+        {
+          "rule": "suppression-mypy-directive",
+          "pattern": "^\\s*#\\s*mypy:",
+          "message": "an inline mypy configuration comment can switch checking off for the file"
+        },
+        {
+          "rule": "suppression-format-off",
+          "pattern": "#\\s*fmt:\\s*(off|skip)|#\\s*ruff:\\s*(isort:\\s*skip|noqa)",
+          "message": "a formatter or import-sort opt-out is a finding"
+        },
+        {
+          "rule": "suppression-no-cover",
+          "pattern": "pragma:\\s*no cover",
+          "message": "a coverage exclusion in code is a finding; exclusions are declared by path"
+        },
+        {
+          "rule": "unconditional-skip",
+          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@unittest\\.skip\\(",
+          "message": "an unconditional skip hides a test; use skipif or skipUnless with a real condition and a reason"
+        }
+      ]
+    }
   ],
   "effective": [
-    {"kind": "ruff-settings", "tool": "ruff", "argv": ["check", "--config", "{profile}/ruff.toml", "--show-settings", "ruff.toml"],
-     "settings": ["linter.mccabe.max_complexity", "linter.pylint.max_args", "linter.pylint.max_branches", "linter.pylint.max_statements", "linter.pylint.max_nested_blocks", "linter.line_length"]},
-    {"kind": "toml", "file": "ruff.toml"},
-    {"kind": "ini", "file": "mypy.ini"}
+    {
+      "kind": "ruff-settings",
+      "tool": "ruff",
+      "argv": [
+        "check",
+        "--config",
+        "{profile}/ruff.toml",
+        "--show-settings",
+        "ruff.toml"
+      ],
+      "settings": [
+        "linter.mccabe.max_complexity",
+        "linter.pylint.max_args",
+        "linter.pylint.max_branches",
+        "linter.pylint.max_statements",
+        "linter.pylint.max_nested_blocks",
+        "linter.line_length"
+      ]
+    },
+    {
+      "kind": "toml",
+      "file": "ruff.toml"
+    },
+    {
+      "kind": "ini",
+      "file": "mypy.ini"
+    }
   ],
   "exclusions": [
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
   ],
-  "thresholds": {"complexity_reported_above": 10, "complexity_ceiling": 20, "parameters_ceiling": 8, "nesting_ceiling": 5},
+  "thresholds": {
+    "complexity_reported_above": 10,
+    "complexity_ceiling": 20,
+    "parameters_ceiling": 8,
+    "nesting_ceiling": 5
+  },
   "material_rules": [
-    {"rule": "ruff:S608", "fixture": "sql-injection"},
-    {"rule": "ruff:BLE001", "fixture": "blind-except"},
-    {"rule": "ruff:F401", "fixture": "unused-import"},
-    {"rule": "ruff:I001", "fixture": "unsorted-imports"},
-    {"rule": "ruff:format", "fixture": "unformatted"},
-    {"rule": "mypy:no-untyped-def", "fixture": "untyped"},
-    {"rule": "mypy:arg-type", "fixture": "wrong-type"},
-    {"rule": "gecq:suppression-noqa", "fixture": "suppressed"}
+    {
+      "rule": "ruff:S608",
+      "fixture": "sql-injection"
+    },
+    {
+      "rule": "ruff:BLE001",
+      "fixture": "blind-except"
+    },
+    {
+      "rule": "ruff:F401",
+      "fixture": "unused-import"
+    },
+    {
+      "rule": "ruff:I001",
+      "fixture": "unsorted-imports"
+    },
+    {
+      "rule": "ruff:format",
+      "fixture": "unformatted"
+    },
+    {
+      "rule": "mypy:no-untyped-def",
+      "fixture": "untyped"
+    },
+    {
+      "rule": "mypy:arg-type",
+      "fixture": "wrong-type"
+    },
+    {
+      "rule": "gecq:suppression-noqa",
+      "fixture": "suppressed"
+    },
+    {
+      "rule": "gecq:unconditional-skip",
+      "fixture": "unconditional-skip"
+    },
+    {
+      "rule": "gecq:suppression-mypy-directive",
+      "fixture": "mypy-switched-off"
+    },
+    {
+      "rule": "gecq:suppression-format-off",
+      "fixture": "format-switched-off"
+    }
   ]
 }

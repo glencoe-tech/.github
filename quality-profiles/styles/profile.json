@@ -1,0 +1,133 @@
+{
+  "name": "styles",
+  "version": "0.1.0",
+  "applies": [
+    "*.css",
+    "*.scss"
+  ],
+  "tools": {
+    "stylelint": {
+      "version": "18.2.0",
+      "argv": [
+        "{root}/node_modules/.bin/stylelint"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/stylelint",
+        "--version"
+      ]
+    },
+    "prettier": {
+      "version": "3.10.2",
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "stylelint"
+  ],
+  "checks": [
+    {
+      "id": "format",
+      "tool": "prettier",
+      "parser": "regex-lines",
+      "rule": "format",
+      "message": "prettier would change this file",
+      "pattern": "^\\[warn\\] (?P<path>(?!Code style issues).+)$",
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "{files}"
+      ],
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ]
+    },
+    {
+      "id": "lint",
+      "tool": "stylelint",
+      "parser": "stylelint-json",
+      "ok_exit": [
+        0,
+        2
+      ],
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--ignore-disables",
+        "--formatter",
+        "json",
+        "{files}"
+      ]
+    },
+    {
+      "id": "suppressions",
+      "parser": "scan",
+      "rules": [
+        {
+          "rule": "suppression-stylelint-disable",
+          "pattern": "stylelint-disable",
+          "message": "a stylelint-disable directive has no effect on the gate and is itself a finding"
+        },
+        {
+          "rule": "suppression-prettier-ignore",
+          "pattern": "prettier-ignore",
+          "message": "a prettier-ignore directive is a finding"
+        }
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "text",
+      "file": "stylelint.config.mjs"
+    }
+  ],
+  "exclusions": [
+    "class, keyframe and custom-property naming patterns: BEM, CSS modules and utility classes name things differently on purpose",
+    "Tailwind at-rules are accepted by at-rule-no-unknown"
+  ],
+  "thresholds": {},
+  "material_rules": [
+    {
+      "rule": "stylelint:declaration-property-value-no-unknown",
+      "fixture": "invalid-value"
+    },
+    {
+      "rule": "stylelint:block-no-empty",
+      "fixture": "empty-block"
+    },
+    {
+      "rule": "stylelint:declaration-block-no-duplicate-properties",
+      "fixture": "duplicate-property"
+    },
+    {
+      "rule": "stylelint:property-no-unknown",
+      "fixture": "unknown-property"
+    },
+    {
+      "rule": "prettier:format",
+      "fixture": "unformatted"
+    },
+    {
+      "rule": "gecq:suppression-stylelint-disable",
+      "fixture": "suppressed"
+    }
+  ]
+}
