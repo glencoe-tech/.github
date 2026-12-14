@@ -71,10 +71,10 @@
     }
   },
   "configuration": {
-    "golangci.json": "ab1dd4d6008b6ff0a7edb7585e0ce1435e61f222fb4cfbc185fb8684ff69931a",
+    "golangci.json": "c036eda983a4d28f76189ee57c9838caaa3464487db3a8b5cf7481e4acd92d46",
     "profile.json": "797d652e7eadf2613e05ad08c6d9ddf0e700286e90759db0e95c30eab9327a36"
   },
-  "digest": "4b61c10b2a8c6c44c851c8f8afb12a264209268e0e9b5bb1c9c89fceb7ec2f57",
+  "digest": "b711b4de69e8d38ed2be1dd2c2c36c79e799dae4d3ca4a61f22328561d01ee5f",
   "effective_sources": [
     {
       "argv": [
@@ -221,7 +221,7 @@
             "min-complexity": 20
           },
           "nestif": {
-            "min-complexity": 8
+            "min-complexity": 9
           },
           "nolintlint": {
             "require-explanation": true,

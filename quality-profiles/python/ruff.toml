@@ -5,10 +5,6 @@ line-length = 100
 respect-gitignore = false
 
 [lint]
-# Preview is on only for rules selected by their exact code (explicit-preview-rules): today PLR1702, the
-# nesting ceiling below, which ruff ships only as a preview rule. Without it max-nested-blocks has no effect.
-preview = true
-explicit-preview-rules = true
 select = [
   "E", "W", "F",   # pycodestyle, pyflakes
   "I",             # import order
@@ -23,7 +19,6 @@ select = [
   "TC",            # type-only imports
   "PT",            # pytest style
   "ERA",           # commented-out code
-  "PLR1702",       # nesting ceiling (preview rule, selected by exact code)
 ]
 
 [lint.mccabe]
@@ -33,7 +28,8 @@ max-complexity = 20
 max-args = 8
 max-branches = 20
 max-statements = 60
-max-nested-blocks = 5
+# Nesting (5) is checked by the profile itself (gecq:nesting-depth): ruff ships PLR1702 only as a preview rule,
+# and turning preview on changes stable rules too (it stops BLE001 firing on a handler that logs exc_info).
 
 [lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]

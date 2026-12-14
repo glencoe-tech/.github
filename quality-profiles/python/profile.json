@@ -88,6 +88,14 @@
       ]
     },
     {
+      "id": "nesting",
+      "parser": "python-nesting",
+      "max_depth": 5,
+      "files": [
+        "*.py"
+      ]
+    },
+    {
       "id": "suppressions",
       "parser": "scan",
       "rules": [
@@ -145,7 +153,6 @@
         "linter.pylint.max_args",
         "linter.pylint.max_branches",
         "linter.pylint.max_statements",
-        "linter.pylint.max_nested_blocks",
         "linter.line_length"
       ]
     },
@@ -217,7 +224,7 @@
       "fixture": "no-type-check"
     },
     {
-      "rule": "ruff:PLR1702",
+      "rule": "gecq:nesting-depth",
       "fixture": "deep-nesting"
     }
   ]

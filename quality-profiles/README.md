@@ -94,9 +94,11 @@ toolchain/               the pinned image every tool is qualified in
   and its fixture together and `classify` reports both.
 - **Maintainability ceilings, not targets.** Cyclomatic complexity 20, parameters 8, nesting 5 and 60
   statements per function (Python and TypeScript); in Go, cyclomatic 20, cognitive 30, nested-`if` complexity 8
-  and 60 statements per function. Python's nesting rule (`PLR1702`) is a ruff preview rule, so preview is on
-  for exactly the rules selected by code (`explicit-preview-rules`). TypeScript reports unreachable code
-  (`--allowUnreachableCode false`). The level at
+  and 60 statements per function. Python nesting is checked by the profile itself (`gecq:nesting-depth`,
+  counted as pylint's too-many-nested-blocks): ruff has it only as a preview rule, and preview also changes
+  stable rules (it stops `BLE001` firing on a handler that logs `exc_info`), so preview stays off. TypeScript
+  reports unreachable code (`--allowUnreachableCode false`). The TypeScript ceilings do not apply to
+  `.astro` files. The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
 
 ## Findings and the ratchet

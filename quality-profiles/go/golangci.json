@@ -36,7 +36,7 @@
         "min-complexity": 30
       },
       "nestif": {
-        "min-complexity": 8
+        "min-complexity": 9
       }
     },
     "exclusions": {

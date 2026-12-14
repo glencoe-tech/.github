@@ -271,6 +271,63 @@ class Projects(unittest.TestCase):
             self.assertEqual(qp._project_dirs(repo, "tsconfig.json", ["src/x.ts"]), [""])
 
 
+class Nesting(unittest.TestCase):
+    """gecq:nesting-depth counts nested blocks as pylint's too-many-nested-blocks does, ceiling 5."""
+
+    CHECK = {"id": "nesting", "parser": "python-nesting", "max_depth": 5}
+
+    def depth_findings(self, source: str) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "m.py").write_text(source)
+            return qp._python_nesting(self.CHECK, Path(directory), ["m.py"])
+
+    @staticmethod
+    def nested(levels: int) -> str:
+        lines = ["def f(x):"]
+        for level in range(levels):
+            lines.append("    " * (level + 1) + "if x:")
+        lines.append("    " * (levels + 1) + "pass")
+        return "\n".join(lines) + "\n"
+
+    def test_five_levels_pass_and_six_fail(self) -> None:
+        self.assertEqual(self.depth_findings(self.nested(5)), [])
+        found = self.depth_findings(self.nested(6))
+        self.assertEqual([(f["rule"], f["line"]) for f in found], [("gecq:nesting-depth", 7)])
+        self.assertIn("nested 6 deep", str(found[0]["message"]))
+
+    def test_an_elif_chain_adds_no_level_but_else_if_does(self) -> None:
+        body = self.nested(4).replace("pass", "pass\n" + "    " * 4 + "elif x:\n" + "    " * 5 + "if x:\n" + "    " * 6 + "pass")
+        self.assertEqual(self.depth_findings(body), [], "elif stays at its if's level; the if under it is level 5")
+        body = self.nested(4).replace("pass", "pass\n" + "    " * 4 + "else:\n" + "    " * 5 + "if x:\n" + "    " * 6 + "if x:\n" + "    " * 7 + "pass")
+        self.assertEqual(len(self.depth_findings(body)), 1, "else: if is a real level")
+
+    def test_try_except_with_and_match_each_add_a_level(self) -> None:
+        source = (
+            "def f(x):\n"
+            "    for a in x:\n"
+            "        while a:\n"
+            "            with a:\n"
+            "                try:\n"
+            "                    pass\n"
+            "                except ValueError:\n"
+            "                    match a:\n"
+            "                        case 1:\n"
+            "                            if a:\n"
+            "                                pass\n"
+        )
+        self.assertEqual([f["line"] for f in self.depth_findings(source)], [10])
+
+    def test_a_nested_function_starts_again_and_is_judged_on_its_own(self) -> None:
+        inner = "\n".join("    " * 4 + line for line in self.nested(6).splitlines())
+        source = "def outer(x):\n    if x:\n        if x:\n            if x:\n" + inner + "\n"
+        found = self.depth_findings(source)
+        self.assertEqual(len(found), 1)
+        self.assertIn("blocks in f", str(found[0]["message"]))
+
+    def test_a_file_python_cannot_parse_is_left_to_the_linter(self) -> None:
+        self.assertEqual(self.depth_findings("def f(:\n"), [])
+
+
 class Parsers(unittest.TestCase):
     """Each parser on output recorded from the real tool."""
 
@@ -319,7 +376,7 @@ class Parsers(unittest.TestCase):
     def test_suppression_directives_are_findings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "a.py").write_text("import json  # noqa: F401\nx = 1  # type: ignore\n")
-            check = qp.load_profile("python", ROOT)["checks"][3]
+            check = next(c for c in qp.load_profile("python", ROOT)["checks"] if c["id"] == "suppressions")
             found = qp._scan(check, Path(directory), ["a.py"])
             self.assertEqual([(f["rule"], f["line"]) for f in found],
                              [("gecq:suppression-noqa", 1), ("gecq:suppression-type-ignore", 2)])

@@ -21,6 +21,7 @@ output is an error, never "no findings".
 from __future__ import annotations
 
 import argparse
+import ast
 import configparser
 import datetime as dt
 from fnmatch import fnmatch
@@ -196,6 +197,8 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         return []
     if check["parser"] == "scan":
         return _scan(check, directory, selected)
+    if check["parser"] == "python-nesting":
+        return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
     if check.get("per_project"):
         # A tool that checks one project at a time (tsc -p .): the repository's root project when it has one,
@@ -417,6 +420,58 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
             for rule, pattern, message in rules:
                 if pattern.search(line):
                     out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
+    return out
+
+
+_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
+
+def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
+    """Nested blocks in one function or at module level, counted as pylint's too-many-nested-blocks
+    (ruff PLR1702) counts them: if, for, while, with, try and match each add a level; an elif does not;
+    a nested function or class starts again at 0. One finding per scope, at its deepest block, when the
+    depth exceeds `max_depth`. A file Python cannot parse is left to the linter, which reports it."""
+    limit = int(check["max_depth"])
+    out: list[dict[str, Any]] = []
+
+    def deepest(nodes: Iterable[ast.AST], depth: int) -> tuple[int, int]:
+        best = (depth, 0)
+        for node in nodes:
+            if isinstance(node, _SCOPES):
+                continue
+            if isinstance(node, _BLOCKS):
+                level = depth + 1
+                best = max(best, (level, node.lineno))
+                children: list[ast.AST] = [*getattr(node, "body", []), *getattr(node, "finalbody", [])]
+                for handler in getattr(node, "handlers", []):
+                    children.extend(handler.body)
+                for case in getattr(node, "cases", []):
+                    children.extend(case.body)
+                orelse = getattr(node, "orelse", [])
+                if (isinstance(node, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
+                        and orelse[0].col_offset == node.col_offset):
+                    best = max(best, deepest(orelse, depth))  # elif (same column as its if): the same level
+                else:
+                    children.extend(orelse)
+                best = max(best, deepest(children, level))
+        return best
+
+    for path in files:
+        try:
+            tree = ast.parse((directory / path).read_text(encoding="utf-8", errors="replace"), filename=path)
+        except SyntaxError:
+            continue
+        except OSError as error:
+            raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
+        scopes: list[ast.AST] = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))]
+        for scope in scopes:
+            level, line = deepest(getattr(scope, "body", []), 0)
+            if level > limit:
+                name = getattr(scope, "name", "<module>")
+                out.append({**_finding("nesting-depth", path, line, None,
+                                       f"blocks in {name} are nested {level} deep; the ceiling is {limit}"),
+                            "rule": "gecq:nesting-depth", "check": check["id"]})
     return out
 
 
