@@ -865,7 +865,7 @@ class Coverage(unittest.TestCase):
                          ["svc/pyproject.toml"])
         self.assertEqual(self.uncovered({"svc/pyproject.toml": self.PY, "requirements.lock": "-e ./svc\na==1\n"},
                                         ["requirements.lock"]), [])
-        for shape in ('[tool.poetry.group.dev.dependencies]\npytest = "*"\n', '[project]\nname = "t"\ndynamic = ["dependencies"]\n',
+        for shape in ('[tool.poetry.group.dev.dependencies]\npytest = "*"\n', '[tool.poetry.dev-dependencies]\npytest = "*"\n', '[project]\nname = "t"\ndynamic = ["dependencies"]\n',
                       '[tool.pdm.dev-dependencies]\ntest = ["pytest"]\n', '[tool.uv]\ndev-dependencies = ["pytest"]\n'):
             self.assertEqual(self.uncovered({"pyproject.toml": shape}), ["pyproject.toml"], shape)
         self.assertEqual(self.uncovered({"pyproject.toml": "[build-system]\nrequires = ['hatchling']\n[tool.ruff]\n"}), [])
@@ -884,6 +884,8 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.uncovered({"setup.cfg": "[options]\ninstall_requires =\n    requests\n"}), ["setup.cfg"])
         self.assertEqual(self.uncovered({"setup.py": "setup(install_requires=['requests'])\n"}, ["requirements.txt"]), [])
         self.assertEqual(self.uncovered({"setup.py": "setup(name='t')\n"}), [])
+        self.assertEqual(self.uncovered({"setup.py": "setup(extras_require={'x': ['requests']})\n"}), ["setup.py"])
+        self.assertEqual(self.uncovered({"pyproject.toml": self.PY}, ["pylock.toml"]), [])
         self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}), ["Pipfile"])
         self.assertEqual(self.uncovered({"Pipfile": "[packages]\nrequests = '*'\n"}, ["Pipfile.lock"]), [])
         self.assertEqual(self.uncovered({"dev-requirements.in": "pytest\n"}, ["dev-requirements.lock"]), [])
@@ -906,18 +908,23 @@ class Pins(unittest.TestCase):
                  "dev-requirements.lock": "d>=1\ne @ https://x/e.whl\nf==1.*\n${G}\n-e git+https://x/h.git#egg=h\n"
                                           "--editable=./local\n-e ./other\n--extra-index-url y\n-r base.txt\n"
                                           "-r ../requirements.txt\n--requirement=missing-requirements.txt\n"
-                                          "-rrequirements.private.txt\n",
+                                          "-rrequirements.private.txt\n-r testdata/requirements.txt\n-e vendor/x\n",
+                 # pip splits on a bare "\r" (and form feeds, Unicode separators); osv-scanner does not
+                 "cr-requirements.txt": "a==1.0\rvulnerable==1.2.5\n", "ff-requirements.txt": "a==1.0\n\x0cb==2.0\n",
+                 "crlf-requirements.txt": "a==1.0\r\nb==2.0 \\\r\n    --hash=sha256:aa\r\n", "vendor/x/setup.cfg": "",
                  "base.txt": "flask\n", "pkg/setup.cfg": "",
                  "requirements.in": "loose>=1\n", "testdata/requirements.txt": "x>=1\n"}
         for path, text in files.items():
             os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
             with open(os.path.join(root, path), "w", encoding="utf-8") as f:
                 f.write(text)
-        self.assertEqual(policy.unpinned(root), ["dev-requirements.lock:1", "dev-requirements.lock:2",
+        self.assertEqual(policy.unpinned(root), ["cr-requirements.txt:1", "dev-requirements.lock:1", "dev-requirements.lock:2",
                                                  "dev-requirements.lock:3", "dev-requirements.lock:4",
                                                  "dev-requirements.lock:5", "dev-requirements.lock:6",
                                                  "dev-requirements.lock:7", "dev-requirements.lock:9",
-                                                 "dev-requirements.lock:10", "dev-requirements.lock:11"])
+                                                 "dev-requirements.lock:10", "dev-requirements.lock:11",
+                                                 "dev-requirements.lock:13", "dev-requirements.lock:14",
+                                                 "ff-requirements.txt:2"])
 
     def test_timeout_stays_under_osv_scanners_own(self):
         # osv-scanner continues with partial results after its own 300 s OSV query timeout.

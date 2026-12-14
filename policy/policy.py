@@ -15,6 +15,7 @@ commit under test. It changes through a pull request that changes nothing else. 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -371,11 +372,11 @@ def scan_zizmor(source: str, zizmor: str) -> list[str]:
 # --- vulnerabilities -----------------------------------------------------------------------------
 OSV_FIELDS = {"id", "reason", "effectiveUntil"}
 OSV_MAX_DAYS = 366
-# osv-scanner stops paging OSV results after its own 300 s and continues with what it has, logging nothing
-# (pkg/osvscanner/scan.go, osv-scalibr osvdev.go). Ours must fire first, so it may never exceed 300.
+# A scan is stopped after this long (an untrustworthy scan). It stays at or under osv-scanner's own 300 s
+# OSV query timeout (pkg/osvscanner/scan.go), so a slow OSV fails fast here, before osv-scanner's own error.
 OSV_TIMEOUT = 300
 NPM_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"}
-PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"}
+PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml"}
 UNSCANNED_DIRS = {"node_modules", "vendor", "testdata"}
 
 
@@ -471,7 +472,8 @@ def local(root: str, path: str, target: str) -> str:
     return "" if resolved == ".." or resolved.startswith("../") else resolved
 
 
-def members(root: str, lock: str) -> set[str]:
+@functools.lru_cache(maxsize=None)
+def members(root: str, lock: str) -> frozenset[str]:
     """The directories (relative to `root`) whose manifests the lockfile `lock` resolves, beyond its own.
 
     Only formats that name their members: npm `packages`, pnpm `importers`, uv editable or virtual sources,
@@ -496,8 +498,8 @@ def members(root: str, lock: str) -> set[str]:
                 target = local(root, lock, m[1])
                 out |= {os.path.relpath(target, here) if here else target} if target else set()
     except (OSError, ValueError, UnicodeDecodeError, AttributeError):
-        return set()
-    return {os.path.normpath(os.path.join(here, m)) for m in out}
+        return frozenset()
+    return frozenset(os.path.normpath(os.path.join(here, m)) for m in out)
 
 
 def needs_lock(root: str, path: str) -> str:
@@ -515,7 +517,7 @@ def needs_lock(root: str, path: str) -> str:
             # (pkg/osvscanner/osvscanner.go filterAndOverrideGoVersion), so a go.mod without one yields nothing.
             return kind if re.search(rb"^\s*require\b", raw, re.M) else ""
         if name in ("setup.py", "setup.cfg"):
-            return kind if b"install_requires" in raw else ""
+            return kind if b"install_requires" in raw or b"extras_require" in raw else ""
         if name == "Pipfile":
             data = tomllib.loads(raw.decode())
             return kind if data.get("packages") or data.get("dev-packages") else ""
@@ -530,6 +532,7 @@ def needs_lock(root: str, path: str) -> str:
             declared = [project.get("dependencies"), project.get("optional-dependencies"), data.get("dependency-groups"),
                         {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])),
                         {k: v for k, v in (poetry.get("dependencies") or {}).items() if k != "python"},
+                        poetry.get("dev-dependencies"),
                         any(isinstance(g, dict) and g.get("dependencies") for g in (poetry.get("group") or {}).values()),
                         tool.get("pdm", {}).get("dev-dependencies"), tool.get("uv", {}).get("dev-dependencies")]
             return kind if any(declared) else ""
@@ -553,29 +556,38 @@ def unpinned(root: str) -> list[str]:
     for path in files(root):
         if not requirements_file(os.path.basename(path)):
             continue
-        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-            logical, number, start = "", 0, 0
-            for number, line in enumerate(f, 1):
-                start = start or number
-                logical += line.rstrip("\n")
-                if logical.endswith("\\"):
-                    logical = logical[:-1] + " "
-                    continue
-                text = re.sub(r"(^|\s)#.*", "", logical)
-                text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
-                option = re.match(r"(-e|--editable|-r|--requirement)(?:=|\s+)?(.*)", text)
-                if option:
-                    target = local(root, path, option[2].strip())
-                    full = os.path.join(root, target)
-                    if option[1] in ("-e", "--editable"):
-                        bad = not target or not os.path.isdir(full)
-                    else:
-                        bad = not target or not os.path.isfile(full) or not requirements_file(os.path.basename(target))
+        with open(os.path.join(root, path), encoding="utf-8", errors="replace", newline="") as f:
+            content = f.read()
+        # osv-scanner splits lines on "\n" only; pip also on "\r", form feeds and Unicode separators. Two
+        # requirements joined by one of those would be one line to osv-scanner, so its second goes unscanned.
+        joined = re.search(r"\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", content)
+        if joined:
+            out.append(f"{path}:{content.count(chr(10), 0, joined.start()) + 1}")
+            continue
+        logical, number, start = "", 0, 0
+        for number, line in enumerate(content.split("\n"), 1):
+            start = start or number
+            logical += line.rstrip("\r")
+            if logical.endswith("\\"):
+                logical = logical[:-1] + " "
+                continue
+            text = re.sub(r"(^|\s)#.*", "", logical)
+            text = re.sub(r"\s--hash[=\s]\S+", "", " " + text).strip()
+            option = re.match(r"(-e|--editable|-r|--requirement)(?:=|\s+)?(.*)", text)
+            if option:
+                target = local(root, path, option[2].strip())
+                full = os.path.join(root, target)
+                if UNSCANNED_DIRS & set(target.split("/")):  # not walked here, so not checked in turn
+                    bad = True
+                elif option[1] in ("-e", "--editable"):
+                    bad = not target or not os.path.isdir(full)
                 else:
-                    bad = bool(text) and not text.startswith("-") and not PIN.fullmatch(text)
-                if bad:
-                    out.append(f"{path}:{start}")
-                logical, start = "", 0
+                    bad = not target or not os.path.isfile(full) or not requirements_file(os.path.basename(target))
+            else:
+                bad = bool(text) and not text.startswith("-") and not PIN.fullmatch(text)
+            if bad:
+                out.append(f"{path}:{start}")
+            logical, start = "", 0
     return out
 
 

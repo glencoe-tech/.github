@@ -78,26 +78,29 @@ file: `(file, ecosystem, package, vulnerability)`.
   any error, writing no complete report, or a report that disagrees with its exit code. That includes
   an OSV outage (osv-scanner v2.7.1 logs the failed query and exits 127) and a scan past 300 s. If only
   the base cannot be scanned, for any of these reasons, a warning names the error, the baseline is empty
-  and every finding counts as new: stricter, never looser. Our 300 s limit must stay at or under
-  osv-scanner's own query timeout, after which it would continue with partial results (a test pins it).
+  and every finding counts as new: stricter, never looser. The 300 s limit stays at or under
+  osv-scanner's own OSV query timeout, so a slow OSV fails here first (a test pins it).
 - **A dependency it cannot see is not a pass** (exit 2). Every `package.json`, `pyproject.toml`,
   `setup.py`, `setup.cfg`, `Pipfile` or `*requirements*.in` that declares dependencies needs a lockfile
   osv-scanner read, beside it or in a parent directory whose lockfile names it as a member: npm
   `package-lock.json` (`packages`), `pnpm-lock.yaml` (`importers`), `uv.lock` (editable or virtual
   sources) or a requirements file's local `-e`. Other lockfiles cover their own directory only. Locks:
   npm `package-lock.json`, `pnpm-lock.yaml`,
-  `yarn.lock` or `bun.lock`; Python `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`,
+  `yarn.lock` or `bun.lock`; Python `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`,
   `*requirements*.txt` or pip-compile `*requirements*.lock` (passed to osv-scanner as requirements files,
   which it would not read by name). A `go.mod` with a `require` is its own lockfile. Dependencies count
   in any form npm or the Python tools install: `peerDependencies`, Poetry groups, PDM and uv dev
   dependencies, and `dynamic` dependencies. `node_modules/`,
-  `vendor/` and `testdata/` are not checked for manifests; lockfiles there are still scanned.
+  `vendor/` and `testdata/` are not checked for manifests or pins; lockfiles osv-scanner reads by name
+  there are still scanned.
 - **Every requirements line is an exact pin** (`name==version`, hashes and markers allowed), or the
   check cannot run (exit 2): osv-scanner cannot match a URL, a variable or most ranges to an advisory,
   and records `>=`, `<=` or `~=` as that one bound. pip-compile writes pins. `-e` must be a directory in
   the repository, whose own manifest is then covered as above; a VCS URL or a path outside is refused.
   `-r` must name a requirements file in the repository (a name listed above), which is checked in turn.
-  `-c` constraints add no package and are not checked.
+  `-c` constraints add no package and are not checked. `-r` and `-e` may not point into `node_modules/`,
+  `vendor/` or `testdata/`. A requirements file may not join lines with a carriage return, form feed
+  or Unicode line separator: pip splits on them, osv-scanner does not.
 - A repository that must take a vulnerability with no fix records an exception first, in a
   contract-only pull request. That pull request is scanned within `.github/policy/` only, the one place
   it can add a file, and its exceptions must be valid. If the base's exceptions file is invalid, such a
@@ -176,7 +179,8 @@ Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitat
   organization secret.
 - The vulnerability check sees only what osv-scanner extracts: lockfiles and manifests it supports, not
   vendored or copied code, binaries, or container images. It refuses what the OSV database knew at the
-  time of the run.
+  time of the run. Python requirements under other names (`requirements/base.txt`, `*.pip`) are read by
+  neither osv-scanner nor the coverage rule: keep them named `*requirements*.txt` or `*requirements*.lock`.
 - Whoever can change the ruleset, its bypass or its pin can remove it.
 
 ## Self-test
