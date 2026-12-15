@@ -1590,6 +1590,36 @@ class CommandLine(unittest.TestCase):
             lock = qp.effective(profile)
         self.assertEqual(sorted(qp._entry_key(item) for item in lock["not_analysed"]), ["x:SC1* ~ stopped", "x:fatal"])
 
+    def test_the_lock_does_not_depend_on_the_order_of_not_analysed_entries(self) -> None:
+        entries = [{"rule": "x:SC1*", "message": "stopped"}, "x:fatal", "a:syntax"]
+        recorded = []
+        with tempfile.TemporaryDirectory() as directory:
+            for order in (entries, list(reversed(entries))):
+                profile = {"name": "t", "version": "1.0.0", "dir": directory, "root": str(ROOT), "tools": {}, "checks": [],
+                           "effective": [], "not_analysed": order}
+                (Path(directory) / "profile.json").write_text(json.dumps(profile))
+                recorded.append(qp.effective(profile)["not_analysed"])
+        # The profile file's own digest still changes; what the lock records about the gaps does not.
+        self.assertEqual(recorded[0], recorded[1])
+        self.assertEqual([qp._entry_key(item) for item in recorded[0]], ["a:syntax", "x:SC1* ~ stopped", "x:fatal"])
+
+    def test_a_tool_that_stopped_part_way_cannot_enter_an_inventory(self) -> None:
+        """A message-pattern entry is refused by `inventory` too, not only by the ratchet."""
+        stopped = {"rule": "shellcheck:SC1072", "path": "run.sh", "line": 3, "end_line": 3,
+                   "message": "Fix any mentioned problems and try again.", "fingerprint": "s" * 32}
+        ordinary = {**stopped, "rule": "shellcheck:SC2086", "message": "Double quote to prevent globbing", "fingerprint": "d" * 32}
+        with tempfile.TemporaryDirectory() as directory:
+            written = Path(directory) / "inventory.json"
+            with mock.patch.object(qp, "collect", return_value=[ordinary, stopped]), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 2)
+            self.assertIn("shellcheck:SC1072 run.sh", err.getvalue())
+            self.assertFalse(written.exists())
+            with mock.patch.object(qp, "collect", return_value=[ordinary, {**stopped, "rule": "shellcheck:SC1008",
+                                                                            "message": "This shebang was unrecognized."}]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 0, "a finding ShellCheck goes on after")
+
     def test_a_file_that_was_not_analysed_cannot_enter_an_inventory(self) -> None:
         fatal = {"rule": "eslint:fatal", "path": "src/a.ts", "line": 1, "end_line": 1, "message": "Parsing error",
                  "fingerprint": "f" * 32}

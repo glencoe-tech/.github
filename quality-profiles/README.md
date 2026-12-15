@@ -203,8 +203,12 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
   before running a profile. With that, the typescript, styles, config-files and github-actions profiles
   were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
-  2026-12-14: baselines of 131 and 24 findings, each repository passing `ratchet` against its own baseline,
+  2026-12-14: baselines of 131 and 25 findings, each repository passing `ratchet` against its own baseline,
   and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
+- **zizmor drops a workflow its schema rejects** (for example a job-level `concurrency: 1`) with only a
+  warning, and reports no finding for it, when another workflow in the repository is valid
+  (glencoe-tech/.github#54). The fix (`--strict-collection`) changes the invocation, so it is a major
+  version of github-actions. Until it lands, no repository is enrolled in the github-actions profile.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
