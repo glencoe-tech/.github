@@ -49,9 +49,9 @@
   },
   "configuration": {
     "hadolint.yaml": "14099f477c00a08d85b799aaee95c9644ca5a120e30956efa6fb9849f77b27f3",
-    "profile.json": "2dcd33794e42d57c7fe38114b69b4dc889d19919d577edb169f3c5828ba1f60a"
+    "profile.json": "abd535268812fa549cc4f5d89828793bbcf14bcf8b66f4f2f2552da273461865"
   },
-  "digest": "890535c1774764fb9244867f1a133652968168787e4a5c3081c5e4836f3ab7bb",
+  "digest": "7d85d69170e2f34f71dd69b2147a43e919db52b93ef1f0fb965a6d1f3dac699b",
   "effective_sources": [
     {
       "file": "hadolint.yaml",
@@ -72,7 +72,7 @@
   "not_analysed": [
     "hadolint:DL1000",
     {
-      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports",
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!",
       "rule": "hadolint:SC1*"
     }
   ],

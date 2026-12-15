@@ -69,10 +69,10 @@
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
     "ignore": "5549decb233c502bdcd2d3e0fcc4e7faac2c2cea5d60a7e330f62a16c4185283",
     "prettier.config.mjs": "02a886728843c126be3983b4036d9e4ff7bcdd0b980b6a745ef7ccaa33edb6d2",
-    "profile.json": "50812854022c5ede20da851cafe436b1aa224a901276f3a21ccf42e50f631459",
+    "profile.json": "ee0943c511813ea728e663a1adbeaa48fa68040243579b7723393dae6d82505b",
     "stylelint.config.mjs": "1e06a42825e5e39bc27f994fcfbc129508ff182727d0d7f4262927f97f4429c9"
   },
-  "digest": "e6ce1fce0b5466ca8bffa793767abf4ed4f40ff73d999697d119502a8ff52f72",
+  "digest": "3bf5556cfa9306e09c6f963d6361da4914049cb2c52ada1cd0a80b07bbc28ae7",
   "effective_sources": [
     {
       "argv": [
@@ -119,7 +119,9 @@
     "stylelint:declaration-property-value-no-unknown",
     "stylelint:property-no-unknown"
   ],
-  "not_analysed": [],
+  "not_analysed": [
+    "stylelint:CssSyntaxError"
+  ],
   "overlays": [],
   "profile": "styles",
   "rules": {
@@ -1553,5 +1555,5 @@
     "prettier": "3.10.2",
     "stylelint": "18.2.0"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

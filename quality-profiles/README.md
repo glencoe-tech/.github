@@ -5,8 +5,8 @@ technology Glencoe uses, one directory that pins established tools, configures t
 that configuration actually enforces, and proves it against fixtures.
 
 **Status:** built and qualified in the pinned toolchain image. Nothing calls these profiles yet: no
-workflow in this or any other repository runs them, and no repository is enrolled. Version 0.2.0 is
-uncalibrated: it has not been tuned against real repositories and must not be wired to a gate as is.
+workflow in this or any other repository runs them, and no repository is enrolled. A profile below
+1.0.0 is uncalibrated: it has not been tuned against real repositories and must not be wired to a gate as is.
 
 ## Coverage
 
@@ -120,21 +120,26 @@ unnoticed until that shrunk inventory is committed, so the caller commits it on 
 Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
 package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
 `not_analysed`, as a rule (`eslint:fatal`, `golangci-lint:typecheck`, `hadolint:DL1000`,
-`squawk:syntax-error`, `prettier:SyntaxError`) or as a rule pattern with a message pattern
+`squawk:syntax-error`, `prettier:SyntaxError`, `stylelint:CssSyntaxError`) or as a rule pattern with a message pattern
 (`actionlint:syntax-check` when it "could not parse as YAML", which zizmor and Prettier can let through
 for a file such as one with a `%YAML 1.2` directive). ShellCheck,
 whether run directly, by hadolint on a `RUN` script, or by actionlint on a `run:` step, says it stopped
 only in its wording ("Parsing stopped here", "Fix any mentioned problems and try again", "Fix to allow
-more checks", "ShellCheck only supports"), and its stop codes (SC1070, SC1071, SC1072, SC1073, SC1089)
-were found by breaking scripts in 55 ways: every run that stopped carried one of them, and no run that
-went on did. The self-test requires a fail fixture that produces each entry.
+more checks", "ShellCheck only supports … scripts. Sorry!"), and its stop codes (SC1070, SC1071, SC1072, SC1073,
+SC1089) were found by breaking scripts in 55 ways: every run that stopped carried one of them, and no run
+that went on did. SC1008 (an unrecognised shebang) says "ShellCheck only supports" too, but ShellCheck goes
+on to analyse the script, so the pattern does not match it. A parse error inside a backtick expansion
+carries the stop wording while the rest of the script is analysed; it is still counted as not analysed,
+since that expansion was not. The self-test requires a fail fixture that produces each entry.
 
 Such a finding is a gap to fix, never debt to carry. `inventory` refuses to write an inventory holding
 one. The ratchet counts one as new whatever an inventory entry or exception says, and never reports an
 exception as used for it, and an inventory entry naming one is still found, not resolved; it refuses an inventory that lists a rule-only entry (an inventory keeps no
 message, so the message patterns are enforced on the findings themselves). Declaring an entry is a
-strengthening; removing one is a weakening. The python, opentofu and styles profiles stop the run
-(exit 2) when their formatter cannot parse a file, so nothing of theirs reaches an inventory.
+strengthening; removing one is a weakening. The python and opentofu profiles stop the run (exit 2)
+when their formatter cannot parse a file, so nothing of theirs reaches an inventory. Styles once relied
+on the same, but Prettier strips front matter (`---` … `---`) that Stylelint cannot parse, so
+`stylelint:CssSyntaxError` is declared.
 
 Coverage findings are different on purpose: `gecq:not-type-checked`, `go:file-not-linted`,
 `gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration

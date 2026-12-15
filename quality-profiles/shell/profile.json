@@ -1,7 +1,7 @@
 {
   "name": "shell",
   "version": "0.3.0",
-  "not_analysed": [{"rule": "shellcheck:SC1*", "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports"}],
+  "not_analysed": [{"rule": "shellcheck:SC1*", "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!"}],
   "applies": ["*.sh", "*.bash"],
   "tools": {
     "shellcheck": {"version": "0.11.0", "argv": ["shellcheck"], "version_argv": ["shellcheck", "--version"]},

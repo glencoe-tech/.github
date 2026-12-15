@@ -62,9 +62,9 @@
   },
   "configuration": {
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
-    "profile.json": "93285047b9402d4f6af1c668142c61ef0ee197019133a330e5e7b28d2b21913f"
+    "profile.json": "d3eece2f9e52b69d8edf5103fd0fd072d6890e4c55599bd6c02bc2eaee11285a"
   },
-  "digest": "2fc33b33991aa12336580bfe42c0e43a57c266643cee106c26ca693ebbef03f1",
+  "digest": "7656a4f19bd12cd84a92b83edfddf0f74f71802d8a15ed81015b1037d705f80b",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -84,7 +84,7 @@
   ],
   "not_analysed": [
     {
-      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports",
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!",
       "rule": "actionlint:shellcheck"
     },
     {

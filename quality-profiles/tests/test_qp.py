@@ -928,12 +928,12 @@ class Ratchet(unittest.TestCase):
         control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
         self.assertEqual(control["result"], "PASS")
 
-    STOPPED = "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports"
+    STOPPED = r"Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\. Sorry!"
 
     def test_every_declared_not_analysed_entry_is_loaded_from_the_profiles(self) -> None:
         loaded = {(rule, check.pattern if check else None) for rule, check in qp.not_analysed_entries(ROOT)}
         self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
-                                  ("squawk:syntax-error", None), ("prettier:SyntaxError", None),
+                                  ("squawk:syntax-error", None), ("prettier:SyntaxError", None), ("stylelint:CssSyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
                                   ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
@@ -947,7 +947,10 @@ class Ratchet(unittest.TestCase):
         stopped = {"rule": "actionlint:shellcheck", "message": "shellcheck reported issue in this script: SC1089:error:1:10: "
                                                                 "Parsing stopped here. Is this keyword correctly matched up?"}
         self.assertTrue(qp.is_not_analysed(stopped, matchers))
-        self.assertTrue(qp.is_not_analysed({"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash"}, matchers))
+        self.assertTrue(qp.is_not_analysed({"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash/dash/ksh/'busybox sh' scripts. Sorry!"}, matchers))
+        # SC1008 shares the wording, but ShellCheck goes on to analyse the script.
+        self.assertFalse(qp.is_not_analysed({"rule": "shellcheck:SC1008", "message": "This shebang was unrecognized. ShellCheck only "
+                                                                               "supports sh/bash/dash/ksh/'busybox sh'. Add a 'shell' directive to specify."}, matchers))
         self.assertFalse(qp.is_not_analysed({**stopped, "message": "SC2086:info:1:6: Double quote to prevent globbing"}, matchers))
         self.assertFalse(qp.is_not_analysed({"rule": "shellcheck:SC2086", "message": "Fix to allow more checks"}, matchers),
                          "the rule pattern must match too")
@@ -1098,7 +1101,7 @@ class SelfTestRefusals(unittest.TestCase):
         if fixture.parent.name == "pass":
             return []
         if fixture.name.startswith("not-analysed-"):
-            return [{"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash/dash/ksh scripts."}]
+            return [{"rule": "shellcheck:SC1071", "message": "ShellCheck only supports sh/bash/dash/ksh/'busybox sh' scripts. Sorry!"}]
         return [{"rule": material.get(fixture.name, "shellcheck:SC0000")}]
 
     def test_the_control_passes(self) -> None:

@@ -1,7 +1,7 @@
 {
   "name": "docker",
   "version": "0.3.0",
-  "not_analysed": ["hadolint:DL1000", {"rule": "hadolint:SC1*", "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports"}],
+  "not_analysed": ["hadolint:DL1000", {"rule": "hadolint:SC1*", "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!"}],
   "applies": [
     "Dockerfile",
     "*/Dockerfile",
