@@ -49,9 +49,9 @@
     }
   },
   "configuration": {
-    "profile.json": "4af4ca5c43bd059736acf2232cc2d67d92231f2020efa50c1ee39c7748050687"
+    "profile.json": "1bd21b05fd4e6b5bf1a1ee0cba23d577524bc2ea655e5c1f8ca517acccb27f92"
   },
-  "digest": "c18ad8f4cc0c35ec87a2245e5581a34f6c77d21f44aa276eb87b3e9051a2a3a4",
+  "digest": "7722f572789146240b68dc782dc062f07ac609317a15477ffa580e6c5bc47535",
   "effective_sources": [],
   "exclusions": [],
   "material_rules": [
@@ -59,6 +59,12 @@
     "shellcheck:SC2045",
     "shellcheck:SC2086",
     "shfmt:format"
+  ],
+  "not_analysed": [
+    {
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!",
+      "rule": "shellcheck:SC1*"
+    }
   ],
   "overlays": [],
   "profile": "shell",
@@ -89,5 +95,5 @@
     "shellcheck": "0.11.0",
     "shfmt": "3.13.1"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

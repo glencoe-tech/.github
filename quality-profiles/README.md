@@ -5,8 +5,8 @@ technology Glencoe uses, one directory that pins established tools, configures t
 that configuration actually enforces, and proves it against fixtures.
 
 **Status:** built and qualified in the pinned toolchain image. Nothing calls these profiles yet: no
-workflow in this or any other repository runs them, and no repository is enrolled. Version 0.2.0 is
-uncalibrated: it has not been tuned against real repositories and must not be wired to a gate as is.
+workflow in this or any other repository runs them, and no repository is enrolled. A profile below
+1.0.0 is uncalibrated: it has not been tuned against real repositories and must not be wired to a gate as is.
 
 ## Coverage
 
@@ -36,7 +36,8 @@ Seventy material rules in all. No profile exists for a technology the estate doe
 
 ```text
 <profile>/
-  profile.json           name, version, pinned tools, the checks, material rules, exclusions, thresholds
+  profile.json           name, version, pinned tools, the checks, material rules, exclusions, thresholds,
+                         the rules that mean a file was not analysed
   <tool configuration>   passed to the tool explicitly; the target's own configuration is not read
   effective.lock.json    what the profile enforces (generated, never edited)
   fixtures/pass/<case>   correct code: must produce no finding
@@ -116,6 +117,36 @@ a live exception is new and fails, whatever the totals are. `ratchet --write` wr
 back without the entries that are resolved; it never adds one. A resolved finding can return
 unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
 
+Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
+package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
+`not_analysed`, as a rule (`eslint:fatal`, `golangci-lint:typecheck`, `hadolint:DL1000`,
+`squawk:syntax-error`, `prettier:SyntaxError`, `stylelint:CssSyntaxError`) or as a rule pattern with a message pattern
+(`actionlint:syntax-check` when it "could not parse as YAML", which zizmor and Prettier can let through
+for a file such as one with a `%YAML 1.2` directive). ShellCheck,
+whether run directly, by hadolint on a `RUN` script, or by actionlint on a `run:` step, says it stopped
+only in its wording ("Parsing stopped here", "Fix any mentioned problems and try again", "Fix to allow
+more checks", "ShellCheck only supports … scripts. Sorry!"), and its stop codes (SC1070, SC1071, SC1072, SC1073,
+SC1089) were found by breaking scripts in 55 ways: every run that stopped carried one of them, and no run
+that went on did. SC1008 (an unrecognised shebang) says "ShellCheck only supports" too, but ShellCheck goes
+on to analyse the script, so the pattern does not match it. A parse error inside a backtick expansion
+carries the stop wording while the rest of the script is analysed; it is still counted as not analysed,
+since that expansion was not. The self-test requires a fail fixture that produces each entry.
+
+Such a finding is a gap to fix, never debt to carry. `inventory` refuses to write an inventory holding
+one. The ratchet counts one as new whatever an inventory entry or exception says, and never reports an
+exception as used for it, and an inventory entry naming one is still found, not resolved; it refuses an inventory that lists a rule-only entry (an inventory keeps no
+message, so the message patterns are enforced on the findings themselves). Declaring an entry is a
+strengthening; removing one is a weakening. The python and opentofu profiles stop the run (exit 2)
+when their formatter cannot parse a file, so nothing of theirs reaches an inventory. Styles once relied
+on the same, but Prettier strips front matter (`---` … `---`) that Stylelint cannot parse, so
+`stylelint:CssSyntaxError` is declared.
+
+Coverage findings are different on purpose: `gecq:not-type-checked`, `go:file-not-linted`,
+`gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration
+leaves out (a tsconfig, a Go module, a submodule). They can be inventoried, so a repository can adopt
+the profiles before changing that configuration; each new one still fails the ratchet, and the
+inventory lists every file the tools do not yet see.
+
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only
 because of an exception reports `PASS WITH EXCEPTIONS` and lists who approved what: an override is
@@ -172,8 +203,12 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
   before running a profile. With that, the typescript, styles, config-files and github-actions profiles
   were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
-  2026-12-14: baselines of 131 and 24 findings, each repository passing `ratchet` against its own baseline,
+  2026-12-14: baselines of 131 and 25 findings, each repository passing `ratchet` against its own baseline,
   and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
+- **zizmor drops a workflow its schema rejects** (for example a job-level `concurrency: 1`) with only a
+  warning, and reports no finding for it, when another workflow in the repository is valid
+  (glencoe-tech/.github#54). The fix (`--strict-collection`) changes the invocation, so it is a major
+  version of github-actions. Until it lands, no repository is enrolled in the github-actions profile.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.

@@ -1,6 +1,7 @@
 {
   "name": "styles",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "not_analysed": ["stylelint:CssSyntaxError"],
   "applies": [
     "*.css",
     "*.scss"

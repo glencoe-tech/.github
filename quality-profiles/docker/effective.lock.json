@@ -49,9 +49,9 @@
   },
   "configuration": {
     "hadolint.yaml": "14099f477c00a08d85b799aaee95c9644ca5a120e30956efa6fb9849f77b27f3",
-    "profile.json": "ea8c59b7a3f1c480ec8879193ad284f1c836be6f6f0d7566575470af3f87d466"
+    "profile.json": "abd535268812fa549cc4f5d89828793bbcf14bcf8b66f4f2f2552da273461865"
   },
-  "digest": "b36aa3b89a0375f2e14fc9fd26e58ee32a19457bdbd4a2788927f88924df8a0e",
+  "digest": "7d85d69170e2f34f71dd69b2147a43e919db52b93ef1f0fb965a6d1f3dac699b",
   "effective_sources": [
     {
       "file": "hadolint.yaml",
@@ -68,6 +68,13 @@
     "hadolint:DL3007",
     "hadolint:DL3020",
     "hadolint:DL4006"
+  ],
+  "not_analysed": [
+    "hadolint:DL1000",
+    {
+      "message": "Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\\. Sorry!",
+      "rule": "hadolint:SC1*"
+    }
   ],
   "overlays": [],
   "profile": "docker",
@@ -95,5 +102,5 @@
   "tools": {
     "hadolint": "2.16.1"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

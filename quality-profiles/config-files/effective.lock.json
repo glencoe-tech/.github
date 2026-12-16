@@ -45,9 +45,9 @@
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
     "prettier.config.mjs": "3b970d6906b97b14fd3535eac17f9dff1cd70610db3cc467bc35bf5890b684a8",
     "prettierignore": "c6e320ea4aac2d01d77433365216cb05e37c970976c1018b4fbf0168312d20b8",
-    "profile.json": "bf4e52838089fb6c55b0164347489e287ddad9808bffeee8ef2a75e2f1bc49a7"
+    "profile.json": "a8b21bbac913c918e2caae2aa66d74c782a014ac5ecf9983d2bc34ce03734e98"
   },
-  "digest": "53944988181bb42efd7c5392deb44a63e00986a847a578aec766ea9ac66f5a2c",
+  "digest": "0ac3f8e3d5bc5ce7c9d090586e17842211ec8bac1e4cb34f954fd98d0ad1ae11",
   "effective_sources": [
     {
       "file": "prettierignore",
@@ -61,6 +61,9 @@
     "prettier:SyntaxError",
     "prettier:SyntaxError",
     "prettier:format"
+  ],
+  "not_analysed": [
+    "prettier:SyntaxError"
   ],
   "overlays": [],
   "profile": "config-files",
@@ -92,5 +95,5 @@
   "tools": {
     "prettier": "3.10.2"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
