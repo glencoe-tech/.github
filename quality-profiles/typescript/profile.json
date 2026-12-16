@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "applies": [
     "*.ts",
     "*.tsx",
@@ -96,7 +96,11 @@
         "--format",
         "json",
         "{files}"
-      ]
+      ],
+      "untyped_retry": {
+        "fatal": "was not found by the project service",
+        "env": "GECQ_UNTYPED_FILE"
+      }
     },
     {
       "id": "types",
@@ -142,6 +146,12 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--skipDefaultLibCheck",
+        "false",
+        "--strictBuiltinIteratorReturn",
+        "true",
+        "--allowUnreachableCode",
+        "false",
         "--noCheck",
         "false"
       ],
@@ -150,7 +160,33 @@
         "*.tsx",
         "*.mts",
         "*.cts"
-      ]
+      ],
+      "per_project": "tsconfig.json"
+    },
+    {
+      "id": "type-coverage",
+      "tool": "tsc",
+      "parser": "tsc-coverage",
+      "argv": [
+        "--listFilesOnly",
+        "-p",
+        "."
+      ],
+      "project": "tsconfig.json",
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts"
+      ],
+      "rule": "not-type-checked",
+      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig",
+      "config_argv": [
+        "--showConfig",
+        "-p",
+        "."
+      ],
+      "declaration_message": "a declaration file under skipLibCheck: tsc never checks it; set skipLibCheck to false or move its types into a .ts file"
     },
     {
       "id": "suppressions",
@@ -163,8 +199,8 @@
         },
         {
           "rule": "suppression-ts-ignore",
-          "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error",
-          "message": "a type-suppression directive is a finding; relief is a dated exception"
+          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
+          "message": "a type-suppression directive (any case) is a finding; relief is a dated exception"
         },
         {
           "rule": "focused-test",
@@ -361,6 +397,26 @@
     {
       "rule": "tsc:TS7006",
       "fixture": "type-check-switched-off"
+    },
+    {
+      "rule": "tsc:TS7027",
+      "fixture": "unreachable-code"
+    },
+    {
+      "rule": "eslint:max-statements",
+      "fixture": "long-function"
+    },
+    {
+      "rule": "tsc:TS2322",
+      "fixture": "monorepo"
+    },
+    {
+      "rule": "gecq:not-type-checked",
+      "fixture": "outside-project"
+    },
+    {
+      "rule": "gecq:suppression-ts-ignore",
+      "fixture": "type-error-suppressed"
     }
   ],
   "overlays": [

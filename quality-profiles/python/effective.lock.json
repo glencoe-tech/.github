@@ -40,6 +40,13 @@
       "parser": "ruff-json",
       "tool": "ruff"
     },
+    "nesting": {
+      "files": [
+        "*.py"
+      ],
+      "max_depth": 5,
+      "parser": "python-nesting"
+    },
     "suppressions": {
       "parser": "scan",
       "rules": [
@@ -103,10 +110,10 @@
   },
   "configuration": {
     "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
-    "profile.json": "f7dcc3f5a28560f3915efc48998b7b0081dc37f43351b85d089f47fb38abb0d7",
-    "ruff.toml": "d7a96d5060231b27a75cd6f5b4cc13f4c76559c88048b50155ded849c7d4b064"
+    "profile.json": "ac868e3e49c5fe2edbd5340bae698b3a1a8aa0348c347235688a3021feb33288",
+    "ruff.toml": "7c825e471340b2138eebdb940bec7df2a63a2a516955c58999fdd57c91d461e8"
   },
-  "digest": "e5db16f988e172da51852cc6ae1f7ca275aaaca9b95e3e34db61135392ad1e8f",
+  "digest": "2793183c90f0a25176b7cec714ed56f331dfebe5baf049d0e1f1d5cfe7b9d7ec",
   "effective_sources": [
     {
       "argv": [
@@ -122,7 +129,6 @@
         "linter.pylint.max_args",
         "linter.pylint.max_branches",
         "linter.pylint.max_statements",
-        "linter.pylint.max_nested_blocks",
         "linter.line_length"
       ],
       "tool": "ruff"
@@ -140,6 +146,7 @@
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
   ],
   "material_rules": [
+    "gecq:nesting-depth",
     "gecq:suppression-format-off",
     "gecq:suppression-mypy-directive",
     "gecq:suppression-no-type-check",
@@ -1665,7 +1672,6 @@
         "pylint": {
           "max-args": 8,
           "max-branches": 20,
-          "max-nested-blocks": 5,
           "max-statements": 60
         },
         "select": [
@@ -1699,7 +1705,6 @@
     "ruff:linter.mccabe.max_complexity": "20",
     "ruff:linter.pylint.max_args": "8",
     "ruff:linter.pylint.max_branches": "20",
-    "ruff:linter.pylint.max_nested_blocks": "5",
     "ruff:linter.pylint.max_statements": "60"
   },
   "thresholds": {
@@ -1732,5 +1737,5 @@
     "mypy": "2.2.0",
     "ruff": "0.15.20"
   },
-  "version": "0.2.0"
+  "version": "1.0.0"
 }

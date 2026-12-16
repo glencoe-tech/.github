@@ -1,6 +1,8 @@
 // GECQ-001 typescript profile (TypeScript, JavaScript, React, Next.js, Astro). The gate passes this
 // file with --config and --no-inline-config, so a repository's own ESLint configuration and its
 // eslint-disable comments have no effect.
+import { readFileSync } from "node:fs";
+
 import js from "@eslint/js";
 import nextPlugin from "@next/eslint-plugin-next";
 import astro from "eslint-plugin-astro";
@@ -35,15 +37,18 @@ const config = [
       complexity: ["error", 20],
       "max-depth": ["error", 5],
       "max-params": ["error", 8],
+      "max-statements": ["error", 60],
     },
   },
   {
     files: TS,
-    // Tool configuration files usually sit outside the project's `include`; they are linted with the
-    // default project instead of failing the run.
+    // Every TypeScript file is linted with the tsconfig typescript-eslint finds for it. A file no tsconfig
+    // includes (often a tool's `*.config.ts`) is linted again without type information (GECQ_UNTYPED_FILE,
+    // at the end). A default project is not used: typescript-eslint refuses any file it covers that a
+    // tsconfig also includes, which turned a correctly included config into a fatal.
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ["*.config.ts", "*.config.mts", "*.config.cts"] },
+        projectService: true,
         // The project is the repository being checked (the working directory), not this profile.
         tsconfigRootDir: process.cwd(),
       },
@@ -98,6 +103,21 @@ if (process.env.GECQ_NEXT === "1") {
       ...nextPlugin.configs["core-web-vitals"].rules,
       "@next/next/no-img-element": "error",
     },
+  });
+}
+
+// Files typescript-eslint could not type: on the first pass each gave only "was not found by the project
+// service". The profile runner lints exactly those again with GECQ_UNTYPED_FILE naming a JSON list of
+// them (a file, since a list in the environment has a size limit); a repository cannot set it. They get
+// every rule that needs no type information, instead of failing to parse and not being linted at all.
+const untypedFile = process.env.GECQ_UNTYPED_FILE;
+const untyped = untypedFile ? JSON.parse(readFileSync(untypedFile, "utf8")) : [];
+if (untyped.length > 0) {
+  // Paths, not globs: a bracket in a route directory (`app/[id]/page.ts`) must match itself, and a
+  // leading `#` would make the pattern a comment.
+  config.push({
+    files: untyped.map((path) => path.replace(/[[\]{}()*?!+@#\\]/g, "\\$&")),
+    ...tseslint.configs.disableTypeChecked,
   });
 }
 

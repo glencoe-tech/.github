@@ -1,6 +1,6 @@
 {
   "name": "go",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "applies": [
     "*.go"
   ],
@@ -128,7 +128,10 @@
     "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
   ],
   "thresholds": {
-    "complexity_ceiling": 20
+    "complexity_ceiling": 20,
+    "function_statements_ceiling": 60,
+    "cognitive_complexity_ceiling": 30,
+    "nested_if_complexity_ceiling": 8
   },
   "material_rules": [
     {
@@ -170,6 +173,18 @@
     {
       "rule": "golangci-lint:errcheck",
       "fixture": "generated-unchecked"
+    },
+    {
+      "rule": "golangci-lint:funlen",
+      "fixture": "long-function"
+    },
+    {
+      "rule": "golangci-lint:nestif",
+      "fixture": "deep-nesting"
+    },
+    {
+      "rule": "golangci-lint:gocognit",
+      "fixture": "deep-nesting"
     }
   ]
 }

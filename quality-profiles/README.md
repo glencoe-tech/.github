@@ -92,7 +92,17 @@ toolchain/               the pinned image every tool is qualified in
   off and `lock` refuses for tools that report their rules; for the others the self-test fails
   (`lock --write` still writes a lock in that case, and qualification rejects it). Drop the rule
   and its fixture together and `classify` reports both.
-- **Maintainability ceilings, not targets.** Complexity 20, parameters 8, nesting 5. The level at
+- **Maintainability ceilings, not targets.** Cyclomatic complexity 20, parameters 8, nesting 5 and 60
+  statements per function (Python and TypeScript); in Go, cyclomatic 20, cognitive 30, nested-`if` complexity 8
+  and 60 statements per function. Python nesting is checked by the profile itself (`gecq:nesting-depth`):
+  ruff has it only as a preview rule (PLR1702), and preview also changes stable rules (it stops `BLE001`
+  firing on a handler that logs `exc_info`), so preview stays off. Every block deeper than 5 is its own
+  finding, so a new deep block is new even in a function that already has one. It counts as PLR1702 does
+  (an `elif` adds no level; blocks around a nested `def` count inside it; a class body adds none) except
+  that `match` adds a level and blocks at module or class level are judged on their own, both stricter.
+  TypeScript reports
+  unreachable code (`--allowUnreachableCode false`), and every TypeScript file the type check does not
+  reach (`gecq:not-type-checked`, below). The TypeScript ceilings do not apply to `.astro` files. The level at
   which review should ask questions is recorded under `thresholds` and is not a failure.
 
 ## Findings and the ratchet
@@ -157,13 +167,13 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
 
 ## Known limits
 
-- **The profiles have only been run on their own fixtures.** The TypeScript, Python (mypy) and Go
-  profiles need the target's dependencies installed, and TypeScript needs a `tsconfig.json` at the
-  root: without them an ordinary repository gets import and type-resolution findings or an error
-  (a monorepo with no root `tsconfig.json`, an import of a package that is not installed). The
-  qualification image holds no target dependencies and has no network. How the profiles behave on
-  real repositories is what the first canaries are for; nothing here should be made a merge
-  control before that calibration.
+- **Real repositories need their own dependencies installed first.** The TypeScript, Python (mypy) and Go
+  profiles resolve imports against the target's installed dependencies; the qualification image holds
+  none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
+  before running a profile. With that, the typescript, styles, config-files and github-actions profiles
+  were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
+  2026-12-14: baselines of 131 and 24 findings, each repository passing `ratchet` against its own baseline,
+  and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
@@ -187,8 +197,21 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   `ratchet --write` produces. Run without `--write`, or with the result discarded, the old inventory
   still admits the finding.
 
-- `tsc` checks the files the repository's `tsconfig.json` includes. A file left out of every project
-  is linted but not type-checked, and nothing reports that yet.
+- `tsc` checks the root `tsconfig.json` project, or, when there is none, every tracked `tsconfig.json`
+  (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
+  its own directory, with findings named from the repository root. A file none of those projects
+  checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
+  directory with no TypeScript of its own, under a solution-style tsconfig (`"files": []` with
+  `references`, which `tsc -p` does not follow), or a declaration file (`.d.ts`) under `skipLibCheck`.
+  Narrowing a tsconfig or setting `skipLibCheck` therefore adds `gecq:not-type-checked` findings, which
+  the ratchet refuses as new. Linting is separate from this: ESLint types every file a tsconfig it finds
+  includes (a solution-style root's references and a package's own tsconfig count), so a file `tsc` does
+  not check still gets the type-aware rules. Only a file ESLint cannot type ("not found by the project
+  service") is linted a second time, with every rule that needs no type information; the runner passes
+  that list in a file (`GECQ_UNTYPED_FILE`), which a repository cannot set. The strict options are forced
+  from the command line, `strictBuiltinIteratorReturn`, `noCheck` and `skipDefaultLibCheck` included; a
+  tsconfig cannot turn them off. A tool that cannot be started is an error exit (2). `@ts-nocheck`, `@ts-ignore` and `@ts-expect-error` are findings in any
+  letter case.
 - Type-aware ESLint reads the repository's `tsconfig.json`; in a non-strict project several
   type-aware rules report that strict null checks are off.
 - Astro files are linted but not formatted (no Prettier plugin is installed for them).

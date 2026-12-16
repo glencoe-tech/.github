@@ -7,9 +7,12 @@
       "contextcheck",
       "errorlint",
       "exhaustive",
+      "funlen",
+      "gocognit",
       "gocyclo",
       "gosec",
       "misspell",
+      "nestif",
       "noctx",
       "nolintlint",
       "predeclared",
@@ -24,6 +27,16 @@
       "nolintlint": {
         "require-explanation": true,
         "require-specific": true
+      },
+      "funlen": {
+        "lines": -1,
+        "statements": 60
+      },
+      "gocognit": {
+        "min-complexity": 30
+      },
+      "nestif": {
+        "min-complexity": 9
       }
     },
     "exclusions": {

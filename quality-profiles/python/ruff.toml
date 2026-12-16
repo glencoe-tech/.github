@@ -28,7 +28,8 @@ max-complexity = 20
 max-args = 8
 max-branches = 20
 max-statements = 60
-max-nested-blocks = 5
+# Nesting (5) is checked by the profile itself (gecq:nesting-depth): ruff ships PLR1702 only as a preview rule,
+# and turning preview on changes stable rules too (it stops BLE001 firing on a handler that logs exc_info).
 
 [lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]

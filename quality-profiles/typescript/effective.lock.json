@@ -60,7 +60,11 @@
         "{files}"
       ],
       "parser": "eslint-json",
-      "tool": "eslint"
+      "tool": "eslint",
+      "untyped_retry": {
+        "env": "GECQ_UNTYPED_FILE",
+        "fatal": "was not found by the project service"
+      }
     },
     "suppressions": {
       "parser": "scan",
@@ -71,8 +75,8 @@
           "rule": "suppression-eslint-disable"
         },
         {
-          "message": "a type-suppression directive is a finding; relief is a dated exception",
-          "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error",
+          "message": "a type-suppression directive (any case) is a finding; relief is a dated exception",
+          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
           "rule": "suppression-ts-ignore"
         },
         {
@@ -91,6 +95,30 @@
           "rule": "suppression-prettier-ignore"
         }
       ]
+    },
+    "type-coverage": {
+      "argv": [
+        "--listFilesOnly",
+        "-p",
+        "."
+      ],
+      "config_argv": [
+        "--showConfig",
+        "-p",
+        "."
+      ],
+      "declaration_message": "a declaration file under skipLibCheck: tsc never checks it; set skipLibCheck to false or move its types into a .ts file",
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts"
+      ],
+      "message": "no project the type check runs includes this file, so its type errors are not reported; add it to a tsconfig",
+      "parser": "tsc-coverage",
+      "project": "tsconfig.json",
+      "rule": "not-type-checked",
+      "tool": "tsc"
     },
     "types": {
       "argv": [
@@ -127,6 +155,12 @@
         "true",
         "--exactOptionalPropertyTypes",
         "true",
+        "--skipDefaultLibCheck",
+        "false",
+        "--strictBuiltinIteratorReturn",
+        "true",
+        "--allowUnreachableCode",
+        "false",
         "--noCheck",
         "false"
       ],
@@ -143,19 +177,20 @@
       ],
       "parser": "regex-lines",
       "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
+      "per_project": "tsconfig.json",
       "tool": "tsc"
     }
   },
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "b9d0ef0f229201751f5c50321909baf3264d8f49ed3d91469564590ccbb69d80",
+    "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "b4054578c91004b196991723d3b08845d3cdcd871e82527e6259cf7a8af823a1",
+    "profile.json": "ba21da2e3aea0af4b53d3e6144ed7cd62541df9db06507bd23f5cebc64945f11",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "447ae8199405bfb3b7575e851834ccf11b6d3f77bb7e301b8e20af91936f32c3",
+  "digest": "d8aef4ae77f95c095bc3aaf59f2c3f1d5d8ab0730134f33e13498e62a96cb5b1",
   "effective_sources": [
     {
       "argv": [
@@ -263,17 +298,22 @@
     "eslint:@typescript-eslint/no-unused-vars",
     "eslint:astro/no-conflict-set-directives",
     "eslint:jsx-a11y/alt-text",
+    "eslint:max-statements",
     "eslint:no-unused-vars",
     "eslint:react-hooks/rules-of-hooks",
     "eslint:simple-import-sort/imports",
     "gecq:focused-test",
+    "gecq:not-type-checked",
     "gecq:suppression-eslint-disable",
     "gecq:suppression-prettier-ignore",
+    "gecq:suppression-ts-ignore",
     "gecq:unconditional-skip",
     "prettier:format",
+    "tsc:TS2322",
     "tsc:TS2532",
     "tsc:TS7006",
-    "tsc:TS7006"
+    "tsc:TS7006",
+    "tsc:TS7027"
   ],
   "overlays": [
     {
@@ -3367,6 +3407,36 @@
       ],
       "severity": "error"
     },
+    "eslint:max-statements@js": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@next-tsx": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@test": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@ts": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
+    "eslint:max-statements@tsx": {
+      "options": [
+        60
+      ],
+      "severity": "error"
+    },
     "eslint:no-async-promise-executor@astro": {
       "options": [],
       "severity": "error"
@@ -5136,37 +5206,19 @@
       "ecmaFeatures": {
         "jsx": true
       },
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:test:linterOptions": {
       "reportUnusedDisableDirectives": 2
     },
     "eslint:test:parserOptions": {
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:ts:linterOptions": {
       "reportUnusedDisableDirectives": 2
     },
     "eslint:ts:parserOptions": {
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "eslint:tsx:linterOptions": {
       "reportUnusedDisableDirectives": 2
@@ -5175,13 +5227,7 @@
       "ecmaFeatures": {
         "jsx": true
       },
-      "projectService": {
-        "allowDefaultProject": {
-          "0": "*.config.ts",
-          "1": "*.config.mts",
-          "2": "*.config.cts"
-        }
-      }
+      "projectService": true
     },
     "prettierignore": [
       "node_modules",
@@ -5254,5 +5300,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "0.2.0"
+  "version": "1.0.0"
 }

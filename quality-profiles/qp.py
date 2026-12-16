@@ -21,6 +21,7 @@ output is an error, never "no findings".
 from __future__ import annotations
 
 import argparse
+import ast
 import configparser
 import datetime as dt
 from fnmatch import fnmatch
@@ -96,8 +97,11 @@ def listing(directory: Path) -> tuple[list[str], list[dict[str, Any]]]:
       listed file, a submodule, a nested repository and a special file are each reported as
       `gecq:path-not-checked`;
     - a regular file that cannot be read is an error."""
-    listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                            capture_output=True, check=False)
+    try:
+        listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                capture_output=True, check=False)
+    except OSError as error:
+        raise QualityError(f"git could not be started: {error}") from error
     if listed.returncode != 0 or not listed.stdout.strip(b"\0"):
         skip = {".git", "node_modules", ".venv", "__pycache__", ".terraform"}
         return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*")
@@ -162,13 +166,22 @@ def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, s
     return env
 
 
+def _run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    """Run a tool. A tool that cannot be started (missing, or an argument or environment too large for the
+    system) is an error exit (2), never a traceback that reads as findings (1)."""
+    try:
+        return subprocess.run(list(argv), capture_output=True, text=True, check=False, **options)
+    except OSError as error:
+        raise QualityError(f"{Path(str(argv[0])).name} could not be started: {error}") from error
+
+
 def tool_version(profile: Mapping[str, Any], tool: str) -> str:
     """The version the tool reports. It must contain the version the profile pins."""
     spec = profile["tools"][tool]
     argv = _expand(spec["version_argv"], profile)
     if shutil.which(argv[0]) is None and not Path(argv[0]).exists():
         raise QualityError(f"{profile['name']}: tool {tool!r} is not installed ({argv[0]})")
-    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    done = _run(argv)
     reported = (done.stdout + done.stderr).strip()
     first = reported.splitlines()[0] if reported else "nothing"
     if done.returncode != 0:
@@ -188,19 +201,91 @@ def _selected(check: Mapping[str, Any], files: Sequence[str]) -> list[str]:
 
 
 def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
-              env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+              env: Mapping[str, str] | None = None, report_root: Path | None = None) -> list[dict[str, Any]]:
+    """Run one check in `directory`. Paths are reported from `report_root` (the repository) when the tool
+    runs in a subdirectory of it, and a path outside the repository is an error."""
     selected = _selected(check, files)
     if check.get("files") and not selected:
         return []
     if check["parser"] == "scan":
         return _scan(check, directory, selected)
+    if check["parser"] == "python-nesting":
+        return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
+    if check["parser"] == "tsc-coverage":
+        return _tsc_coverage(profile, check, directory, selected, env)
+    if check.get("per_project"):
+        # A tool that checks one project at a time (tsc -p .): the repository's root project when it has one,
+        # otherwise every tracked project file that holds a selected file (a monorepo's packages), each run
+        # from its own directory and reported with paths from the repository root.
+        # A file two projects both check (a sibling import) is reported once: a finding is dropped only
+        # when an earlier project already reported it, never within one project's own report. A file
+        # no project checks is the `tsc-coverage` check's finding.
+        found: list[dict[str, Any]] = []
+        earlier: set[tuple[Any, ...]] = set()
+        for sub in _project_dirs(directory, check["per_project"], selected):
+            inner = {key: value for key, value in check.items() if key != "per_project"}
+            prefix = f"{sub}/" if sub else ""
+            items = run_check(profile, inner, directory / sub if sub else directory,
+                              [path.removeprefix(prefix) for path in selected if path.startswith(prefix)], env,
+                              report_root=directory)
+            keys = [(item["path"], item["line"], item["rule"], item["message"]) for item in items]
+            found.extend(item for item, key in zip(items, keys) if key not in earlier)
+            earlier.update(keys)
+        return found
+    base_env = dict(env if env is not None else os.environ)
+    retry = check.get("untyped_retry")
+    if retry:
+        base_env.pop(retry["env"], None)  # the profile names the untyped files; a caller cannot
+    found = _run_tool(profile, check, directory, selected, base_env)
+    if retry:
+        found = _untyped_retry(profile, check, directory, found, base_env, retry)
+    for item in found:
+        item["path"] = _relative(item["path"], directory)
+        if report_root is not None and not Path(item["path"]).is_absolute():
+            # A project in a subdirectory can report a file it imports from a sibling (`../domain/x.ts`):
+            # it is named from the repository root, and only a path outside the repository is refused.
+            item["path"] = Path(os.path.relpath(os.path.normpath(directory / item["path"]), report_root)).as_posix()
+        if item["path"].startswith("../") or Path(item["path"]).is_absolute():
+            raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} reported a file outside the directory "
+                               f"being checked: {item['path']}")
+        item["rule"] = f"{check['tool']}:{item['rule']}"
+        item["check"] = check["id"]
+    return found
+
+
+def _untyped_retry(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, found: list[dict[str, Any]],
+                   env: Mapping[str, str], retry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Lint again, without type information, only the files the linter could not type.
+
+    typescript-eslint answers a file no tsconfig it finds includes with one fatal message (`retry["fatal"]`)
+    and lints nothing else in it. Those files, and only those, are linted a second time with every rule
+    that needs no type information; the file naming them is passed in `retry["env"]`, never on the command
+    line or in the environment, which have size limits. Every other file keeps its type-aware findings.
+    Whether the type check reaches a file is the `tsc-coverage` check's question, not this one."""
+    untyped = sorted({_relative(item["path"], directory) for item in found
+                      if item["rule"] == "fatal" and retry["fatal"] in item["message"]})
+    if not untyped:
+        return found
+    if "{files}" not in check["argv"]:
+        raise QualityError(f"{profile['name']}/{check['id']}: untyped_retry needs a check that takes {{files}}")
+    with tempfile.TemporaryDirectory(prefix="qp-untyped-") as scratch:
+        listed = Path(scratch) / "untyped.json"
+        listed.write_text(json.dumps(untyped), encoding="utf-8")
+        again = _run_tool(profile, check, directory, untyped, {**env, retry["env"]: str(listed)})
+    names = set(untyped)
+    return [item for item in found if _relative(item["path"], directory) not in names] + again
+
+
+def _run_tool(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, selected: Sequence[str],
+              env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Run the check's tool on `selected` and read its findings, with paths as the tool wrote them."""
     argv = _expand(profile["tools"][check["tool"]]["argv"] + check["argv"], profile, selected)
     # A tool that caches results by content can answer with what it found in another directory.
     # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
     with tempfile.TemporaryDirectory(prefix="qp-cache-") as cache:
-        run_env = {**(env if env is not None else os.environ), **{name: cache for name in check.get("fresh_cache_env", [])}}
-        done = subprocess.run(argv, cwd=directory, capture_output=True, text=True, check=False, env=run_env)
+        run_env = {**env, **{name: cache for name in check.get("fresh_cache_env", [])}}
+        done = _run(argv, cwd=directory, env=run_env)
     if done.returncode not in check.get("ok_exit", [0, 1]):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[:400]}")
@@ -211,14 +296,81 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     if done.returncode != 0 and not found and not check.get("exit_without_findings_ok"):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode} but no finding "
                            f"was read: {(done.stderr or done.stdout).strip()[:300]}")
-    for item in found:
-        item["path"] = _relative(item["path"], directory)
-        if item["path"].startswith("../") or Path(item["path"]).is_absolute():
-            raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} reported a file outside the directory "
-                               f"being checked: {item['path']}")
-        item["rule"] = f"{check['tool']}:{item['rule']}"
-        item["check"] = check["id"]
     return found
+
+
+def _project_dirs(directory: Path, name: str, selected: Sequence[str]) -> list[str]:
+    """The directories to run a per-project check in: "" when the root holds the project file, else every
+    tracked directory holding one (never under node_modules) that contains a selected file. With no
+    project file at all the root is returned, and the tool reports that itself."""
+    tracked = listing(directory)[0]
+    if name in tracked:
+        return [""]
+    dirs = sorted({str(Path(path).parent) for path in tracked
+                   if Path(path).name == name and "node_modules" not in Path(path).parts})
+    used = [sub for sub in dirs if any(path.startswith(f"{sub}/") for path in selected)]
+    return used or [""]
+
+
+# A declaration file as tsc names one: .d.ts, .d.mts, .d.cts, and .d.<ext>.ts (allowArbitraryExtensions).
+DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
+
+
+def _tsc_output(profile: Mapping[str, Any], check: Mapping[str, Any], argv: Sequence[str], where: Path,
+                env: Mapping[str, str] | None, sub: str) -> str:
+    done = _run(_expand(profile["tools"][check["tool"]]["argv"] + list(argv), profile), cwd=where, env=env)
+    if done.returncode != 0:
+        raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} could not read the project in "
+                           f"{sub or '.'}: {(done.stdout + done.stderr).strip()[:300]}")
+    return done.stdout
+
+
+def _tsc_covered(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                 env: Mapping[str, str] | None) -> set[str]:
+    """The selected files the type check really checks. The projects are the ones the `types` check runs
+    (`_project_dirs`); each lists its files (`tsc --listFilesOnly`, which follows `files`, `include`,
+    `exclude`, `extends` and imports) and shows its effective options (`tsc --showConfig`). Under
+    `skipLibCheck` tsc checks no declaration file, so a listed `.d.ts` is not counted."""
+    root = directory.resolve()
+    covered: set[str] = set()
+    for sub in _project_dirs(directory, check["project"], files):
+        where = directory / sub if sub else directory
+        try:
+            options = json.loads(_tsc_output(profile, check, check["config_argv"], where, env, sub)).get("compilerOptions", {})
+        except ValueError as error:
+            raise QualityError(f"{profile['name']}/{check['id']}: the options of {sub or '.'} could not be read ({error})") from error
+        skip_declarations = bool(options.get("skipLibCheck"))
+        for line in _tsc_output(profile, check, check["argv"], where, env, sub).splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            if not Path(text).is_absolute():
+                raise QualityError(f"{profile['name']}/{check['id']}: unexpected output from {check['tool']}: {text[:160]}")
+            try:
+                path = Path(text).resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue  # the standard library and packages outside the repository
+            if not (skip_declarations and DECLARATION.search(path)):
+                covered.add(path)
+    return covered
+
+
+def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                  env: Mapping[str, str] | None) -> list[dict[str, Any]]:
+    """Every selected file must be one the type check actually checks (`_tsc_covered`).
+
+    A file it does not check is a finding: outside every package, excluded, in a directory whose
+    tsconfig holds no file of its own, under a solution-style tsconfig (`"files": []` with
+    `references`, which `tsc -p` does not follow), or a declaration file under `skipLibCheck`. Narrowing
+    a tsconfig therefore produces new findings. The linter types files on its own (`_untyped_retry`)."""
+    covered = _tsc_covered(profile, check, directory, files, env)
+    out = []
+    for path in files:
+        if path in covered:
+            continue
+        message = check["declaration_message"] if DECLARATION.search(path) else check["message"]
+        out.append({**_finding(check["rule"], path, 1, None, message), "rule": f"gecq:{check['rule']}", "check": check["id"]})
+    return out
 
 
 def _relative(path: str, directory: Path) -> str:
@@ -381,6 +533,61 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
             for rule, pattern, message in rules:
                 if pattern.search(line):
                     out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
+    return out
+
+
+_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
+    """Every block nested deeper than `max_depth` is a finding of its own, at its line, so a new deep
+    block is a new finding even in a function that already has one.
+
+    Counting: if, for, while, with, try and match each add a level; an `elif` (read from the source
+    line) does not. A `def` or `class` adds no level and does not reset the count: blocks around a
+    nested function count inside it, as in ruff's PLR1702. Differences from PLR1702, all stricter:
+    `match` adds a level, and blocks at module or class level are checked on their own.
+    A file Python cannot parse is left to the linter, which reports it."""
+    limit = int(check["max_depth"])
+    out: list[dict[str, Any]] = []
+
+    def visit(nodes: Iterable[ast.AST], depth: int, scope: str, path: str, source: Sequence[str]) -> None:
+        for node in nodes:
+            if isinstance(node, _DEFINITIONS):
+                visit(node.body, depth, node.name, path, source)
+                continue
+            if not isinstance(node, _BLOCKS):
+                continue
+            level = depth + 1
+            if level > limit:
+                out.append({**_finding("nesting-depth", path, node.lineno, None,
+                                       f"a block in {scope} is nested {level} deep; the ceiling is {limit}"),
+                            "rule": "gecq:nesting-depth", "check": check["id"]})
+            children: list[ast.AST] = [*getattr(node, "body", []), *getattr(node, "finalbody", [])]
+            for handler in getattr(node, "handlers", []):
+                children.extend(handler.body)
+            for case in getattr(node, "cases", []):
+                children.extend(case.body)
+            orelse = getattr(node, "orelse", [])
+            if (isinstance(node, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
+                    and source[orelse[0].lineno - 1].lstrip().startswith("elif")):
+                visit(orelse, depth, scope, path, source)  # an elif is at its if's level; read from the text,
+                # not from columns, which a form feed or tab can make equal for an `else:` + `if`
+            else:
+                children.extend(orelse)
+            visit(children, level, scope, path, source)
+
+    for path in files:
+        try:
+            text = (directory / path).read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(text, filename=path)
+        except SyntaxError:
+            continue
+        except OSError as error:
+            raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
+        # The parser's own line breaks (\r\n, \r, \n), so a node's lineno indexes the right line.
+        visit(tree.body, 0, "<module>", path, re.split(r"\r\n|\r|\n", text))
     return out
 
 
