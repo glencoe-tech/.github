@@ -1,6 +1,6 @@
 {
   "name": "python",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "applies": [
     "*.py"
   ],
@@ -81,6 +81,8 @@
         "--no-incremental",
         "--cache-dir=/dev/null",
         "--explicit-package-bases",
+        "--python-executable",
+        "{target_python}",
         "{files}"
       ],
       "quiet": [

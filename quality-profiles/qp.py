@@ -150,9 +150,31 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
     for arg in argv:
         if arg == "{files}":
             out.extend(files)
-        else:
-            out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
+            continue
+        if "{target_python}" in arg:
+            if not profile.get("target_python"):
+                raise QualityError(f"{profile['name']}: the repository's own Python environment is needed, so that its "
+                                   "imports are checked: pass --target-python <its interpreter>")
+            arg = arg.replace("{target_python}", profile["target_python"])
+        out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
     return out
+
+
+def target_interpreter(path: str | os.PathLike[str]) -> str:
+    """The repository's Python, outside the checkout, whose installed packages mypy resolves imports from.
+    Kept as given, never resolved: a virtual environment's interpreter is a link, and resolving it would
+    name the base Python and lose the environment's packages."""
+    given = os.path.abspath(path)
+    if not os.path.isfile(given) or not os.access(given, os.X_OK):
+        raise QualityError(f"--target-python {path}: not an executable file")
+    try:
+        done = subprocess.run([given, "-c", "import sys; print(sys.version_info[0])"], capture_output=True, text=True,
+                              check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise QualityError(f"--target-python {path}: could not be started: {error}") from error
+    if done.returncode != 0 or done.stdout.strip() != "3":
+        raise QualityError(f"--target-python {path}: is not a Python 3 interpreter")
+    return given
 
 
 def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, str]:
@@ -599,8 +621,9 @@ PARSERS = {
 }
 
 
-def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None) -> list[dict[str, Any]]:
-    profile = load_profile(name, root)
+def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None,
+                target_python: str | None = None) -> list[dict[str, Any]]:
+    profile = {**load_profile(name, root), "target_python": target_interpreter(target_python) if target_python else None}
     # When this function lists the tree itself, the paths Git lists but that cannot be checked are
     # part of the result: a run that left them out would report a clean tree it never read.
     everything, unchecked = (list(files), []) if files is not None else listing(directory)
@@ -929,7 +952,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
     if not passing:
         failures.append("no pass fixture: a profile must show it accepts correct code")
     for fixture in passing:
-        found = run_profile(name, fixture, root)
+        found = run_profile(name, fixture, root, target_python=sys.executable)
         if found:
             failures.append(f"pass/{fixture.name}: expected no finding, got {sorted({f['rule'] for f in found})}")
     covered: set[str] = set()
@@ -939,7 +962,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         if not fixture.is_dir():
             failures.append(f"material rule {item['rule']}: fixture fail/{item['fixture']} is missing")
             continue
-        found = run_profile(name, fixture, root)
+        found = run_profile(name, fixture, root, target_python=sys.executable)
         produced.extend(found)
         rules = {f["rule"] for f in found}
         if item["rule"] not in rules:
@@ -947,7 +970,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         covered.add(item["fixture"])
     extra = sorted(p.name for p in (fixtures / "fail").iterdir() if p.is_dir() and p.name not in covered) if (fixtures / "fail").is_dir() else []
     for fixture in extra:
-        found = run_profile(name, fixtures / "fail" / fixture, root)
+        found = run_profile(name, fixtures / "fail" / fixture, root, target_python=sys.executable)
         produced.extend(found)
         if not found:
             failures.append(f"fail/{fixture}: expected a finding, got none")
@@ -1245,13 +1268,13 @@ def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -
     return {**inventory, "findings": [entry for entry in inventory.get("findings", []) if entry["fingerprint"] in present]}
 
 
-def collect(directory: Path, root: Path = ROOT) -> list[dict[str, Any]]:
+def collect(directory: Path, root: Path = ROOT, target_python: str | None = None) -> list[dict[str, Any]]:
     files, findings = listing(directory)
     names = census(files, root)
     if not names:
         raise QualityError(f"{directory}: no profile applies; nothing was checked")
     for name in names:
-        findings.extend(run_profile(name, directory, root, files))
+        findings.extend(run_profile(name, directory, root, files, target_python))
     return fingerprints(findings, directory)
 
 
@@ -1264,6 +1287,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--exceptions", type=Path)
+    # The repository's own Python environment (outside the checkout), for the python profile's mypy.
+    parser.add_argument("--target-python")
     options = parser.parse_args(argv)
     try:
         return _dispatch(options)
@@ -1285,7 +1310,7 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(census(tree(Path(args[0])))))
         return 0
     if options.command == "run":
-        found = run_profile(args[0], Path(args[1]).resolve())
+        found = run_profile(args[0], Path(args[1]).resolve(), target_python=options.target_python)
         print(json.dumps(found, indent=2))
         return int(bool(found))
     if options.command == "lock":
@@ -1314,7 +1339,7 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(verdict, indent=2))
         return int(not verdict["allowed"])
     directory = Path(args[0]).resolve()
-    current = collect(directory)
+    current = collect(directory, target_python=options.target_python)
     if options.command == "inventory":
         # A coverage gap a live, approved exception names stays out of the inventory (the exception, not the
         # inventory, lets it through). Every other gap is refused: it is never historical debt.

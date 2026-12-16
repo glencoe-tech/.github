@@ -17,7 +17,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Next.js | `typescript`, overlay `next` | `@next/eslint-plugin-next` 16.5.1, on only where the tree holds a `next.config.*` | included above |
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
-| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 20 |
+| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.12.2 (generated files included, no issue caps), gofmt and `go list` (Go 1.26.5) | 14 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
@@ -37,6 +37,19 @@ the estate does not use.
 50 per linter and one per line, so a finding past a cap never reached the ratchet. The profile turns all three
 caps off. An enrolled Go repository's inventory grows by the findings the caps were hiding; its baseline is
 generated at 2.0.0.
+
+**Python 3.0.0: mypy reads the repository's own environment.** A repository's lock usually pins its own
+mypy, so installing it into the toolchain's interpreter replaces the pinned mypy (qp then refuses), and
+installing it anywhere else hides every third-party import from mypy (`import-not-found`, and decorators
+it cannot see become `untyped-decorator`). Measured on glencoe-fastapi-template on 2026-12-16: 139
+`import-not-found` and 104 `untyped-decorator` without the environment, 117 real errors and no import
+failure with it. mypy now runs with `--python-executable` set to the interpreter given as
+`--target-python <path>` (`run`, `inventory`, `ratchet`): the caller installs the repository's lock into an
+environment outside the checkout (a virtual environment in the checkout would itself be checked) and
+passes its interpreter. The path is kept as given, never resolved, so a virtual environment keeps its
+packages. Without it, the python profile refuses (exit 2), as it does for a path that is not an
+executable Python 3. The self-test runs the fixtures with the toolchain's own interpreter, since they
+import nothing outside the standard library.
 
 **Python 2.0.0 calibration (CTO decisions C1-C7, 2026-12-16).** Ruff and mypy each read their own scope.
 
@@ -231,7 +244,8 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
 
 ## Known limits
 
-- **Real repositories need their own dependencies installed first.** The TypeScript, Python (mypy) and Go
+- **Real repositories need their own dependencies installed first** (for Python, into the environment given as
+  `--target-python`). The TypeScript, Python (mypy) and Go
   profiles resolve imports against the target's installed dependencies; the qualification image holds
   none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
   before running a profile. With that, the typescript, styles, config-files and github-actions profiles

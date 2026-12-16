@@ -172,8 +172,8 @@ class Tree(unittest.TestCase):
             os.symlink("no-such-file.py", repo / "dangling.py")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]):
-                alone = qp.run_profile("python", repo, ROOT)
-                given = qp.run_profile("python", repo, ROOT, ["ok.py"])
+                alone = qp.run_profile("python", repo, ROOT, target_python=sys.executable)
+                given = qp.run_profile("python", repo, ROOT, ["ok.py"], target_python=sys.executable)
             self.assertEqual([(f["rule"], f["path"]) for f in alone], [("gecq:path-not-checked", "dangling.py")])
             self.assertEqual(given, [])
 
@@ -193,7 +193,7 @@ class Tree(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]), \
                     contextlib.redirect_stdout(out):
-                status = qp.main(["run", "python", str(repo)])
+                status = qp.main(["run", "python", str(repo), "--target-python", sys.executable])
             found = json.loads(out.getvalue())
             self.assertEqual(status, 1)
             self.assertEqual(sorted((f["rule"], f["path"]) for f in found),
@@ -205,7 +205,7 @@ class Tree(unittest.TestCase):
             os.symlink("no-such-file.py", repo / "dangling.py")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             with mock.patch.object(qp, "run_profile", return_value=[]):
-                found = qp.collect(repo, ROOT)
+                found = qp.collect(repo, ROOT, target_python=sys.executable)
             self.assertEqual([(f["rule"], f["path"]) for f in found], [("gecq:path-not-checked", "dangling.py")])
             self.assertEqual(qp.ratchet(found, {"findings": []})["result"], "FAIL")
             again = qp.fingerprints([{k: v for k, v in found[0].items() if k != "fingerprint"}], repo)
@@ -593,7 +593,40 @@ class FailClosed(unittest.TestCase):
             with self.assertRaisesRegex(qp.QualityError, "no file"):
                 qp.run_profile("python", Path(directory), ROOT)
             with self.assertRaisesRegex(qp.QualityError, "no profile applies"):
-                qp.collect(Path(directory), ROOT)
+                qp.collect(Path(directory), ROOT, target_python=sys.executable)
+
+
+class TargetPython(unittest.TestCase):
+    def test_the_python_profile_refuses_to_type_check_without_the_repository_environment(self) -> None:
+        profile = {"name": "python", "dir": "/p", "target_python": None}
+        with self.assertRaisesRegex(qp.QualityError, "pass --target-python"):
+            qp._expand(["--python-executable", "{target_python}"], profile)
+        self.assertEqual(qp._expand(["--python-executable", "{target_python}"], {**profile, "target_python": "/e/bin/python"}),
+                         ["--python-executable", "/e/bin/python"])
+
+    def test_a_target_python_must_be_a_python_3_interpreter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "nothing"
+            with self.assertRaisesRegex(qp.QualityError, "not an executable file"):
+                qp.target_interpreter(missing)
+            plain = Path(directory) / "plain"
+            plain.write_text("x")
+            with self.assertRaisesRegex(qp.QualityError, "not an executable file"):
+                qp.target_interpreter(plain)
+            other = Path(directory) / "other"
+            other.write_text("#!/bin/sh\necho 2\n")
+            other.chmod(0o755)
+            with self.assertRaisesRegex(qp.QualityError, "not a Python 3 interpreter"):
+                qp.target_interpreter(other)
+        self.assertEqual(qp.target_interpreter(sys.executable), os.path.abspath(sys.executable))
+
+    def test_a_virtual_environment_interpreter_is_kept_as_given(self) -> None:
+        """Resolving the link would name the base Python and lose the environment's packages."""
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            given = env / "bin" / "python"
+            self.assertEqual(qp.target_interpreter(given), str(given))
 
 
 class LockClassification(unittest.TestCase):
@@ -1262,7 +1295,7 @@ class LiveProfiles(unittest.TestCase):
                 "def find(connection: sqlite3.Connection, name: str) -> list[tuple[str]]:\n"
                 "    return connection.execute(\"SELECT n FROM u WHERE n = '%s'\" % name).fetchall()  # noqa: S608\n"
             )
-            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, ["q.py"])}
+            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, ["q.py"], target_python=sys.executable)}
             self.assertIn("ruff:S608", rules)
             self.assertIn("gecq:suppression-noqa", rules)
 
@@ -1279,7 +1312,7 @@ class LiveProfiles(unittest.TestCase):
             (repo / "off.py").write_text('# mypy: ignore-errors\nVALUE: int = "wrong"\n')
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             (repo / ".gitignore").write_text("q.py\noff.py\n")
-            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT)}
+            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=sys.executable)}
             self.assertIn("ruff:S608", rules)
             self.assertIn("gecq:suppression-mypy-directive", rules)
 
@@ -1312,8 +1345,32 @@ class LiveProfiles(unittest.TestCase):
                 "def find(connection: sqlite3.Connection, name: str) -> list[tuple[str]]:\n"
                 "    return connection.execute(f\"SELECT n FROM u WHERE n = '{name}'\").fetchall()\n")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-            found = qp.run_profile("python", repo, ROOT)
+            found = qp.run_profile("python", repo, ROOT, target_python=sys.executable)
             self.assertIn(("ruff:S608", "caf\u00e9.py"), {(f["rule"], f["path"]) for f in found})
+
+    def test_mypy_reads_the_repository_environment_it_is_given(self) -> None:
+        """python 3.0.0: mypy resolves imports from the repository's own environment (outside the checkout),
+        not from the toolchain's, so a package the repository installs is type-checked against."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            (site / "extlib").mkdir()
+            (site / "extlib" / "__init__.py").write_text('def name() -> str:\n    return "x"\n')
+            (site / "extlib" / "py.typed").write_text("")
+            repo = base / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "use.py").write_text('"""Uses extlib."""\n\nfrom extlib import name\n\nCOUNT: int = name()\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            given = {(f["rule"], f["line"]) for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            toolchain = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=sys.executable)}
+            with self.assertRaisesRegex(qp.QualityError, "--target-python"):
+                qp.run_profile("python", repo, ROOT)
+        self.assertIn(("mypy:assignment", 5), given)
+        self.assertNotIn("mypy:import-not-found", {rule for rule, _ in given})
+        self.assertIn("mypy:import-not-found", toolchain)
 
     def test_go_code_cannot_be_hidden_from_the_linter(self) -> None:
         """A generated-file header, a build constraint, a nested module and testdata: each either gets
@@ -1373,7 +1430,7 @@ class LiveProfiles(unittest.TestCase):
             repo = Path(directory)
             (repo / "dockerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
             (repo / "build.Containerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
-            found = qp.collect(repo, ROOT)
+            found = qp.collect(repo, ROOT, target_python=sys.executable)
             self.assertEqual({f["path"] for f in found if f["rule"].startswith("hadolint:")}, {"dockerfile", "build.Containerfile"})
 
     def test_a_tracked_file_under_dist_or_coverage_is_checked(self) -> None:
@@ -1414,12 +1471,12 @@ class LiveProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copytree(ROOT / "go" / "fixtures" / "fail" / "unchecked-error", repo, dirs_exist_ok=True)
-            found = qp.collect(repo, ROOT)
+            found = qp.collect(repo, ROOT, target_python=sys.executable)
             self.assertTrue(all(not f["path"].startswith("..") and (repo / f["path"]).is_file() for f in found), found)
             first = next(f for f in found if f["rule"] == "golangci-lint:errcheck")
             source = (repo / "main.go").read_text()
             (repo / "main.go").write_text(source.replace('os.Remove("stale.txt")', 'os.Remove("another.txt")'))
-            second = next(f for f in qp.collect(repo, ROOT) if f["rule"] == "golangci-lint:errcheck")
+            second = next(f for f in qp.collect(repo, ROOT, target_python=sys.executable) if f["rule"] == "golangci-lint:errcheck")
             self.assertNotEqual(first["fingerprint"], second["fingerprint"])
 
     def test_ratchet_end_to_end_with_the_real_linter(self) -> None:
@@ -1433,14 +1490,14 @@ class LiveProfiles(unittest.TestCase):
                 "    return connection.execute(\"SELECT n FROM b WHERE n = ?\", (name,)).fetchall()\n"
             )
             (repo / "q.py").write_text(body)
-            baseline = qp.collect(repo, ROOT)
+            baseline = qp.collect(repo, ROOT, target_python=sys.executable)
             self.assertEqual([f["rule"] for f in baseline], ["ruff:S608"])
             inventory = {"findings": [{"fingerprint": f["fingerprint"]} for f in baseline]}
-            self.assertEqual(qp.ratchet(qp.collect(repo, ROOT), inventory)["result"], "PASS")
+            self.assertEqual(qp.ratchet(qp.collect(repo, ROOT, target_python=sys.executable), inventory)["result"], "PASS")
             swapped = body.replace("f\"SELECT n FROM a WHERE n = '{name}'\"", '"SELECT n FROM a WHERE n = ?", (name,)') \
                           .replace('"SELECT n FROM b WHERE n = ?", (name,)', "f\"SELECT n FROM b WHERE n = '{name}'\"")
             (repo / "q.py").write_text(swapped)
-            current = qp.collect(repo, ROOT)
+            current = qp.collect(repo, ROOT, target_python=sys.executable)
             self.assertEqual(len(current), len(baseline))  # one fixed, one added: the total is unchanged
             verdict = qp.ratchet(current, inventory)
             self.assertEqual((verdict["result"], len(verdict["new"]), len(verdict["resolved"])), ("FAIL", 1, 1))
@@ -1567,7 +1624,7 @@ class LiveTypeCoverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/b.ts": self.GOOD,
                                          "src/sub/tsconfig.json": '{"files": []}\n', "src/sub/a.ts": self.GOOD})
-            current = qp.collect(repo, ROOT)
+            current = qp.collect(repo, ROOT, target_python=sys.executable)
             # The fixture's tsconfig files are not Prettier-formatted (config-files); only the fatal matters here.
             self.assertEqual([(f["rule"], f["path"]) for f in current if not f["rule"].startswith("prettier:")],
                              [("eslint:fatal", "src/sub/a.ts")])
