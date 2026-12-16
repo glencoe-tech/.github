@@ -1,6 +1,6 @@
 {
   "name": "python",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "applies": [
     "*.py"
   ],
@@ -121,8 +121,8 @@
         },
         {
           "rule": "suppression-no-cover",
-          "pattern": "pragma:\\s*no cover",
-          "message": "a coverage exclusion in code is a finding; exclusions are declared by path"
+          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*#\\s*pragma:\\s*no cover\\b).*pragma:\\s*no cover",
+          "message": "a coverage exclusion in code is a finding, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path"
         },
         {
           "rule": "unconditional-skip",
@@ -166,7 +166,11 @@
     }
   ],
   "exclusions": [
-    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
+    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7)",
+    "mypy:no-untyped-def, mypy:no-untyped-call and mypy:type-arg in tests.* and *.tests.* modules: annotation presence in tests; annotated code is still type-checked (CTO 2026-12-16, C2)",
+    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/**, test_*.py and *_test.py: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
+    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values",
+    "ruff:T201 in **/scripts/** and **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "thresholds": {
     "complexity_reported_above": 10,
@@ -226,6 +230,14 @@
     {
       "rule": "gecq:nesting-depth",
       "fixture": "deep-nesting"
+    },
+    {
+      "rule": "gecq:suppression-no-cover",
+      "fixture": "no-cover"
+    },
+    {
+      "rule": "ruff:T201",
+      "fixture": "stray-print"
     }
   ]
 }

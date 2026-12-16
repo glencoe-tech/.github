@@ -32,6 +32,12 @@ max-statements = 60
 # and turning preview on changes stable rules too (it stops BLE001 firing on a handler that logs exc_info).
 
 [lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004"]
-"test_*.py" = ["S101", "PLR2004"]
-"*_test.py" = ["S101", "PLR2004"]
+# Tests (CTO, 2026-12-16, C3 and C6): unittest-style assertions (PT009, PT027, PT018), test names that quote
+# the behaviour (N802) and imports inside a test (PLC0415). S607 stays on everywhere.
+"tests/**" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
+"test_*.py" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
+"*_test.py" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
+# Command-line output (CTO, 2026-12-16, C4): printing is what a script and a module's __main__ do. A print in
+# any other production module is still a finding, and so is a magic value outside tests.
+"**/scripts/**" = ["T201"]
+"**/__main__.py" = ["T201"]
