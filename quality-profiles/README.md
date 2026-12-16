@@ -124,8 +124,8 @@ Two kinds of run, and only one of them qualifies a release.
 
 | Run | Command | Tools | Result |
 |---|---|---|---|
-| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed (Git) | 84 tests run, 16 are skipped and say so. **Not a qualification** |
-| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, the installed Node packages are the locked ones, every profile passes its self-test and all 100 tests run with none skipped, none marked as an expected failure and none failing |
+| Development | `python3 -I -m unittest discover -s quality-profiles/tests` | none needed (Git) | 86 tests run, 16 are skipped and say so. **Not a qualification** |
+| **Release qualification** | `quality-profiles/toolchain/qualify.sh > qualification.json` | every tool, in the pinned image | `QUALIFIED` only if every tool is present at its pin, the installed Node packages are the locked ones, every profile passes its self-test and all 102 tests run with none skipped, none marked as an expected failure and none failing |
 
 `toolchain/Dockerfile` builds the image: each binary by exact URL and SHA-256 for linux/arm64 and
 linux/amd64 (`toolchain/assets.txt`), the Python tools by version and wheel hash
@@ -193,8 +193,10 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
   type-aware rules report that strict null checks are off.
 - Astro files are linted but not formatted (no Prettier plugin is installed for them).
 - Container base images pinned by digest: hadolint has no rule for it.
-- Only the linux/arm64 image has been built and run. The linux/amd64 checksums are pinned but that
-  build is untested.
+- The linux/arm64 image is qualified. The linux/amd64 image builds, but qualifying it needs a native
+  x86_64 host: under emulation the Go toolchain crashes and the memory allocator in ruff prints a
+  warning into its output, so go and python fail. `.github/workflows/quality-profiles-qualify.yml`
+  (dispatch only) builds and qualifies it on a GitHub-hosted runner; the run is the record.
 
 ## Changing a profile
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+import io
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -174,6 +176,28 @@ class Tree(unittest.TestCase):
                 given = qp.run_profile("python", repo, ROOT, ["ok.py"])
             self.assertEqual([(f["rule"], f["path"]) for f in alone], [("gecq:path-not-checked", "dangling.py")])
             self.assertEqual(given, [])
+
+    def test_the_run_command_reports_every_kind_of_unchecked_path_and_fails(self) -> None:
+        """Through the command line: a submodule and a dangling link whose name the profile does not
+        match are both reported, each once, and `run` exits 1."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            inner = repo / "lib"
+            subprocess.run(["git", "init", "-q", str(inner)], check=True)
+            (inner / "x.py").write_text("VALUE = 4\n")
+            identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+            subprocess.run(["git", "-C", str(inner), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(inner), *identity, "commit", "-q", "-m", "x"], check=True)
+            os.symlink("no-such-file", repo / "notes.txt")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+            out = io.StringIO()
+            with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]), \
+                    contextlib.redirect_stdout(out):
+                status = qp.main(["run", "python", str(repo)])
+            found = json.loads(out.getvalue())
+            self.assertEqual(status, 1)
+            self.assertEqual(sorted((f["rule"], f["path"]) for f in found),
+                             [("gecq:path-not-checked", "lib"), ("gecq:path-not-checked", "notes.txt")])
 
     def test_an_unchecked_path_reaches_the_ratchet_as_a_new_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
