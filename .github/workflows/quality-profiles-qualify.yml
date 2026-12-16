@@ -25,7 +25,13 @@ jobs:
         with:
           persist-credentials: false
       - name: build the toolchain image
-        run: docker build --platform linux/amd64 -f quality-profiles/toolchain/Dockerfile -t gecq-qp-toolchain quality-profiles
+        # The base image is pinned by digest, so the pull needs no login and is made anonymously, with an
+        # empty Docker configuration. On 2026-12-16 the hosted image's own configuration held a Docker Hub
+        # entry that Docker Hub refused (401, run 49897857457; the entry was index.docker.io, run 49898266589).
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          docker build --platform linux/amd64 -f quality-profiles/toolchain/Dockerfile -t gecq-qp-toolchain quality-profiles
       - name: qualify
         run: |
           set +e
