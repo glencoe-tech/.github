@@ -1304,12 +1304,17 @@ class LiveProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
-            calls = "\n".join(f'\tos.Remove("stale{n}.txt")' for n in range(5))
-            (repo / "main.go").write_text("// Package main removes files.\npackage main\n\nimport \"os\"\n\n"
-                                          f"func main() {{\n{calls}\n\tos.Chmod(\"shared.txt\", 0o777)\n}}\n")
+            # Sixty-six unchecked calls, all from one linter (past the cap of 50 per linter) and many with the
+            # same text (past the cap of 3), and one line that two linters report (past the cap of one per line).
+            steps = [f'\tos.Remove("stale{n}.txt")' for n in range(5)] + [f"\tstep{n:02d}()" for n in range(60)]
+            steps.append('\tos.Chmod("shared.txt", 0o777)')
+            helpers = "".join(f"\nfunc step{n:02d}() error {{ return os.ErrClosed }}\n" for n in range(60))
+            source = ("// Package main removes files.\npackage main\n\nimport \"os\"\n\nfunc main() {\n"
+                      + "\n".join(steps) + "\n}\n" + helpers)
+            (repo / "main.go").write_text(source)
+            chmod_line = source.splitlines().index('\tos.Chmod("shared.txt", 0o777)') + 1
             found = qp.run_profile("go", repo, ROOT)
-        self.assertGreaterEqual(len([f for f in found if f["rule"] == "golangci-lint:errcheck"]), 6, found)
-        chmod_line = 12
+        self.assertEqual(len([f for f in found if f["rule"] == "golangci-lint:errcheck"]), 66, found)
         self.assertLessEqual({"golangci-lint:errcheck", "golangci-lint:gosec"},
                              {f["rule"] for f in found if f["line"] == chmod_line}, found)
 
