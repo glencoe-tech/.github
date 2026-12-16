@@ -32,12 +32,16 @@ max-statements = 60
 # and turning preview on changes stable rules too (it stops BLE001 firing on a handler that logs exc_info).
 
 [lint.per-file-ignores]
-# Tests (CTO, 2026-12-16, C3 and C6): unittest-style assertions (PT009, PT027, PT018), test names that quote
-# the behaviour (N802) and imports inside a test (PLC0415). S607 stays on everywhere.
+# Keys resolve from the repository root, where the check runs. A bare file-name key such as "test_*.py" also
+# matches that name in any production package, so the 2.0.0 test relaxations sit on test-directory keys only.
 "tests/**" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
-"test_*.py" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
-"*_test.py" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
-# Command-line output (CTO, 2026-12-16, C4): printing is what a script and a module's __main__ do. A print in
-# any other production module is still a finding, and so is a magic value outside tests.
-"**/scripts/**" = ["T201"]
+"**/tests/**" = ["S101", "PLR2004", "PT009", "PT027", "PT018", "N802", "PLC0415"]
+"test_*.py" = ["S101", "PLR2004"]
+"*_test.py" = ["S101", "PLR2004"]
+# Tests (CTO, 2026-12-16, C3 and C6): unittest-style assertions (PT009, PT027, PT018), test names that quote
+# the behaviour (N802) and imports inside a test (PLC0415), in a tests directory only. S607 stays on everywhere.
+# Command-line output (CTO, 2026-12-16, C4): the repository's own scripts/ directory and a package's
+# __main__.py print by design. A print in any other module, including a scripts/ package inside the product,
+# is still a finding, and so is a magic value outside tests.
+"scripts/**" = ["T201"]
 "**/__main__.py" = ["T201"]

@@ -121,8 +121,8 @@
         },
         {
           "rule": "suppression-no-cover",
-          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*#\\s*pragma:\\s*no cover\\b).*pragma:\\s*no cover",
-          "message": "a coverage exclusion in code is a finding, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path"
+          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)).*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)",
+          "message": "a coverage exclusion in code is a finding, in any spelling coverage.py honours, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path"
         },
         {
           "rule": "unconditional-skip",
@@ -166,11 +166,11 @@
     }
   ],
   "exclusions": [
-    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7)",
-    "mypy:no-untyped-def, mypy:no-untyped-call and mypy:type-arg in tests.* and *.tests.* modules: annotation presence in tests; annotated code is still type-checked (CTO 2026-12-16, C2)",
-    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/**, test_*.py and *_test.py: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
+    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7). The scan reads one line, so it cannot prove the `try` holds an import; review checks that",
+    "mypy:no-untyped-def and mypy:no-untyped-call in tests.* and *.tests.* modules: annotation presence in tests. Annotated code is still type-checked, generics included, but a value returned by an untyped helper is Any (CTO 2026-12-16, C2)",
+    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/** and **/tests/** only: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values",
-    "ruff:T201 in **/scripts/** and **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
+    "ruff:T201 in the repository's root scripts/** and in **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "thresholds": {
     "complexity_reported_above": 10,
@@ -238,6 +238,14 @@
     {
       "rule": "ruff:T201",
       "fixture": "stray-print"
+    },
+    {
+      "rule": "ruff:N802",
+      "fixture": "test-rules-outside-tests"
+    },
+    {
+      "rule": "ruff:PLC0415",
+      "fixture": "test-rules-outside-tests"
     }
   ]
 }

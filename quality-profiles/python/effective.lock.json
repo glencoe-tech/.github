@@ -71,8 +71,8 @@
           "rule": "suppression-format-off"
         },
         {
-          "message": "a coverage exclusion in code is a finding, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path",
-          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*#\\s*pragma:\\s*no cover\\b).*pragma:\\s*no cover",
+          "message": "a coverage exclusion in code is a finding, in any spelling coverage.py honours, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path",
+          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)).*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)",
           "rule": "suppression-no-cover"
         },
         {
@@ -109,11 +109,11 @@
     }
   },
   "configuration": {
-    "mypy.ini": "ec2ee24c2a4354d4be502abc914f61c6720b7b7542bd07a91e37c7eec1a34dc3",
-    "profile.json": "c851c7c2988aa877a691110a11d402ba462c17a14662ec06abbf2b24191c363e",
-    "ruff.toml": "0df065366caeb07da1b0851b2b38c0b52b4ff565ad55f47d01d71ddb3f703675"
+    "mypy.ini": "985a11b02ab73407712cbe136275dbc22ed01b47ab12fa73cf23d726ef6735ef",
+    "profile.json": "b4e194ad95dd6f3e3d282ca02b0350bcac94147895679e6ad5a65cda3630ffb6",
+    "ruff.toml": "800060cea0949ede18bfce4b2a9faec9545278b9bf340964d7f7981c1757712d"
   },
-  "digest": "b46708663a2dae962355ec475ae2d1c1669d90549a28850601c626e437debd5c",
+  "digest": "c6d24f32e656c2a31e8bbeaff77067670f8ef407329fba1ed1ec1dcec34862c6",
   "effective_sources": [
     {
       "argv": [
@@ -143,11 +143,11 @@
     }
   ],
   "exclusions": [
-    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7)",
-    "mypy:no-untyped-def, mypy:no-untyped-call and mypy:type-arg in tests.* and *.tests.* modules: annotation presence in tests; annotated code is still type-checked (CTO 2026-12-16, C2)",
-    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/**, test_*.py and *_test.py: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
+    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7). The scan reads one line, so it cannot prove the `try` holds an import; review checks that",
+    "mypy:no-untyped-def and mypy:no-untyped-call in tests.* and *.tests.* modules: annotation presence in tests. Annotated code is still type-checked, generics included, but a value returned by an untyped helper is Any (CTO 2026-12-16, C2)",
+    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/** and **/tests/** only: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
     "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values",
-    "ruff:T201 in **/scripts/** and **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
+    "ruff:T201 in the repository's root scripts/** and in **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "material_rules": [
     "gecq:nesting-depth",
@@ -162,6 +162,8 @@
     "ruff:BLE001",
     "ruff:F401",
     "ruff:I001",
+    "ruff:N802",
+    "ruff:PLC0415",
     "ruff:S608",
     "ruff:T201",
     "ruff:format"
@@ -1656,7 +1658,6 @@
         "warn_unused_ignores": "True"
       },
       "mypy-tests.*,*.tests.*": {
-        "disallow_any_generics": "False",
         "disallow_incomplete_defs": "False",
         "disallow_untyped_calls": "False",
         "disallow_untyped_defs": "False"
@@ -1672,26 +1673,25 @@
           "**/__main__.py": [
             "T201"
           ],
-          "**/scripts/**": [
-            "T201"
+          "**/tests/**": [
+            "S101",
+            "PLR2004",
+            "PT009",
+            "PT027",
+            "PT018",
+            "N802",
+            "PLC0415"
           ],
           "*_test.py": [
             "S101",
-            "PLR2004",
-            "PT009",
-            "PT027",
-            "PT018",
-            "N802",
-            "PLC0415"
+            "PLR2004"
+          ],
+          "scripts/**": [
+            "T201"
           ],
           "test_*.py": [
             "S101",
-            "PLR2004",
-            "PT009",
-            "PT027",
-            "PT018",
-            "N802",
-            "PLC0415"
+            "PLR2004"
           ],
           "tests/**": [
             "S101",
