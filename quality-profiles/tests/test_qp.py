@@ -1298,6 +1298,19 @@ class LiveProfiles(unittest.TestCase):
         for found in results:
             self.assertIn("golangci-lint:errcheck", {f["rule"] for f in found})
 
+    def test_a_workflow_zizmor_cannot_read_stops_the_run(self) -> None:
+        """Without --strict-collection zizmor drops a workflow its schema rejects, with only a warning, when another
+        workflow is valid: the dropped file got no finding at all (glencoe-tech/.github#54)."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            workflows = repo / ".github" / "workflows"
+            shutil.copytree(ROOT / "github-actions" / "fixtures" / "pass" / "clean" / ".github" / "workflows", workflows)
+            (workflows / "bad.yml").write_text(
+                "name: bad\non: pull_request_target\npermissions: write-all\njobs:\n  build:\n"
+                "    runs-on: ubuntu-24.04\n    concurrency: 1\n    steps:\n      - run: echo hi\n")
+            with self.assertRaisesRegex(qp.QualityError, r"github-actions/security: zizmor exited 1"):
+                qp.run_profile("github-actions", repo, ROOT)
+
     def test_a_json_tofu_file_is_linted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
