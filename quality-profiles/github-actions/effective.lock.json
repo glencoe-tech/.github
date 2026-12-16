@@ -1,0 +1,134 @@
+{
+  "always_on_tools": [
+    "actionlint",
+    "zizmor"
+  ],
+  "applies": [
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml"
+  ],
+  "checks": {
+    "discarded-results": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a step that discards its failure cannot gate anything",
+          "pattern": "continue-on-error:\\s*true|\\|\\|\\s*true\\b",
+          "rule": "result-discarded"
+        },
+        {
+          "message": "a zizmor ignore directive is a finding; relief is a dated exception",
+          "pattern": "#\\s*zizmor:\\s*ignore",
+          "rule": "suppression-zizmor-ignore"
+        }
+      ]
+    },
+    "security": {
+      "argv": [
+        "--no-config",
+        "--no-online-audits",
+        "--persona",
+        "pedantic",
+        "--format",
+        "json",
+        "{files}"
+      ],
+      "ok_exit": [
+        0,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "parser": "zizmor-json",
+      "tool": "zizmor"
+    },
+    "syntax": {
+      "argv": [
+        "-config-file",
+        "{profile}/actionlint.yaml",
+        "-shellcheck",
+        "shellcheck",
+        "-pyflakes",
+        "",
+        "-format",
+        "{{json .}}",
+        "{files}"
+      ],
+      "parser": "actionlint-json",
+      "tool": "actionlint"
+    }
+  },
+  "configuration": {
+    "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
+    "profile.json": "3344b5ff00d77c4ac4d592768a8f25ba97e692b8241b342ddcd0f8919a850c70"
+  },
+  "digest": "d13c465d68388594ef77c42641ff4339b554783acd28ccd59ef5b5b3c86f2270",
+  "effective_sources": [
+    {
+      "file": "actionlint.yaml",
+      "kind": "text"
+    }
+  ],
+  "exclusions": [
+    "actionlint's pyflakes integration is switched off explicitly: Python in run steps is not linted by this profile"
+  ],
+  "material_rules": [
+    "actionlint:expression",
+    "actionlint:shellcheck",
+    "gecq:result-discarded",
+    "zizmor:dangerous-triggers",
+    "zizmor:excessive-permissions",
+    "zizmor:unpinned-uses"
+  ],
+  "overlays": [],
+  "profile": "github-actions",
+  "rules": {},
+  "settings": {
+    "actionlint.yaml": [
+      "self-hosted-runner:",
+      "labels:",
+      "- forge-ci-k8s",
+      "- forge-ci-container",
+      "- forge-ci-docker",
+      "- forge-ci-build"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "actionlint": {
+      "argv": [
+        "actionlint"
+      ],
+      "version_argv": [
+        "actionlint",
+        "-version"
+      ]
+    },
+    "shellcheck": {
+      "argv": [
+        "shellcheck"
+      ],
+      "version_argv": [
+        "shellcheck",
+        "--version"
+      ]
+    },
+    "zizmor": {
+      "argv": [
+        "zizmor"
+      ],
+      "version_argv": [
+        "zizmor",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "actionlint": "1.7.12",
+    "shellcheck": "0.11.0",
+    "zizmor": "1.33.1"
+  },
+  "version": "0.2.0"
+}

@@ -1,0 +1,96 @@
+{
+  "always_on_tools": [
+    "prettier"
+  ],
+  "applies": [
+    "*.json",
+    "*.jsonc",
+    "*.yaml",
+    "*.yml"
+  ],
+  "checks": {
+    "syntax-and-format": {
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/prettierignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "{files}"
+      ],
+      "message": "prettier would change this file",
+      "ok_exit": [
+        0,
+        1,
+        2
+      ],
+      "parser": "regex-lines",
+      "pattern": "^\\[(?:warn|error)\\] (?P<path>(?!Code style issues)[^:\\n]+?)(?:: (?P<rule>SyntaxError)(?P<message>.*))?$",
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ],
+      "rule": "format",
+      "tool": "prettier"
+    }
+  },
+  "configuration": {
+    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
+    "prettier.config.mjs": "3b970d6906b97b14fd3535eac17f9dff1cd70610db3cc467bc35bf5890b684a8",
+    "prettierignore": "c6e320ea4aac2d01d77433365216cb05e37c970976c1018b4fbf0168312d20b8",
+    "profile.json": "bf4e52838089fb6c55b0164347489e287ddad9808bffeee8ef2a75e2f1bc49a7"
+  },
+  "digest": "53944988181bb42efd7c5392deb44a63e00986a847a578aec766ea9ac66f5a2c",
+  "effective_sources": [
+    {
+      "file": "prettierignore",
+      "kind": "text"
+    }
+  ],
+  "exclusions": [
+    "lock files and framework output: package-lock.json, pnpm-lock.yaml, *.lock.json, node_modules, .next, .open-next, .wrangler, .terraform"
+  ],
+  "material_rules": [
+    "prettier:SyntaxError",
+    "prettier:SyntaxError",
+    "prettier:format"
+  ],
+  "overlays": [],
+  "profile": "config-files",
+  "rules": {},
+  "settings": {
+    "prettierignore": [
+      "node_modules",
+      ".next",
+      ".open-next",
+      ".wrangler",
+      "package-lock.json",
+      "pnpm-lock.yaml",
+      "*.lock.json",
+      ".terraform"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "prettier": {
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "prettier": "3.10.2"
+  },
+  "version": "0.2.0"
+}

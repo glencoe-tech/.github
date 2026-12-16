@@ -1,0 +1,8 @@
+node_modules
+.next
+.open-next
+.wrangler
+package-lock.json
+pnpm-lock.yaml
+*.lock.json
+.terraform

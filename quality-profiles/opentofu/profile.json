@@ -1,0 +1,122 @@
+{
+  "name": "opentofu",
+  "version": "0.2.0",
+  "applies": [
+    "*.tf",
+    "*.tofu",
+    "*.tf.json"
+  ],
+  "tools": {
+    "tofu": {
+      "version": "1.11.5",
+      "argv": [
+        "tofu"
+      ],
+      "version_argv": [
+        "tofu",
+        "version"
+      ]
+    },
+    "tflint": {
+      "version": "0.63.1",
+      "argv": [
+        "tflint"
+      ],
+      "version_argv": [
+        "tflint",
+        "--version"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "tflint"
+  ],
+  "checks": [
+    {
+      "id": "format",
+      "tool": "tofu",
+      "parser": "regex-lines",
+      "rule": "format",
+      "message": "tofu fmt would change this file",
+      "pattern": "^(?P<path>.+\\.(?:tf|tofu))$",
+      "ok_exit": [
+        0,
+        3
+      ],
+      "argv": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ]
+    },
+    {
+      "id": "lint",
+      "tool": "tflint",
+      "parser": "tflint-json",
+      "ok_exit": [
+        0,
+        2
+      ],
+      "argv": [
+        "--config",
+        "{profile}/tflint.hcl",
+        "--format",
+        "json",
+        "--recursive"
+      ]
+    },
+    {
+      "id": "suppressions",
+      "parser": "scan",
+      "rules": [
+        {
+          "rule": "suppression-tflint-ignore",
+          "pattern": "tflint-ignore",
+          "message": "a tflint-ignore annotation is a finding; relief is a dated exception"
+        },
+        {
+          "rule": "tofu-file-not-linted",
+          "every_file": [
+            "*.tofu"
+          ],
+          "message": "tflint does not read .tofu files; this file is formatted but not linted. Name it .tf, or accept it by a dated exception"
+        }
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "text",
+      "file": "tflint.hcl"
+    }
+  ],
+  "exclusions": [],
+  "thresholds": {},
+  "material_rules": [
+    {
+      "rule": "tflint:terraform_required_version",
+      "fixture": "no-required-version"
+    },
+    {
+      "rule": "tflint:terraform_required_providers",
+      "fixture": "unpinned-provider"
+    },
+    {
+      "rule": "tflint:terraform_unused_declarations",
+      "fixture": "unused-variable"
+    },
+    {
+      "rule": "tofu:format",
+      "fixture": "unformatted"
+    },
+    {
+      "rule": "gecq:suppression-tflint-ignore",
+      "fixture": "suppressed"
+    },
+    {
+      "rule": "gecq:tofu-file-not-linted",
+      "fixture": "tofu-file"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+services:
+  web:
+    image: example/web
+    ports:
+      - "8080:8080"

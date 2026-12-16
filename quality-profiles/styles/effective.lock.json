@@ -1,0 +1,1556 @@
+{
+  "always_on_tools": [],
+  "applies": [
+    "*.css",
+    "*.scss"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "{files}"
+      ],
+      "message": "prettier would change this file",
+      "parser": "regex-lines",
+      "pattern": "^\\[warn\\] (?P<path>(?!Code style issues).+)$",
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ],
+      "rule": "format",
+      "tool": "prettier"
+    },
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--ignore-path",
+        "{profile}/ignore",
+        "--ignore-disables",
+        "--formatter",
+        "json",
+        "{files}"
+      ],
+      "ok_exit": [
+        0,
+        2
+      ],
+      "parser": "stylelint-json",
+      "tool": "stylelint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a stylelint-disable directive has no effect on the gate and is itself a finding",
+          "pattern": "stylelint-disable",
+          "rule": "suppression-stylelint-disable"
+        },
+        {
+          "message": "a prettier-ignore directive is a finding",
+          "pattern": "prettier-ignore",
+          "rule": "suppression-prettier-ignore"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
+    "ignore": "5549decb233c502bdcd2d3e0fcc4e7faac2c2cea5d60a7e330f62a16c4185283",
+    "prettier.config.mjs": "02a886728843c126be3983b4036d9e4ff7bcdd0b980b6a745ef7ccaa33edb6d2",
+    "profile.json": "50812854022c5ede20da851cafe436b1aa224a901276f3a21ccf42e50f631459",
+    "stylelint.config.mjs": "1e06a42825e5e39bc27f994fcfbc129508ff182727d0d7f4262927f97f4429c9"
+  },
+  "digest": "f34e7c17a50661f6ae00c4774fc7bc8d1eb91f5a6dafaef0d41d08068665f195",
+  "effective_sources": [
+    {
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--print-config",
+        "site.css"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "stylelint-print-config",
+      "label": "css",
+      "tool": "stylelint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/stylelint.config.mjs",
+        "--print-config",
+        "theme.scss"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "stylelint-print-config",
+      "label": "scss",
+      "tool": "stylelint"
+    },
+    {
+      "file": "stylelint.config.mjs",
+      "kind": "text"
+    },
+    {
+      "file": "ignore",
+      "kind": "text"
+    }
+  ],
+  "exclusions": [
+    "Tailwind at-rules are accepted by at-rule-no-unknown",
+    "class, keyframe and custom-property naming patterns: BEM, CSS modules and utility classes name things differently on purpose"
+  ],
+  "material_rules": [
+    "gecq:suppression-stylelint-disable",
+    "prettier:format",
+    "stylelint:block-no-empty",
+    "stylelint:declaration-block-no-duplicate-properties",
+    "stylelint:declaration-property-value-no-unknown",
+    "stylelint:property-no-unknown"
+  ],
+  "overlays": [],
+  "profile": "styles",
+  "rules": {
+    "stylelint:alpha-value-notation@css": {
+      "options": [
+        "percentage",
+        {
+          "exceptProperties": [
+            "opacity",
+            "fill-opacity",
+            "flood-opacity",
+            "stop-opacity",
+            "stroke-opacity"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:alpha-value-notation@scss": {
+      "options": [
+        "percentage",
+        {
+          "exceptProperties": [
+            "opacity",
+            "fill-opacity",
+            "flood-opacity",
+            "stop-opacity",
+            "stroke-opacity"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:annotation-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-charset-rule-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-descriptor-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-descriptor-value-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-empty-line-before@css": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "blockless-after-same-name-blockless",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "blockless-after-blockless",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment"
+          ],
+          "ignoreAtRules": [
+            "else"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-deprecated@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-deprecated@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-unknown@css": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "tailwind",
+            "apply",
+            "config",
+            "theme",
+            "source",
+            "utility",
+            "variant",
+            "custom-variant",
+            "plugin",
+            "reference"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-unknown@scss": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "tailwind",
+            "apply",
+            "config",
+            "theme",
+            "source",
+            "utility",
+            "variant",
+            "custom-variant",
+            "plugin",
+            "reference"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-vendor-prefix@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-no-vendor-prefix@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:at-rule-prelude-no-invalid@css": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "media"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:block-no-empty@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:block-no-empty@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:block-no-redundant-nested-style-rules@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:block-no-redundant-nested-style-rules@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-function-alias-notation@css": {
+      "options": [
+        "without-alpha"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-function-alias-notation@scss": {
+      "options": [
+        "without-alpha"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-function-notation@css": {
+      "options": [
+        "modern"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-function-notation@scss": {
+      "options": [
+        "modern"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-hex-length@css": {
+      "options": [
+        "short"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-hex-length@scss": {
+      "options": [
+        "short"
+      ],
+      "severity": "error"
+    },
+    "stylelint:color-no-invalid-hex@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:comment-empty-line-before@css": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "first-nested"
+          ],
+          "ignore": [
+            "stylelint-commands"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:comment-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "first-nested"
+          ],
+          "ignore": [
+            "stylelint-commands"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:comment-no-empty@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:comment-whitespace-inside@css": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:comment-whitespace-inside@scss": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:container-name-pattern@css": {
+      "options": [
+        "^(--)?([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:container-name-pattern@scss": {
+      "options": [
+        "^(--)?([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-media-pattern@css": {
+      "options": [
+        "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-media-pattern@scss": {
+      "options": [
+        "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-property-empty-line-before@css": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "after-custom-property",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment",
+            "inside-single-line-block"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-property-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "after-custom-property",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment",
+            "inside-single-line-block"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-property-no-missing-var-function@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:custom-property-no-missing-var-function@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-duplicate-custom-properties@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-duplicate-custom-properties@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-duplicate-properties@css": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "consecutive-duplicates-with-different-syntaxes"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-duplicate-properties@scss": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "consecutive-duplicates-with-different-syntaxes"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-redundant-longhand-properties@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-redundant-longhand-properties@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-shorthand-property-overrides@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-block-no-shorthand-property-overrides@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-empty-line-before@css": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "after-declaration",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment",
+            "inside-single-line-block"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "after-declaration",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment",
+            "inside-single-line-block"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-property-value-keyword-no-deprecated@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-property-value-keyword-no-deprecated@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:declaration-property-value-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-name-quotes@css": {
+      "options": [
+        "always-where-recommended"
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-name-quotes@scss": {
+      "options": [
+        "always-where-recommended"
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-no-duplicate-names@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-no-duplicate-names@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-no-missing-generic-family-keyword@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:font-family-no-missing-generic-family-keyword@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-calc-no-unspaced-operator@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-calc-no-unspaced-operator@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-linear-gradient-no-nonstandard-direction@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-name-case@css": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-name-case@scss": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-url-quotes@css": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:function-url-quotes@scss": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:hue-degree-notation@css": {
+      "options": [
+        "angle"
+      ],
+      "severity": "error"
+    },
+    "stylelint:hue-degree-notation@scss": {
+      "options": [
+        "angle"
+      ],
+      "severity": "error"
+    },
+    "stylelint:import-notation@css": {
+      "options": [
+        "url"
+      ],
+      "severity": "error"
+    },
+    "stylelint:import-notation@scss": {
+      "options": [
+        "string"
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-block-no-duplicate-selectors@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-block-no-duplicate-selectors@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-declaration-no-important@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-declaration-no-important@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-selector-notation@css": {
+      "options": [
+        "percentage-unless-within-keyword-only-block"
+      ],
+      "severity": "error"
+    },
+    "stylelint:keyframe-selector-notation@scss": {
+      "options": [
+        "percentage-unless-within-keyword-only-block"
+      ],
+      "severity": "error"
+    },
+    "stylelint:layer-name-pattern@css": {
+      "options": [
+        "^([a-z][a-z0-9]*)([.-][a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:layer-name-pattern@scss": {
+      "options": [
+        "^([a-z][a-z0-9]*)([.-][a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:length-zero-no-unit@css": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "custom-properties"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:length-zero-no-unit@scss": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "custom-properties"
+          ],
+          "ignorePreludeOfAtRules": [
+            "function",
+            "mixin"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:lightness-notation@css": {
+      "options": [
+        "percentage"
+      ],
+      "severity": "error"
+    },
+    "stylelint:lightness-notation@scss": {
+      "options": [
+        "percentage"
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-name-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-name-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-name-no-vendor-prefix@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-name-no-vendor-prefix@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-name-value-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-range-notation@css": {
+      "options": [
+        "context"
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-feature-range-notation@scss": {
+      "options": [
+        "context"
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-query-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-type-no-deprecated@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:media-type-no-deprecated@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:named-grid-areas-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:named-grid-areas-no-invalid@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:nesting-selector-no-missing-scoping-root@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:nesting-selector-no-missing-scoping-root@scss": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "mixin"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-descending-specificity@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-duplicate-at-import-rules@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-duplicate-at-import-rules@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-duplicate-selectors@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-empty-source@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-empty-source@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-double-slash-comments@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-double-slash-comments@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-position-at-import-rule@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-position-at-import-rule@scss": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "use",
+            "forward"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-position-declaration@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-invalid-position-declaration@scss": {
+      "options": [
+        true,
+        {
+          "ignoreAtRules": [
+            "mixin"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-irregular-whitespace@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:no-irregular-whitespace@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:number-max-precision@css": {
+      "options": [
+        4
+      ],
+      "severity": "error"
+    },
+    "stylelint:number-max-precision@scss": {
+      "options": [
+        4
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-deprecated@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-deprecated@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-vendor-prefix@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:property-no-vendor-prefix@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:rule-empty-line-before@css": {
+      "options": [
+        "always-multi-line",
+        {
+          "except": [
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:rule-empty-line-before@scss": {
+      "options": [
+        "always-multi-line",
+        {
+          "except": [
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-else-closing-brace-newline-after@scss": {
+      "options": [
+        "always-last-in-chain"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-else-closing-brace-space-after@scss": {
+      "options": [
+        "always-intermediate"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-else-empty-line-before@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-else-if-parentheses-space-before@scss": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-extend-no-missing-placeholder@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-function-parentheses-space-before@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-function-pattern@scss": {
+      "options": [
+        "^(-?[a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-if-closing-brace-newline-after@scss": {
+      "options": [
+        "always-last-in-chain"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-if-closing-brace-space-after@scss": {
+      "options": [
+        "always-intermediate"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-if-no-null@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-mixin-argumentless-call-parentheses@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-mixin-parentheses-space-before@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-mixin-pattern@scss": {
+      "options": [
+        "^(-?[a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-rule-conditional-no-parentheses@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/at-rule-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/comment-no-empty@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/declaration-nested-properties-no-divided-groups@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/dollar-variable-colon-space-after@scss": {
+      "options": [
+        "always-single-line"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/dollar-variable-colon-space-before@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/dollar-variable-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "after-dollar-variable",
+            "first-nested"
+          ],
+          "ignore": [
+            "after-comment",
+            "inside-single-line-block"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/dollar-variable-no-missing-interpolation@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/dollar-variable-pattern@scss": {
+      "options": [
+        "^(-?[a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/double-slash-comment-empty-line-before@scss": {
+      "options": [
+        "always",
+        {
+          "except": [
+            "first-nested"
+          ],
+          "ignore": [
+            "between-comments",
+            "stylelint-commands"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/double-slash-comment-whitespace-inside@scss": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/function-quote-no-quoted-strings-inside@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/function-unquote-no-unquoted-strings-inside@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/load-no-partial-leading-underscore@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/load-partial-extension@scss": {
+      "options": [
+        "never"
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/no-duplicate-mixins@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/no-global-function-names@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/operator-no-newline-after@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/operator-no-newline-before@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/operator-no-unspaced@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:scss/percent-placeholder-pattern@scss": {
+      "options": [
+        "^(-?[a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-anb-no-unmatchable@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-anb-no-unmatchable@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-attribute-quotes@css": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-attribute-quotes@scss": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-id-pattern@css": {
+      "options": [
+        "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-id-pattern@scss": {
+      "options": [
+        "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$",
+        {}
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-deprecated@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-deprecated@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-unmatchable@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-vendor-prefix@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-no-vendor-prefix@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-not-notation@css": {
+      "options": [
+        "complex"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-not-notation@scss": {
+      "options": [
+        "complex"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-class-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-class-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-element-colon-notation@css": {
+      "options": [
+        "double"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-element-colon-notation@scss": {
+      "options": [
+        "double"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-element-no-unknown@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-pseudo-element-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-type-case@css": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-type-case@scss": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-type-no-unknown@css": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "custom-elements"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:selector-type-no-unknown@scss": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "custom-elements"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:shorthand-property-no-redundant-values@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:shorthand-property-no-redundant-values@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:string-no-newline@css": {
+      "options": [
+        true,
+        {
+          "ignore": [
+            "at-rule-preludes",
+            "declaration-values"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:string-no-newline@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:syntax-string-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:syntax-string-no-invalid@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:unit-no-unknown@scss": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:value-keyword-case@css": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:value-keyword-case@scss": {
+      "options": [
+        "lower"
+      ],
+      "severity": "error"
+    },
+    "stylelint:value-no-invalid@css": {
+      "options": [
+        true
+      ],
+      "severity": "error"
+    },
+    "stylelint:value-no-vendor-prefix@css": {
+      "options": [
+        true,
+        {
+          "ignoreValues": [
+            "box",
+            "inline-box"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "stylelint:value-no-vendor-prefix@scss": {
+      "options": [
+        true,
+        {
+          "ignoreValues": [
+            "box",
+            "inline-box"
+          ]
+        }
+      ],
+      "severity": "error"
+    }
+  },
+  "settings": {
+    "ignore": [
+      "node_modules",
+      ".next",
+      ".open-next",
+      ".wrangler"
+    ],
+    "stylelint.config.mjs": [
+      "// GECQ-001 styles profile. Passed with --config and --ignore-disables: a repository's own Stylelint",
+      "// configuration and stylelint-disable comments have no effect.",
+      "export default {",
+      "extends: [\"stylelint-config-standard\"],",
+      "overrides: [{ files: [\"**/*.scss\"], extends: [\"stylelint-config-standard-scss\"] }],",
+      "rules: {",
+      "// Tailwind's at-rules are part of the stack in use.",
+      "\"at-rule-no-unknown\": [",
+      "true,",
+      "{ ignoreAtRules: [\"tailwind\", \"apply\", \"config\", \"theme\", \"source\", \"utility\", \"variant\", \"custom-variant\", \"plugin\", \"reference\"] },",
+      "],",
+      "// Class and keyframe naming differs legitimately between BEM, CSS modules and utility classes.",
+      "\"selector-class-pattern\": null,",
+      "\"keyframes-name-pattern\": null,",
+      "\"custom-property-pattern\": null,",
+      "},",
+      "};"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "prettier": {
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    },
+    "stylelint": {
+      "argv": [
+        "{root}/node_modules/.bin/stylelint"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/stylelint",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "prettier": "3.10.2",
+    "stylelint": "18.2.0"
+  },
+  "version": "0.2.0"
+}

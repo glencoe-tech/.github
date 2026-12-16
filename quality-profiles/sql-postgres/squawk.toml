@@ -1,0 +1,3 @@
+# GECQ-001 sql-postgres profile. Every squawk rule is on; none is excluded.
+pg_version = "15.0"
+assume_in_transaction = true

@@ -1,0 +1,175 @@
+{
+  "name": "go",
+  "version": "0.2.0",
+  "applies": [
+    "*.go"
+  ],
+  "tools": {
+    "golangci-lint": {
+      "version": "2.12.2",
+      "argv": [
+        "golangci-lint"
+      ],
+      "version_argv": [
+        "golangci-lint",
+        "version"
+      ]
+    },
+    "gofmt": {
+      "version": "go1.26.5",
+      "argv": [
+        "gofmt"
+      ],
+      "version_argv": [
+        "go",
+        "version"
+      ]
+    },
+    "go": {
+      "version": "go1.26.5",
+      "argv": [
+        "go"
+      ],
+      "version_argv": [
+        "go",
+        "version"
+      ]
+    }
+  },
+  "always_on_tools": [],
+  "checks": [
+    {
+      "id": "format",
+      "tool": "gofmt",
+      "parser": "regex-lines",
+      "rule": "format",
+      "message": "gofmt would change this file",
+      "pattern": "^(?P<path>.+\\.go)$",
+      "ok_exit": [
+        0
+      ],
+      "argv": [
+        "-l",
+        "."
+      ]
+    },
+    {
+      "id": "lint",
+      "tool": "golangci-lint",
+      "parser": "golangci-json",
+      "argv": [
+        "run",
+        "--allow-parallel-runners",
+        "--config",
+        "{profile}/golangci.json",
+        "--output.json.path",
+        "stdout",
+        "--output.text.path",
+        "/dev/null",
+        "./..."
+      ],
+      "fresh_cache_env": [
+        "GOLANGCI_LINT_CACHE"
+      ]
+    },
+    {
+      "id": "coverage",
+      "tool": "go",
+      "parser": "go-list",
+      "rule": "file-not-linted",
+      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "files": [
+        "*.go"
+      ],
+      "ok_exit": [
+        0,
+        1
+      ],
+      "exit_without_findings_ok": true,
+      "argv": [
+        "list",
+        "-e",
+        "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
+        "./..."
+      ]
+    },
+    {
+      "id": "suppressions",
+      "parser": "scan",
+      "files": [
+        "*.go"
+      ],
+      "rules": [
+        {
+          "rule": "suppression-nolint",
+          "pattern": "//\\s*nolint\\b",
+          "message": "a nolint directive is a finding; relief is a dated exception"
+        }
+      ]
+    }
+  ],
+  "effective": [
+    {
+      "kind": "golangci-linters",
+      "tool": "golangci-lint",
+      "argv": [
+        "linters",
+        "--config",
+        "{profile}/golangci.json",
+        "--json"
+      ]
+    },
+    {
+      "kind": "json",
+      "file": "golangci.json"
+    }
+  ],
+  "exclusions": [
+    "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
+  ],
+  "thresholds": {
+    "complexity_ceiling": 20
+  },
+  "material_rules": [
+    {
+      "rule": "golangci-lint:errcheck",
+      "fixture": "unchecked-error"
+    },
+    {
+      "rule": "golangci-lint:errorlint",
+      "fixture": "error-comparison"
+    },
+    {
+      "rule": "golangci-lint:gosec",
+      "fixture": "command-injection"
+    },
+    {
+      "rule": "golangci-lint:noctx",
+      "fixture": "no-context"
+    },
+    {
+      "rule": "gofmt:format",
+      "fixture": "unformatted"
+    },
+    {
+      "rule": "gecq:suppression-nolint",
+      "fixture": "suppressed"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "build-constrained"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "nested-module"
+    },
+    {
+      "rule": "go:file-not-linted",
+      "fixture": "testdata-file"
+    },
+    {
+      "rule": "golangci-lint:errcheck",
+      "fixture": "generated-unchecked"
+    }
+  ]
+}

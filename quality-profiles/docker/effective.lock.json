@@ -1,0 +1,99 @@
+{
+  "always_on_tools": [
+    "hadolint"
+  ],
+  "applies": [
+    "Dockerfile",
+    "*/Dockerfile",
+    "Dockerfile.*",
+    "*/Dockerfile.*",
+    "Dockerfile-*",
+    "*/Dockerfile-*",
+    "*.Dockerfile",
+    "*.dockerfile",
+    "Containerfile",
+    "*/Containerfile",
+    "Containerfile.*",
+    "*/Containerfile.*",
+    "*.Containerfile",
+    "*.containerfile",
+    "dockerfile",
+    "*/dockerfile",
+    "dockerfile.*",
+    "*/dockerfile.*"
+  ],
+  "checks": {
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/hadolint.yaml",
+        "--disable-ignore-pragma",
+        "--no-color",
+        "--format",
+        "json",
+        "{files}"
+      ],
+      "parser": "hadolint-json",
+      "tool": "hadolint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a hadolint ignore pragma has no effect on the gate and is itself a finding",
+          "pattern": "#\\s*hadolint\\s+ignore=",
+          "rule": "suppression-hadolint-ignore"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "hadolint.yaml": "14099f477c00a08d85b799aaee95c9644ca5a120e30956efa6fb9849f77b27f3",
+    "profile.json": "ea8c59b7a3f1c480ec8879193ad284f1c836be6f6f0d7566575470af3f87d466"
+  },
+  "digest": "b36aa3b89a0375f2e14fc9fd26e58ee32a19457bdbd4a2788927f88924df8a0e",
+  "effective_sources": [
+    {
+      "file": "hadolint.yaml",
+      "kind": "text"
+    }
+  ],
+  "exclusions": [
+    "hadolint:DL3008 and hadolint:DL3018 (pin every apt and apk package version): impractical, the base image is pinned instead"
+  ],
+  "material_rules": [
+    "gecq:suppression-hadolint-ignore",
+    "hadolint:DL3002",
+    "hadolint:DL3006",
+    "hadolint:DL3007",
+    "hadolint:DL3020",
+    "hadolint:DL4006"
+  ],
+  "overlays": [],
+  "profile": "docker",
+  "rules": {},
+  "settings": {
+    "hadolint.yaml": [
+      "failure-threshold: warning",
+      "ignored:",
+      "- DL3008",
+      "- DL3018"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "hadolint": {
+      "argv": [
+        "hadolint"
+      ],
+      "version_argv": [
+        "hadolint",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "hadolint": "2.16.1"
+  },
+  "version": "0.2.0"
+}

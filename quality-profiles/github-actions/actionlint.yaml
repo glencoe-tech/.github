@@ -1,0 +1,7 @@
+# GECQ-001 github-actions profile: the self-hosted runner labels the estate uses.
+self-hosted-runner:
+  labels:
+    - forge-ci-k8s
+    - forge-ci-container
+    - forge-ci-docker
+    - forge-ci-build

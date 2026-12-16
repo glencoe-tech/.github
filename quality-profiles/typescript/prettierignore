@@ -1,0 +1,10 @@
+node_modules
+.next
+.open-next
+.wrangler
+pnpm-lock.yaml
+package-lock.json
+AGENTS.md
+CLAUDE.md
+.agents
+.claude

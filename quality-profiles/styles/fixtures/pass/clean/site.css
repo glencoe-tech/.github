@@ -1,0 +1,14 @@
+@tailwind base;
+
+:root {
+  --brand: #0a5cff;
+}
+
+.card {
+  color: var(--brand);
+  padding: 1rem;
+}
+
+.card__title {
+  font-weight: 600;
+}

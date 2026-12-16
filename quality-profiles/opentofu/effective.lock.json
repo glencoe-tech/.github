@@ -1,0 +1,118 @@
+{
+  "always_on_tools": [
+    "tflint"
+  ],
+  "applies": [
+    "*.tf",
+    "*.tofu",
+    "*.tf.json"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "fmt",
+        "-check",
+        "-recursive",
+        "."
+      ],
+      "message": "tofu fmt would change this file",
+      "ok_exit": [
+        0,
+        3
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>.+\\.(?:tf|tofu))$",
+      "rule": "format",
+      "tool": "tofu"
+    },
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/tflint.hcl",
+        "--format",
+        "json",
+        "--recursive"
+      ],
+      "ok_exit": [
+        0,
+        2
+      ],
+      "parser": "tflint-json",
+      "tool": "tflint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a tflint-ignore annotation is a finding; relief is a dated exception",
+          "pattern": "tflint-ignore",
+          "rule": "suppression-tflint-ignore"
+        },
+        {
+          "every_file": [
+            "*.tofu"
+          ],
+          "message": "tflint does not read .tofu files; this file is formatted but not linted. Name it .tf, or accept it by a dated exception",
+          "rule": "tofu-file-not-linted"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "profile.json": "2e12b564f9b54fdd71e97106059935e1f5cb8bbda79252ee6b2ecf32f2eb5d63",
+    "tflint.hcl": "2865616df7d609f7c67687404ead6bddec30c0885328915ae6bfd73e7f6eda71"
+  },
+  "digest": "ef6b7aff8d89e767bf7dfec5b3c9a6d164bc2e544866c32a0b14ea70140caa1b",
+  "effective_sources": [
+    {
+      "file": "tflint.hcl",
+      "kind": "text"
+    }
+  ],
+  "exclusions": [],
+  "material_rules": [
+    "gecq:suppression-tflint-ignore",
+    "gecq:tofu-file-not-linted",
+    "tflint:terraform_required_providers",
+    "tflint:terraform_required_version",
+    "tflint:terraform_unused_declarations",
+    "tofu:format"
+  ],
+  "overlays": [],
+  "profile": "opentofu",
+  "rules": {},
+  "settings": {
+    "tflint.hcl": [
+      "plugin \"terraform\" {",
+      "enabled = true",
+      "preset  = \"all\"",
+      "}"
+    ]
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "tflint": {
+      "argv": [
+        "tflint"
+      ],
+      "version_argv": [
+        "tflint",
+        "--version"
+      ]
+    },
+    "tofu": {
+      "argv": [
+        "tofu"
+      ],
+      "version_argv": [
+        "tofu",
+        "version"
+      ]
+    }
+  },
+  "tools": {
+    "tflint": "0.63.1",
+    "tofu": "1.11.5"
+  },
+  "version": "0.2.0"
+}

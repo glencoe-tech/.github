@@ -1,0 +1,5258 @@
+{
+  "always_on_tools": [
+    "tsc"
+  ],
+  "applies": [
+    "*.ts",
+    "*.tsx",
+    "*.mts",
+    "*.cts",
+    "*.js",
+    "*.jsx",
+    "*.mjs",
+    "*.cjs",
+    "*.astro"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "--check",
+        "--config",
+        "{profile}/prettier.config.mjs",
+        "--ignore-path",
+        "{profile}/prettierignore",
+        "--no-editorconfig",
+        "--no-error-on-unmatched-pattern",
+        "{files}"
+      ],
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts",
+        "*.js",
+        "*.jsx",
+        "*.mjs",
+        "*.cjs"
+      ],
+      "message": "prettier would change this file",
+      "parser": "regex-lines",
+      "pattern": "^\\[warn\\] (?P<path>(?!Code style issues).+)$",
+      "quiet": [
+        "^Checking formatting\\.\\.\\.$",
+        "^All matched files use Prettier code style!$",
+        "^\\[warn\\] Code style issues found",
+        "^\\[error\\] No files matching the pattern were found",
+        "^Error occurred when checking code style in",
+        "^\\[error\\]\\s*(>\\s*)?\\d*\\s*\\|"
+      ],
+      "rule": "format",
+      "tool": "prettier"
+    },
+    "lint": {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--no-inline-config",
+        "--no-warn-ignored",
+        "--format",
+        "json",
+        "{files}"
+      ],
+      "parser": "eslint-json",
+      "tool": "eslint"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a lint-disable directive has no effect on the gate and is itself a finding",
+          "pattern": "eslint-disable|oxlint-disable|biome-ignore",
+          "rule": "suppression-eslint-disable"
+        },
+        {
+          "message": "a type-suppression directive is a finding; relief is a dated exception",
+          "pattern": "@ts-ignore|@ts-nocheck|@ts-expect-error",
+          "rule": "suppression-ts-ignore"
+        },
+        {
+          "message": "a focused test silently skips every other test",
+          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(",
+          "rule": "focused-test"
+        },
+        {
+          "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test",
+          "pattern": "\\b(?:it|test|describe)\\.skip\\(|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
+          "rule": "unconditional-skip"
+        },
+        {
+          "message": "a prettier-ignore directive is a finding",
+          "pattern": "prettier-ignore",
+          "rule": "suppression-prettier-ignore"
+        }
+      ]
+    },
+    "types": {
+      "argv": [
+        "--noEmit",
+        "--pretty",
+        "false",
+        "-p",
+        ".",
+        "--strict",
+        "true",
+        "--noImplicitAny",
+        "true",
+        "--strictNullChecks",
+        "true",
+        "--strictFunctionTypes",
+        "true",
+        "--strictBindCallApply",
+        "true",
+        "--strictPropertyInitialization",
+        "true",
+        "--noImplicitThis",
+        "true",
+        "--useUnknownInCatchVariables",
+        "true",
+        "--alwaysStrict",
+        "true",
+        "--noUncheckedIndexedAccess",
+        "true",
+        "--noImplicitOverride",
+        "true",
+        "--noFallthroughCasesInSwitch",
+        "true",
+        "--noImplicitReturns",
+        "true",
+        "--exactOptionalPropertyTypes",
+        "true",
+        "--noCheck",
+        "false"
+      ],
+      "files": [
+        "*.ts",
+        "*.tsx",
+        "*.mts",
+        "*.cts"
+      ],
+      "ok_exit": [
+        0,
+        1,
+        2
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
+      "tool": "tsc"
+    }
+  },
+  "configuration": {
+    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
+    "eslint.config.mjs": "b9d0ef0f229201751f5c50321909baf3264d8f49ed3d91469564590ccbb69d80",
+    "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
+    "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
+    "profile.json": "b4054578c91004b196991723d3b08845d3cdcd871e82527e6259cf7a8af823a1",
+    "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
+  },
+  "digest": "447ae8199405bfb3b7575e851834ccf11b6d3f77bb7e301b8e20af91936f32c3",
+  "effective_sources": [
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/money.ts"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "ts",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Total.tsx"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "tsx",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/money.test.ts"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "test",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/util.js"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "js",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Card.astro"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "kind": "eslint-print-config",
+      "label": "astro",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--config",
+        "{profile}/eslint.config.mjs",
+        "--print-config",
+        "src/Total.tsx"
+      ],
+      "cwd": "fixtures/pass/clean",
+      "env": {
+        "GECQ_NEXT": "1"
+      },
+      "kind": "eslint-print-config",
+      "label": "next-tsx",
+      "tool": "eslint"
+    },
+    {
+      "argv": [
+        "--showConfig",
+        "-p",
+        "{profile}/tsconfig.base.json"
+      ],
+      "kind": "tsc-showconfig",
+      "tool": "tsc"
+    },
+    {
+      "file": "prettierignore",
+      "kind": "text"
+    },
+    {
+      "file": "../package.json",
+      "kind": "json"
+    }
+  ],
+  "exclusions": [
+    "dependency and framework output directories: node_modules, .next, .open-next, .wrangler; files are taken from the tree, so ignored build output is never read",
+    "eslint:@typescript-eslint/unbound-method in test files: matchers are passed unbound by design",
+    "type-aware rules are off for *.js, *.jsx, *.mjs, *.cjs and *.astro: there is no type information to check them against"
+  ],
+  "material_rules": [
+    "eslint:@next/next/no-img-element",
+    "eslint:@typescript-eslint/no-explicit-any",
+    "eslint:@typescript-eslint/no-floating-promises",
+    "eslint:@typescript-eslint/no-unsafe-assignment",
+    "eslint:@typescript-eslint/no-unused-vars",
+    "eslint:astro/no-conflict-set-directives",
+    "eslint:jsx-a11y/alt-text",
+    "eslint:no-unused-vars",
+    "eslint:react-hooks/rules-of-hooks",
+    "eslint:simple-import-sort/imports",
+    "gecq:focused-test",
+    "gecq:suppression-eslint-disable",
+    "gecq:suppression-prettier-ignore",
+    "gecq:unconditional-skip",
+    "prettier:format",
+    "tsc:TS2532",
+    "tsc:TS7006",
+    "tsc:TS7006"
+  ],
+  "overlays": [
+    {
+      "env": {
+        "GECQ_NEXT": "1"
+      },
+      "name": "next",
+      "when": [
+        "next.config.*",
+        "*/next.config.*"
+      ]
+    }
+  ],
+  "profile": "typescript",
+  "rules": {
+    "eslint:@next/next/google-font-display@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/google-font-preconnect@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/inline-script-id@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/next-script-for-ga@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-assign-module-variable@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-async-client-component@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-before-interactive-script-outside-document@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-css-tags@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-document-import-in-page@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-duplicate-head@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-head-element@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-head-import-in-document@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-html-link-for-pages@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-img-element@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-location-assign-relative-destination@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-page-custom-font@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-script-component-in-head@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-styled-jsx-in-document@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-sync-scripts@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@next/next/no-title-in-document-head@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-typos@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@next/next/no-unwanted-polyfillio@next-tsx": {
+      "options": [],
+      "severity": "warn"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/adjacent-overload-signatures@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/array-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/await-thenable@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/await-thenable@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/await-thenable@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/await-thenable@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@astro": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@js": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@next-tsx": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@test": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@ts": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-ts-comment@tsx": {
+      "options": [
+        {
+          "minimumDescriptionLength": 10
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/ban-tslint-comment@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/class-literal-property-style@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-generic-constructors@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-indexed-object-style@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-assertions@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-definitions@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-imports@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-imports@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-imports@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/consistent-type-imports@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/dot-notation@next-tsx": {
+      "options": [
+        {
+          "allowIndexSignaturePropertyAccess": false,
+          "allowKeywords": true,
+          "allowPattern": "",
+          "allowPrivateClassPropertyAccess": false,
+          "allowProtectedClassPropertyAccess": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/dot-notation@test": {
+      "options": [
+        {
+          "allowIndexSignaturePropertyAccess": false,
+          "allowKeywords": true,
+          "allowPattern": "",
+          "allowPrivateClassPropertyAccess": false,
+          "allowProtectedClassPropertyAccess": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/dot-notation@ts": {
+      "options": [
+        {
+          "allowIndexSignaturePropertyAccess": false,
+          "allowKeywords": true,
+          "allowPattern": "",
+          "allowPrivateClassPropertyAccess": false,
+          "allowProtectedClassPropertyAccess": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/dot-notation@tsx": {
+      "options": [
+        {
+          "allowIndexSignaturePropertyAccess": false,
+          "allowKeywords": true,
+          "allowPattern": "",
+          "allowPrivateClassPropertyAccess": false,
+          "allowProtectedClassPropertyAccess": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/naming-convention@next-tsx": {
+      "options": [
+        {
+          "format": [
+            "PascalCase"
+          ],
+          "selector": "typeLike"
+        },
+        {
+          "format": [
+            "camelCase",
+            "UPPER_CASE",
+            "PascalCase"
+          ],
+          "leadingUnderscore": "allow",
+          "selector": "variable"
+        },
+        {
+          "format": [
+            "camelCase",
+            "PascalCase"
+          ],
+          "selector": "function"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/naming-convention@test": {
+      "options": [
+        {
+          "format": [
+            "PascalCase"
+          ],
+          "selector": "typeLike"
+        },
+        {
+          "format": [
+            "camelCase",
+            "UPPER_CASE",
+            "PascalCase"
+          ],
+          "leadingUnderscore": "allow",
+          "selector": "variable"
+        },
+        {
+          "format": [
+            "camelCase",
+            "PascalCase"
+          ],
+          "selector": "function"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/naming-convention@ts": {
+      "options": [
+        {
+          "format": [
+            "PascalCase"
+          ],
+          "selector": "typeLike"
+        },
+        {
+          "format": [
+            "camelCase",
+            "UPPER_CASE",
+            "PascalCase"
+          ],
+          "leadingUnderscore": "allow",
+          "selector": "variable"
+        },
+        {
+          "format": [
+            "camelCase",
+            "PascalCase"
+          ],
+          "selector": "function"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/naming-convention@tsx": {
+      "options": [
+        {
+          "format": [
+            "PascalCase"
+          ],
+          "selector": "typeLike"
+        },
+        {
+          "format": [
+            "camelCase",
+            "UPPER_CASE",
+            "PascalCase"
+          ],
+          "leadingUnderscore": "allow",
+          "selector": "variable"
+        },
+        {
+          "format": [
+            "camelCase",
+            "PascalCase"
+          ],
+          "selector": "function"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-constructor@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-delete@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-delete@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-delete@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-array-delete@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-base-to-string@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-base-to-string@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-base-to-string@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-base-to-string@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-non-null-assertion@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-void-expression@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-void-expression@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-void-expression@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-confusing-void-expression@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-deprecated@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-deprecated@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-deprecated@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-deprecated@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-enum-values@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-type-constituents@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-type-constituents@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-type-constituents@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-duplicate-type-constituents@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-dynamic-delete@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@astro": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@js": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@next-tsx": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@test": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@ts": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-function@tsx": {
+      "options": [
+        {
+          "allow": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-empty-object-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-explicit-any@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extra-non-null-assertion@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-extraneous-class@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-floating-promises@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-floating-promises@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-floating-promises@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-floating-promises@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-for-in-array@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-for-in-array@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-for-in-array@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-for-in-array@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-generated-empty-object-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-generated-empty-object-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-generated-empty-object-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-generated-empty-object-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-implied-eval@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-implied-eval@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-implied-eval@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-implied-eval@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-inferrable-types@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-invalid-void-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-meaningless-void-operator@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-meaningless-void-operator@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-meaningless-void-operator@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-meaningless-void-operator@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-new@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-promises@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-promises@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-promises@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-promises@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-spread@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-spread@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-spread@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-misused-spread@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-mixed-enums@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-mixed-enums@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-mixed-enums@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-mixed-enums@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-namespace@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-nullish-coalescing@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-asserted-optional-chain@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-non-null-assertion@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-redundant-type-constituents@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-redundant-type-constituents@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-redundant-type-constituents@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-redundant-type-constituents@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-require-imports@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-this-alias@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-boolean-literal-compare@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-boolean-literal-compare@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-boolean-literal-compare@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-boolean-literal-compare@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-condition@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-condition@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-condition@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-condition@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-template-expression@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-template-expression@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-template-expression@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-template-expression@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-arguments@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-arguments@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-arguments@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-arguments@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-assertion@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-assertion@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-assertion@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-assertion@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-constraint@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-conversion@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-conversion@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-conversion@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-conversion@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-parameters@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-parameters@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-parameters@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unnecessary-type-parameters@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-argument@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-argument@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-argument@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-argument@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-assignment@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-assignment@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-assignment@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-assignment@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-call@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-call@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-call@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-call@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-class-instance-assignment@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-class-instance-assignment@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-class-instance-assignment@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-class-instance-assignment@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-declaration-merging@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-assignment@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-assignment@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-assignment@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-assignment@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-comparison@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-comparison@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-comparison@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-enum-comparison@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-function-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-member-access@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-member-access@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-member-access@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-member-access@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-return@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-return@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-return@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-return@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-unary-minus@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-unary-minus@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-unary-minus@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unsafe-unary-minus@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@astro": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@js": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@next-tsx": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@test": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@ts": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-expressions@tsx": {
+      "options": [
+        {
+          "allowShortCircuit": false,
+          "allowTaggedTemplates": false,
+          "allowTernary": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@next-tsx": {
+      "options": [
+        {
+          "argsIgnorePattern": "^_",
+          "varsIgnorePattern": "^_"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@test": {
+      "options": [
+        {
+          "argsIgnorePattern": "^_",
+          "varsIgnorePattern": "^_"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@ts": {
+      "options": [
+        {
+          "argsIgnorePattern": "^_",
+          "varsIgnorePattern": "^_"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-unused-vars@tsx": {
+      "options": [
+        {
+          "argsIgnorePattern": "^_",
+          "varsIgnorePattern": "^_"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-constructor@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-default-assignment@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-default-assignment@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-default-assignment@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-useless-default-assignment@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/no-wrapper-object-types@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/non-nullable-type-assertion-style@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/non-nullable-type-assertion-style@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/non-nullable-type-assertion-style@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/non-nullable-type-assertion-style@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/only-throw-error@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/only-throw-error@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/only-throw-error@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/only-throw-error@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-as-const@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-find@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-find@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-find@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-find@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-for-of@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-function-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-includes@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-includes@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-includes@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-includes@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-literal-enum-member@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-namespace-keyword@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-nullish-coalescing@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-nullish-coalescing@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-nullish-coalescing@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-nullish-coalescing@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-optional-chain@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-optional-chain@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-optional-chain@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-optional-chain@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-promise-reject-errors@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-promise-reject-errors@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-promise-reject-errors@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-promise-reject-errors@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-reduce-type-parameter@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-reduce-type-parameter@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-reduce-type-parameter@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-reduce-type-parameter@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-regexp-exec@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-regexp-exec@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-regexp-exec@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-regexp-exec@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-return-this-type@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-return-this-type@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-return-this-type@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-return-this-type@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-string-starts-ends-with@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-string-starts-ends-with@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-string-starts-ends-with@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/prefer-string-starts-ends-with@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/related-getter-setter-pairs@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/related-getter-setter-pairs@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/related-getter-setter-pairs@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/related-getter-setter-pairs@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/require-await@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/require-await@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/require-await@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/require-await@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-plus-operands@next-tsx": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNullish": false,
+          "allowNumberAndString": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-plus-operands@test": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNullish": false,
+          "allowNumberAndString": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-plus-operands@ts": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNullish": false,
+          "allowNumberAndString": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-plus-operands@tsx": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNullish": false,
+          "allowNumberAndString": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-template-expressions@next-tsx": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNever": false,
+          "allowNullish": false,
+          "allowNumber": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-template-expressions@test": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNever": false,
+          "allowNullish": false,
+          "allowNumber": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-template-expressions@ts": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNever": false,
+          "allowNullish": false,
+          "allowNumber": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/restrict-template-expressions@tsx": {
+      "options": [
+        {
+          "allowAny": false,
+          "allowBoolean": false,
+          "allowNever": false,
+          "allowNullish": false,
+          "allowNumber": false,
+          "allowRegExp": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/return-await@next-tsx": {
+      "options": [
+        "error-handling-correctness-only"
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/return-await@test": {
+      "options": [
+        "error-handling-correctness-only"
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/return-await@ts": {
+      "options": [
+        "error-handling-correctness-only"
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/return-await@tsx": {
+      "options": [
+        "error-handling-correctness-only"
+      ],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/switch-exhaustiveness-check@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/switch-exhaustiveness-check@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/switch-exhaustiveness-check@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/switch-exhaustiveness-check@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/triple-slash-reference@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unbound-method@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unbound-method@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unbound-method@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/unified-signatures@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/use-unknown-in-catch-callback-variable@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/use-unknown-in-catch-callback-variable@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/use-unknown-in-catch-callback-variable@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:@typescript-eslint/use-unknown-in-catch-callback-variable@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/missing-client-only-directive-value@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-conflict-set-directives@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-canonicalurl@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-fetchcontent@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-astro-resolve@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-deprecated-getentrybyslug@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/no-unused-define-vars-in-style@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:astro/valid-compile@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:complexity@js": {
+      "options": [
+        20
+      ],
+      "severity": "error"
+    },
+    "eslint:complexity@next-tsx": {
+      "options": [
+        20
+      ],
+      "severity": "error"
+    },
+    "eslint:complexity@test": {
+      "options": [
+        20
+      ],
+      "severity": "error"
+    },
+    "eslint:complexity@ts": {
+      "options": [
+        20
+      ],
+      "severity": "error"
+    },
+    "eslint:complexity@tsx": {
+      "options": [
+        20
+      ],
+      "severity": "error"
+    },
+    "eslint:constructor-super@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:constructor-super@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:eqeqeq@js": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "eslint:eqeqeq@next-tsx": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "eslint:eqeqeq@test": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "eslint:eqeqeq@ts": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "eslint:eqeqeq@tsx": {
+      "options": [
+        "always"
+      ],
+      "severity": "error"
+    },
+    "eslint:for-direction@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:for-direction@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:for-direction@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:for-direction@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:for-direction@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:for-direction@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:getter-return@astro": {
+      "options": [
+        {
+          "allowImplicit": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:getter-return@js": {
+      "options": [
+        {
+          "allowImplicit": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/alt-text@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/alt-text@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/anchor-has-content@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/anchor-has-content@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/anchor-is-valid@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/anchor-is-valid@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-activedescendant-has-tabindex@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-activedescendant-has-tabindex@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-props@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-props@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-proptypes@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-proptypes@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-role@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-role@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-unsupported-elements@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/aria-unsupported-elements@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/autocomplete-valid@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/autocomplete-valid@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/click-events-have-key-events@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/click-events-have-key-events@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/heading-has-content@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/heading-has-content@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/html-has-lang@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/html-has-lang@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/iframe-has-title@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/iframe-has-title@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/img-redundant-alt@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/img-redundant-alt@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/interactive-supports-focus@next-tsx": {
+      "options": [
+        {
+          "tabbable": [
+            "button",
+            "checkbox",
+            "link",
+            "searchbox",
+            "spinbutton",
+            "switch",
+            "textbox"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/interactive-supports-focus@tsx": {
+      "options": [
+        {
+          "tabbable": [
+            "button",
+            "checkbox",
+            "link",
+            "searchbox",
+            "spinbutton",
+            "switch",
+            "textbox"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/label-has-associated-control@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/label-has-associated-control@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/media-has-caption@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/media-has-caption@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/mouse-events-have-key-events@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/mouse-events-have-key-events@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-access-key@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-access-key@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-autofocus@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-autofocus@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-distracting-elements@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-distracting-elements@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-interactive-element-to-noninteractive-role@next-tsx": {
+      "options": [
+        {
+          "canvas": [
+            "img"
+          ],
+          "tr": [
+            "none",
+            "presentation"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-interactive-element-to-noninteractive-role@tsx": {
+      "options": [
+        {
+          "canvas": [
+            "img"
+          ],
+          "tr": [
+            "none",
+            "presentation"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-element-interactions@next-tsx": {
+      "options": [
+        {
+          "alert": [
+            "onKeyUp",
+            "onKeyDown",
+            "onKeyPress"
+          ],
+          "body": [
+            "onError",
+            "onLoad"
+          ],
+          "dialog": [
+            "onKeyUp",
+            "onKeyDown",
+            "onKeyPress"
+          ],
+          "handlers": [
+            "onClick",
+            "onError",
+            "onLoad",
+            "onMouseDown",
+            "onMouseUp",
+            "onKeyPress",
+            "onKeyDown",
+            "onKeyUp"
+          ],
+          "iframe": [
+            "onError",
+            "onLoad"
+          ],
+          "img": [
+            "onError",
+            "onLoad"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-element-interactions@tsx": {
+      "options": [
+        {
+          "alert": [
+            "onKeyUp",
+            "onKeyDown",
+            "onKeyPress"
+          ],
+          "body": [
+            "onError",
+            "onLoad"
+          ],
+          "dialog": [
+            "onKeyUp",
+            "onKeyDown",
+            "onKeyPress"
+          ],
+          "handlers": [
+            "onClick",
+            "onError",
+            "onLoad",
+            "onMouseDown",
+            "onMouseUp",
+            "onKeyPress",
+            "onKeyDown",
+            "onKeyUp"
+          ],
+          "iframe": [
+            "onError",
+            "onLoad"
+          ],
+          "img": [
+            "onError",
+            "onLoad"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-element-to-interactive-role@next-tsx": {
+      "options": [
+        {
+          "fieldset": [
+            "radiogroup",
+            "presentation"
+          ],
+          "li": [
+            "menuitem",
+            "menuitemradio",
+            "menuitemcheckbox",
+            "option",
+            "row",
+            "tab",
+            "treeitem"
+          ],
+          "ol": [
+            "listbox",
+            "menu",
+            "menubar",
+            "radiogroup",
+            "tablist",
+            "tree",
+            "treegrid"
+          ],
+          "table": [
+            "grid"
+          ],
+          "td": [
+            "gridcell"
+          ],
+          "ul": [
+            "listbox",
+            "menu",
+            "menubar",
+            "radiogroup",
+            "tablist",
+            "tree",
+            "treegrid"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-element-to-interactive-role@tsx": {
+      "options": [
+        {
+          "fieldset": [
+            "radiogroup",
+            "presentation"
+          ],
+          "li": [
+            "menuitem",
+            "menuitemradio",
+            "menuitemcheckbox",
+            "option",
+            "row",
+            "tab",
+            "treeitem"
+          ],
+          "ol": [
+            "listbox",
+            "menu",
+            "menubar",
+            "radiogroup",
+            "tablist",
+            "tree",
+            "treegrid"
+          ],
+          "table": [
+            "grid"
+          ],
+          "td": [
+            "gridcell"
+          ],
+          "ul": [
+            "listbox",
+            "menu",
+            "menubar",
+            "radiogroup",
+            "tablist",
+            "tree",
+            "treegrid"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-tabindex@next-tsx": {
+      "options": [
+        {
+          "allowExpressionValues": true,
+          "roles": [
+            "tabpanel"
+          ],
+          "tags": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-noninteractive-tabindex@tsx": {
+      "options": [
+        {
+          "allowExpressionValues": true,
+          "roles": [
+            "tabpanel"
+          ],
+          "tags": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-redundant-roles@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-redundant-roles@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-static-element-interactions@next-tsx": {
+      "options": [
+        {
+          "allowExpressionValues": true,
+          "handlers": [
+            "onClick",
+            "onMouseDown",
+            "onMouseUp",
+            "onKeyPress",
+            "onKeyDown",
+            "onKeyUp"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/no-static-element-interactions@tsx": {
+      "options": [
+        {
+          "allowExpressionValues": true,
+          "handlers": [
+            "onClick",
+            "onMouseDown",
+            "onMouseUp",
+            "onKeyPress",
+            "onKeyDown",
+            "onKeyUp"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/role-has-required-aria-props@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/role-has-required-aria-props@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/role-supports-aria-props@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/role-supports-aria-props@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/scope@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/scope@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/tabindex-no-positive@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:jsx-a11y/tabindex-no-positive@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:max-depth@js": {
+      "options": [
+        5
+      ],
+      "severity": "error"
+    },
+    "eslint:max-depth@next-tsx": {
+      "options": [
+        5
+      ],
+      "severity": "error"
+    },
+    "eslint:max-depth@test": {
+      "options": [
+        5
+      ],
+      "severity": "error"
+    },
+    "eslint:max-depth@ts": {
+      "options": [
+        5
+      ],
+      "severity": "error"
+    },
+    "eslint:max-depth@tsx": {
+      "options": [
+        5
+      ],
+      "severity": "error"
+    },
+    "eslint:max-params@js": {
+      "options": [
+        8
+      ],
+      "severity": "error"
+    },
+    "eslint:max-params@next-tsx": {
+      "options": [
+        8
+      ],
+      "severity": "error"
+    },
+    "eslint:max-params@test": {
+      "options": [
+        8
+      ],
+      "severity": "error"
+    },
+    "eslint:max-params@ts": {
+      "options": [
+        8
+      ],
+      "severity": "error"
+    },
+    "eslint:max-params@tsx": {
+      "options": [
+        8
+      ],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-async-promise-executor@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-case-declarations@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-class-assign@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-class-assign@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-compare-neg-zero@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@astro": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@js": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@next-tsx": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@test": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@ts": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-cond-assign@tsx": {
+      "options": [
+        "except-parens"
+      ],
+      "severity": "error"
+    },
+    "eslint:no-console@js": {
+      "options": [
+        {
+          "allow": [
+            "warn",
+            "error"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-console@next-tsx": {
+      "options": [
+        {
+          "allow": [
+            "warn",
+            "error"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-console@test": {
+      "options": [
+        {
+          "allow": [
+            "warn",
+            "error"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-console@ts": {
+      "options": [
+        {
+          "allow": [
+            "warn",
+            "error"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-console@tsx": {
+      "options": [
+        {
+          "allow": [
+            "warn",
+            "error"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-const-assign@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-const-assign@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-binary-expression@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@astro": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@js": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@next-tsx": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@test": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@ts": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-constant-condition@tsx": {
+      "options": [
+        {
+          "checkLoops": "allExceptWhileTrue"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-control-regex@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-debugger@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-delete-var@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-args@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-args@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-class-members@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-class-members@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-else-if@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-keys@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-dupe-keys@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-duplicate-case@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-character-class@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@astro": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@js": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@next-tsx": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@test": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@ts": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-pattern@tsx": {
+      "options": [
+        {
+          "allowObjectPatternsAsParameters": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty-static-block@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-empty@astro": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty@js": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty@next-tsx": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty@test": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty@ts": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-empty@tsx": {
+      "options": [
+        {
+          "allowEmptyCatch": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-ex-assign@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@astro": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@js": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@next-tsx": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@test": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@ts": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-extra-boolean-cast@tsx": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@astro": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@js": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@next-tsx": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@test": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@ts": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-fallthrough@tsx": {
+      "options": [
+        {
+          "allowEmptyCase": false,
+          "reportUnusedFallthroughComment": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-func-assign@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-func-assign@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@astro": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@js": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@next-tsx": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@test": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@ts": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-global-assign@tsx": {
+      "options": [
+        {
+          "exceptions": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-import-assign@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-import-assign@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@astro": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@js": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@next-tsx": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@test": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@ts": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-invalid-regexp@tsx": {
+      "options": [
+        {}
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@astro": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@js": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@next-tsx": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@test": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@ts": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-irregular-whitespace@tsx": {
+      "options": [
+        {
+          "skipComments": false,
+          "skipJSXText": false,
+          "skipRegExps": false,
+          "skipStrings": true,
+          "skipTemplates": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-loss-of-precision@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@astro": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@js": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@next-tsx": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@test": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@ts": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-misleading-character-class@tsx": {
+      "options": [
+        {
+          "allowEscape": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-new-native-nonconstructor@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-new-native-nonconstructor@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-nonoctal-decimal-escape@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-obj-calls@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-obj-calls@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-octal@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-prototype-builtins@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-redeclare@astro": {
+      "options": [
+        {
+          "builtinGlobals": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-redeclare@js": {
+      "options": [
+        {
+          "builtinGlobals": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-regex-spaces@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@astro": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@js": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@next-tsx": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@test": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@ts": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-self-assign@tsx": {
+      "options": [
+        {
+          "props": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-setter-return@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-setter-return@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@astro": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@js": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@next-tsx": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@test": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@ts": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-shadow-restricted-names@tsx": {
+      "options": [
+        {
+          "reportGlobalThis": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-sparse-arrays@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-this-before-super@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-this-before-super@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-undef@astro": {
+      "options": [
+        {
+          "typeof": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-undef@js": {
+      "options": [
+        {
+          "typeof": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unexpected-multiline@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unreachable@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unreachable@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-finally@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-negation@astro": {
+      "options": [
+        {
+          "enforceForOrderingRelations": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-negation@js": {
+      "options": [
+        {
+          "enforceForOrderingRelations": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@astro": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@js": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@next-tsx": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@test": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@ts": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unsafe-optional-chaining@tsx": {
+      "options": [
+        {
+          "disallowArithmeticOperators": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-labels@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-private-class-members@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-unused-vars@js": {
+      "options": [
+        {
+          "argsIgnorePattern": "^_",
+          "varsIgnorePattern": "^_"
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-backreference@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-catch@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@astro": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@js": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@next-tsx": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@test": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@ts": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-useless-escape@tsx": {
+      "options": [
+        {
+          "allowRegexCharacters": []
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:no-var@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-var@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-var@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-var@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-with@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:no-with@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-const@next-tsx": {
+      "options": [
+        {
+          "destructuring": "any",
+          "ignoreReadBeforeAssign": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:prefer-const@test": {
+      "options": [
+        {
+          "destructuring": "any",
+          "ignoreReadBeforeAssign": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:prefer-const@ts": {
+      "options": [
+        {
+          "destructuring": "any",
+          "ignoreReadBeforeAssign": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:prefer-const@tsx": {
+      "options": [
+        {
+          "destructuring": "any",
+          "ignoreReadBeforeAssign": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:prefer-rest-params@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-rest-params@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-rest-params@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-rest-params@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-spread@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-spread@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-spread@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:prefer-spread@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:react-hooks/exhaustive-deps@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:react-hooks/exhaustive-deps@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:react-hooks/rules-of-hooks@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:react-hooks/rules-of-hooks@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@astro": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:require-yield@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/exports@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/exports@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/exports@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/exports@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/exports@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/imports@js": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/imports@next-tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/imports@test": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/imports@ts": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:simple-import-sort/imports@tsx": {
+      "options": [],
+      "severity": "error"
+    },
+    "eslint:use-isnan@astro": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:use-isnan@js": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:use-isnan@next-tsx": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:use-isnan@test": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:use-isnan@ts": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:use-isnan@tsx": {
+      "options": [
+        {
+          "enforceForIndexOf": false,
+          "enforceForSwitchCase": true
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@astro": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@js": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@next-tsx": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@test": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@ts": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    },
+    "eslint:valid-typeof@tsx": {
+      "options": [
+        {
+          "requireStringLiterals": false
+        }
+      ],
+      "severity": "error"
+    }
+  },
+  "settings": {
+    "../package.json": {
+      "description": "Pinned Node toolchain for the GECQ-001 quality profiles (ESLint, Prettier, TypeScript, Stylelint and their plugins). Installed with npm ci from the committed lockfile; the profiles never use a target repository's own linters.",
+      "devDependencies": {
+        "@eslint/js": "9.39.5",
+        "@next/eslint-plugin-next": "16.5.1",
+        "eslint": "9.39.5",
+        "eslint-plugin-astro": "1.7.0",
+        "eslint-plugin-jsx-a11y": "6.10.2",
+        "eslint-plugin-react-hooks": "7.1.1",
+        "eslint-plugin-simple-import-sort": "14.0.0",
+        "globals": "17.15.0",
+        "prettier": "3.10.2",
+        "stylelint": "18.2.0",
+        "stylelint-config-standard": "41.1.0",
+        "stylelint-config-standard-scss": "18.0.0",
+        "typescript": "5.9.3",
+        "typescript-eslint": "8.75.0"
+      },
+      "name": "glencoe-quality-profiles-toolchain",
+      "private": true,
+      "type": "module"
+    },
+    "eslint:astro:linterOptions": {
+      "reportUnusedDisableDirectives": 1
+    },
+    "eslint:astro:parserOptions": {
+      "project": false,
+      "projectService": false
+    },
+    "eslint:js:linterOptions": {
+      "reportUnusedDisableDirectives": 2
+    },
+    "eslint:js:parserOptions": {
+      "project": false,
+      "projectService": false
+    },
+    "eslint:next-tsx:linterOptions": {
+      "reportUnusedDisableDirectives": 2
+    },
+    "eslint:next-tsx:parserOptions": {
+      "ecmaFeatures": {
+        "jsx": true
+      },
+      "projectService": {
+        "allowDefaultProject": {
+          "0": "*.config.ts",
+          "1": "*.config.mts",
+          "2": "*.config.cts"
+        }
+      }
+    },
+    "eslint:test:linterOptions": {
+      "reportUnusedDisableDirectives": 2
+    },
+    "eslint:test:parserOptions": {
+      "projectService": {
+        "allowDefaultProject": {
+          "0": "*.config.ts",
+          "1": "*.config.mts",
+          "2": "*.config.cts"
+        }
+      }
+    },
+    "eslint:ts:linterOptions": {
+      "reportUnusedDisableDirectives": 2
+    },
+    "eslint:ts:parserOptions": {
+      "projectService": {
+        "allowDefaultProject": {
+          "0": "*.config.ts",
+          "1": "*.config.mts",
+          "2": "*.config.cts"
+        }
+      }
+    },
+    "eslint:tsx:linterOptions": {
+      "reportUnusedDisableDirectives": 2
+    },
+    "eslint:tsx:parserOptions": {
+      "ecmaFeatures": {
+        "jsx": true
+      },
+      "projectService": {
+        "allowDefaultProject": {
+          "0": "*.config.ts",
+          "1": "*.config.mts",
+          "2": "*.config.cts"
+        }
+      }
+    },
+    "prettierignore": [
+      "node_modules",
+      ".next",
+      ".open-next",
+      ".wrangler",
+      "pnpm-lock.yaml",
+      "package-lock.json",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".agents",
+      ".claude"
+    ],
+    "tsc:compilerOptions": {
+      "alwaysStrict": true,
+      "exactOptionalPropertyTypes": true,
+      "noEmit": true,
+      "noFallthroughCasesInSwitch": true,
+      "noImplicitAny": true,
+      "noImplicitOverride": true,
+      "noImplicitReturns": true,
+      "noImplicitThis": true,
+      "noUncheckedIndexedAccess": true,
+      "strict": true,
+      "strictBindCallApply": true,
+      "strictBuiltinIteratorReturn": true,
+      "strictFunctionTypes": true,
+      "strictNullChecks": true,
+      "strictPropertyInitialization": true,
+      "useUnknownInCatchVariables": true
+    }
+  },
+  "thresholds": {
+    "complexity_ceiling": 20,
+    "complexity_reported_above": 10,
+    "nesting_ceiling": 5,
+    "parameters_ceiling": 8
+  },
+  "tool_commands": {
+    "eslint": {
+      "argv": [
+        "{root}/node_modules/.bin/eslint"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/eslint",
+        "--version"
+      ]
+    },
+    "prettier": {
+      "argv": [
+        "{root}/node_modules/.bin/prettier"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/prettier",
+        "--version"
+      ]
+    },
+    "tsc": {
+      "argv": [
+        "{root}/node_modules/.bin/tsc"
+      ],
+      "version_argv": [
+        "{root}/node_modules/.bin/tsc",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "eslint": "9.39.5",
+    "prettier": "3.10.2",
+    "tsc": "5.9.3"
+  },
+  "version": "0.2.0"
+}

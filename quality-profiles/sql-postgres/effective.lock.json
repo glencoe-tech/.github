@@ -1,0 +1,76 @@
+{
+  "always_on_tools": [
+    "squawk"
+  ],
+  "applies": [
+    "migrations/*.sql",
+    "*/migrations/*.sql"
+  ],
+  "checks": {
+    "migrations": {
+      "argv": [
+        "--config",
+        "{profile}/squawk.toml",
+        "--reporter",
+        "json",
+        "{files}"
+      ],
+      "parser": "squawk-json",
+      "tool": "squawk"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a squawk-ignore comment is a finding; relief is a dated exception",
+          "pattern": "squawk-ignore",
+          "rule": "suppression-squawk-ignore"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "profile.json": "8f6bb772938890af993fc9a4f7c952a589cb939a64872bf8fa3e24b5af928966",
+    "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
+  },
+  "digest": "e3b1f5cce1573fe42e4e6b7275a1dc204b6a8d84d44b2957649053495220843a",
+  "effective_sources": [
+    {
+      "file": "squawk.toml",
+      "kind": "toml"
+    }
+  ],
+  "exclusions": [],
+  "material_rules": [
+    "gecq:suppression-squawk-ignore",
+    "squawk:adding-required-field",
+    "squawk:ban-drop-column",
+    "squawk:require-concurrent-index-creation",
+    "squawk:require-timeout-settings"
+  ],
+  "overlays": [],
+  "profile": "sql-postgres",
+  "rules": {},
+  "settings": {
+    "squawk.toml": {
+      "assume_in_transaction": true,
+      "pg_version": "15.0"
+    }
+  },
+  "thresholds": {},
+  "tool_commands": {
+    "squawk": {
+      "argv": [
+        "squawk"
+      ],
+      "version_argv": [
+        "squawk",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "squawk": "2.43.0"
+  },
+  "version": "0.2.0"
+}

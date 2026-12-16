@@ -1,0 +1,10 @@
+$gap: 1rem;
+
+.stack {
+  display: grid;
+  gap: $gap;
+
+  &--tight {
+    gap: 0.5rem;
+  }
+}

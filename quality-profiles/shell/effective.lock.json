@@ -1,0 +1,93 @@
+{
+  "always_on_tools": [
+    "shellcheck"
+  ],
+  "applies": [
+    "*.sh",
+    "*.bash"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "-l",
+        "-i",
+        "2",
+        "-ci",
+        "-bn",
+        "{files}"
+      ],
+      "message": "shfmt would change this file",
+      "ok_exit": [
+        0,
+        1
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>.+\\.(?:sh|bash))$",
+      "rule": "format",
+      "tool": "shfmt"
+    },
+    "lint": {
+      "argv": [
+        "--norc",
+        "--format=json1",
+        "--severity=style",
+        "--external-sources",
+        "{files}"
+      ],
+      "parser": "shellcheck-json",
+      "tool": "shellcheck"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a shellcheck disable directive is a finding; relief is a dated exception",
+          "pattern": "#\\s*shellcheck\\s+disable=",
+          "rule": "suppression-shellcheck-disable"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "profile.json": "4af4ca5c43bd059736acf2232cc2d67d92231f2020efa50c1ee39c7748050687"
+  },
+  "digest": "c18ad8f4cc0c35ec87a2245e5581a34f6c77d21f44aa276eb87b3e9051a2a3a4",
+  "effective_sources": [],
+  "exclusions": [],
+  "material_rules": [
+    "gecq:suppression-shellcheck-disable",
+    "shellcheck:SC2045",
+    "shellcheck:SC2086",
+    "shfmt:format"
+  ],
+  "overlays": [],
+  "profile": "shell",
+  "rules": {},
+  "settings": {},
+  "thresholds": {},
+  "tool_commands": {
+    "shellcheck": {
+      "argv": [
+        "shellcheck"
+      ],
+      "version_argv": [
+        "shellcheck",
+        "--version"
+      ]
+    },
+    "shfmt": {
+      "argv": [
+        "shfmt"
+      ],
+      "version_argv": [
+        "shfmt",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "shellcheck": "0.11.0",
+    "shfmt": "3.13.1"
+  },
+  "version": "0.2.0"
+}

@@ -1,0 +1,1736 @@
+{
+  "always_on_tools": [
+    "mypy"
+  ],
+  "applies": [
+    "*.py"
+  ],
+  "checks": {
+    "format": {
+      "argv": [
+        "format",
+        "--check",
+        "--no-cache",
+        "--force-exclude",
+        "--config",
+        "{profile}/ruff.toml",
+        "{files}"
+      ],
+      "message": "ruff format would change this file",
+      "parser": "regex-lines",
+      "pattern": "^Would reformat: (?P<path>.+)$",
+      "quiet": [
+        "^\\d+ files? (would be reformatted|already formatted|left unchanged)"
+      ],
+      "rule": "format",
+      "tool": "ruff"
+    },
+    "lint": {
+      "argv": [
+        "check",
+        "--no-cache",
+        "--force-exclude",
+        "--ignore-noqa",
+        "--config",
+        "{profile}/ruff.toml",
+        "--output-format",
+        "json",
+        "{files}"
+      ],
+      "parser": "ruff-json",
+      "tool": "ruff"
+    },
+    "suppressions": {
+      "parser": "scan",
+      "rules": [
+        {
+          "message": "a noqa directive has no effect on the gate and is itself a finding",
+          "pattern": "#.*\\bnoqa\\b",
+          "rule": "suppression-noqa"
+        },
+        {
+          "message": "a type-ignore directive is a finding; relief is a dated exception",
+          "pattern": "#\\s*(type:\\s*ignore|pyright:\\s*ignore)",
+          "rule": "suppression-type-ignore"
+        },
+        {
+          "message": "an inline mypy configuration comment can switch checking off for the file",
+          "pattern": "^\\s*#\\s*mypy:",
+          "rule": "suppression-mypy-directive"
+        },
+        {
+          "message": "a formatter or import-sort opt-out is a finding",
+          "pattern": "#\\s*fmt:\\s*(off|skip)|#\\s*ruff:\\s*(isort:\\s*skip|noqa)",
+          "rule": "suppression-format-off"
+        },
+        {
+          "message": "a coverage exclusion in code is a finding; exclusions are declared by path",
+          "pattern": "pragma:\\s*no cover",
+          "rule": "suppression-no-cover"
+        },
+        {
+          "message": "an unconditional skip hides a test; use skipif or skipUnless with a real condition and a reason",
+          "pattern": "@pytest\\.mark\\.skip\\b(?!if)|@(?:unittest\\.)?skip\\(|pytestmark\\s*=.*\\bmark\\.skip\\b(?!if)|^pytest\\.skip\\(",
+          "rule": "unconditional-skip"
+        },
+        {
+          "message": "no_type_check switches the type checker off for a function or class",
+          "pattern": "\\bno_type_check(?:_decorator)?\\b",
+          "rule": "suppression-no-type-check"
+        }
+      ]
+    },
+    "types": {
+      "argv": [
+        "--config-file",
+        "{profile}/mypy.ini",
+        "--no-error-summary",
+        "--show-error-codes",
+        "--no-color-output",
+        "--hide-error-context",
+        "--no-incremental",
+        "--cache-dir=/dev/null",
+        "--explicit-package-bases",
+        "{files}"
+      ],
+      "parser": "regex-lines",
+      "pattern": "^(?P<path>[^:]+):(?P<line>\\d+): error: (?P<message>.*?)\\s+\\[(?P<rule>[\\w-]+)\\]$",
+      "quiet": [
+        ": note: "
+      ],
+      "tool": "mypy"
+    }
+  },
+  "configuration": {
+    "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
+    "profile.json": "f7dcc3f5a28560f3915efc48998b7b0081dc37f43351b85d089f47fb38abb0d7",
+    "ruff.toml": "d7a96d5060231b27a75cd6f5b4cc13f4c76559c88048b50155ded849c7d4b064"
+  },
+  "digest": "e5db16f988e172da51852cc6ae1f7ca275aaaca9b95e3e34db61135392ad1e8f",
+  "effective_sources": [
+    {
+      "argv": [
+        "check",
+        "--config",
+        "{profile}/ruff.toml",
+        "--show-settings",
+        "ruff.toml"
+      ],
+      "kind": "ruff-settings",
+      "settings": [
+        "linter.mccabe.max_complexity",
+        "linter.pylint.max_args",
+        "linter.pylint.max_branches",
+        "linter.pylint.max_statements",
+        "linter.pylint.max_nested_blocks",
+        "linter.line_length"
+      ],
+      "tool": "ruff"
+    },
+    {
+      "file": "ruff.toml",
+      "kind": "toml"
+    },
+    {
+      "file": "mypy.ini",
+      "kind": "ini"
+    }
+  ],
+  "exclusions": [
+    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
+  ],
+  "material_rules": [
+    "gecq:suppression-format-off",
+    "gecq:suppression-mypy-directive",
+    "gecq:suppression-no-type-check",
+    "gecq:suppression-noqa",
+    "gecq:unconditional-skip",
+    "mypy:arg-type",
+    "mypy:no-untyped-def",
+    "ruff:BLE001",
+    "ruff:F401",
+    "ruff:I001",
+    "ruff:S608",
+    "ruff:format"
+  ],
+  "overlays": [],
+  "profile": "python",
+  "rules": {
+    "ruff:A001": {
+      "severity": "error"
+    },
+    "ruff:A002": {
+      "severity": "error"
+    },
+    "ruff:A003": {
+      "severity": "error"
+    },
+    "ruff:A004": {
+      "severity": "error"
+    },
+    "ruff:A005": {
+      "severity": "error"
+    },
+    "ruff:A006": {
+      "severity": "error"
+    },
+    "ruff:ASYNC100": {
+      "severity": "error"
+    },
+    "ruff:ASYNC105": {
+      "severity": "error"
+    },
+    "ruff:ASYNC109": {
+      "severity": "error"
+    },
+    "ruff:ASYNC110": {
+      "severity": "error"
+    },
+    "ruff:ASYNC115": {
+      "severity": "error"
+    },
+    "ruff:ASYNC116": {
+      "severity": "error"
+    },
+    "ruff:ASYNC210": {
+      "severity": "error"
+    },
+    "ruff:ASYNC212": {
+      "severity": "error"
+    },
+    "ruff:ASYNC220": {
+      "severity": "error"
+    },
+    "ruff:ASYNC221": {
+      "severity": "error"
+    },
+    "ruff:ASYNC222": {
+      "severity": "error"
+    },
+    "ruff:ASYNC230": {
+      "severity": "error"
+    },
+    "ruff:ASYNC240": {
+      "severity": "error"
+    },
+    "ruff:ASYNC250": {
+      "severity": "error"
+    },
+    "ruff:ASYNC251": {
+      "severity": "error"
+    },
+    "ruff:B002": {
+      "severity": "error"
+    },
+    "ruff:B003": {
+      "severity": "error"
+    },
+    "ruff:B004": {
+      "severity": "error"
+    },
+    "ruff:B005": {
+      "severity": "error"
+    },
+    "ruff:B006": {
+      "severity": "error"
+    },
+    "ruff:B007": {
+      "severity": "error"
+    },
+    "ruff:B008": {
+      "severity": "error"
+    },
+    "ruff:B009": {
+      "severity": "error"
+    },
+    "ruff:B010": {
+      "severity": "error"
+    },
+    "ruff:B011": {
+      "severity": "error"
+    },
+    "ruff:B012": {
+      "severity": "error"
+    },
+    "ruff:B013": {
+      "severity": "error"
+    },
+    "ruff:B014": {
+      "severity": "error"
+    },
+    "ruff:B015": {
+      "severity": "error"
+    },
+    "ruff:B016": {
+      "severity": "error"
+    },
+    "ruff:B017": {
+      "severity": "error"
+    },
+    "ruff:B018": {
+      "severity": "error"
+    },
+    "ruff:B019": {
+      "severity": "error"
+    },
+    "ruff:B020": {
+      "severity": "error"
+    },
+    "ruff:B021": {
+      "severity": "error"
+    },
+    "ruff:B022": {
+      "severity": "error"
+    },
+    "ruff:B023": {
+      "severity": "error"
+    },
+    "ruff:B024": {
+      "severity": "error"
+    },
+    "ruff:B025": {
+      "severity": "error"
+    },
+    "ruff:B026": {
+      "severity": "error"
+    },
+    "ruff:B027": {
+      "severity": "error"
+    },
+    "ruff:B028": {
+      "severity": "error"
+    },
+    "ruff:B029": {
+      "severity": "error"
+    },
+    "ruff:B030": {
+      "severity": "error"
+    },
+    "ruff:B031": {
+      "severity": "error"
+    },
+    "ruff:B032": {
+      "severity": "error"
+    },
+    "ruff:B033": {
+      "severity": "error"
+    },
+    "ruff:B034": {
+      "severity": "error"
+    },
+    "ruff:B035": {
+      "severity": "error"
+    },
+    "ruff:B039": {
+      "severity": "error"
+    },
+    "ruff:B904": {
+      "severity": "error"
+    },
+    "ruff:B905": {
+      "severity": "error"
+    },
+    "ruff:B911": {
+      "severity": "error"
+    },
+    "ruff:B912": {
+      "severity": "error"
+    },
+    "ruff:BLE001": {
+      "severity": "error"
+    },
+    "ruff:C400": {
+      "severity": "error"
+    },
+    "ruff:C401": {
+      "severity": "error"
+    },
+    "ruff:C402": {
+      "severity": "error"
+    },
+    "ruff:C403": {
+      "severity": "error"
+    },
+    "ruff:C404": {
+      "severity": "error"
+    },
+    "ruff:C405": {
+      "severity": "error"
+    },
+    "ruff:C406": {
+      "severity": "error"
+    },
+    "ruff:C408": {
+      "severity": "error"
+    },
+    "ruff:C409": {
+      "severity": "error"
+    },
+    "ruff:C410": {
+      "severity": "error"
+    },
+    "ruff:C411": {
+      "severity": "error"
+    },
+    "ruff:C413": {
+      "severity": "error"
+    },
+    "ruff:C414": {
+      "severity": "error"
+    },
+    "ruff:C415": {
+      "severity": "error"
+    },
+    "ruff:C416": {
+      "severity": "error"
+    },
+    "ruff:C417": {
+      "severity": "error"
+    },
+    "ruff:C418": {
+      "severity": "error"
+    },
+    "ruff:C419": {
+      "severity": "error"
+    },
+    "ruff:C420": {
+      "severity": "error"
+    },
+    "ruff:C901": {
+      "severity": "error"
+    },
+    "ruff:E101": {
+      "severity": "error"
+    },
+    "ruff:E401": {
+      "severity": "error"
+    },
+    "ruff:E402": {
+      "severity": "error"
+    },
+    "ruff:E501": {
+      "severity": "error"
+    },
+    "ruff:E701": {
+      "severity": "error"
+    },
+    "ruff:E702": {
+      "severity": "error"
+    },
+    "ruff:E703": {
+      "severity": "error"
+    },
+    "ruff:E711": {
+      "severity": "error"
+    },
+    "ruff:E712": {
+      "severity": "error"
+    },
+    "ruff:E713": {
+      "severity": "error"
+    },
+    "ruff:E714": {
+      "severity": "error"
+    },
+    "ruff:E721": {
+      "severity": "error"
+    },
+    "ruff:E722": {
+      "severity": "error"
+    },
+    "ruff:E731": {
+      "severity": "error"
+    },
+    "ruff:E741": {
+      "severity": "error"
+    },
+    "ruff:E742": {
+      "severity": "error"
+    },
+    "ruff:E743": {
+      "severity": "error"
+    },
+    "ruff:E902": {
+      "severity": "error"
+    },
+    "ruff:ERA001": {
+      "severity": "error"
+    },
+    "ruff:F401": {
+      "severity": "error"
+    },
+    "ruff:F402": {
+      "severity": "error"
+    },
+    "ruff:F403": {
+      "severity": "error"
+    },
+    "ruff:F404": {
+      "severity": "error"
+    },
+    "ruff:F405": {
+      "severity": "error"
+    },
+    "ruff:F406": {
+      "severity": "error"
+    },
+    "ruff:F407": {
+      "severity": "error"
+    },
+    "ruff:F501": {
+      "severity": "error"
+    },
+    "ruff:F502": {
+      "severity": "error"
+    },
+    "ruff:F503": {
+      "severity": "error"
+    },
+    "ruff:F504": {
+      "severity": "error"
+    },
+    "ruff:F505": {
+      "severity": "error"
+    },
+    "ruff:F506": {
+      "severity": "error"
+    },
+    "ruff:F507": {
+      "severity": "error"
+    },
+    "ruff:F508": {
+      "severity": "error"
+    },
+    "ruff:F509": {
+      "severity": "error"
+    },
+    "ruff:F521": {
+      "severity": "error"
+    },
+    "ruff:F522": {
+      "severity": "error"
+    },
+    "ruff:F523": {
+      "severity": "error"
+    },
+    "ruff:F524": {
+      "severity": "error"
+    },
+    "ruff:F525": {
+      "severity": "error"
+    },
+    "ruff:F541": {
+      "severity": "error"
+    },
+    "ruff:F601": {
+      "severity": "error"
+    },
+    "ruff:F602": {
+      "severity": "error"
+    },
+    "ruff:F621": {
+      "severity": "error"
+    },
+    "ruff:F622": {
+      "severity": "error"
+    },
+    "ruff:F631": {
+      "severity": "error"
+    },
+    "ruff:F632": {
+      "severity": "error"
+    },
+    "ruff:F633": {
+      "severity": "error"
+    },
+    "ruff:F634": {
+      "severity": "error"
+    },
+    "ruff:F701": {
+      "severity": "error"
+    },
+    "ruff:F702": {
+      "severity": "error"
+    },
+    "ruff:F704": {
+      "severity": "error"
+    },
+    "ruff:F706": {
+      "severity": "error"
+    },
+    "ruff:F707": {
+      "severity": "error"
+    },
+    "ruff:F722": {
+      "severity": "error"
+    },
+    "ruff:F811": {
+      "severity": "error"
+    },
+    "ruff:F821": {
+      "severity": "error"
+    },
+    "ruff:F822": {
+      "severity": "error"
+    },
+    "ruff:F823": {
+      "severity": "error"
+    },
+    "ruff:F841": {
+      "severity": "error"
+    },
+    "ruff:F842": {
+      "severity": "error"
+    },
+    "ruff:F901": {
+      "severity": "error"
+    },
+    "ruff:I001": {
+      "severity": "error"
+    },
+    "ruff:I002": {
+      "severity": "error"
+    },
+    "ruff:N801": {
+      "severity": "error"
+    },
+    "ruff:N802": {
+      "severity": "error"
+    },
+    "ruff:N803": {
+      "severity": "error"
+    },
+    "ruff:N804": {
+      "severity": "error"
+    },
+    "ruff:N805": {
+      "severity": "error"
+    },
+    "ruff:N806": {
+      "severity": "error"
+    },
+    "ruff:N807": {
+      "severity": "error"
+    },
+    "ruff:N811": {
+      "severity": "error"
+    },
+    "ruff:N812": {
+      "severity": "error"
+    },
+    "ruff:N813": {
+      "severity": "error"
+    },
+    "ruff:N814": {
+      "severity": "error"
+    },
+    "ruff:N815": {
+      "severity": "error"
+    },
+    "ruff:N816": {
+      "severity": "error"
+    },
+    "ruff:N817": {
+      "severity": "error"
+    },
+    "ruff:N818": {
+      "severity": "error"
+    },
+    "ruff:N999": {
+      "severity": "error"
+    },
+    "ruff:PERF101": {
+      "severity": "error"
+    },
+    "ruff:PERF102": {
+      "severity": "error"
+    },
+    "ruff:PERF203": {
+      "severity": "error"
+    },
+    "ruff:PERF401": {
+      "severity": "error"
+    },
+    "ruff:PERF402": {
+      "severity": "error"
+    },
+    "ruff:PERF403": {
+      "severity": "error"
+    },
+    "ruff:PIE790": {
+      "severity": "error"
+    },
+    "ruff:PIE794": {
+      "severity": "error"
+    },
+    "ruff:PIE796": {
+      "severity": "error"
+    },
+    "ruff:PIE800": {
+      "severity": "error"
+    },
+    "ruff:PIE804": {
+      "severity": "error"
+    },
+    "ruff:PIE807": {
+      "severity": "error"
+    },
+    "ruff:PIE808": {
+      "severity": "error"
+    },
+    "ruff:PIE810": {
+      "severity": "error"
+    },
+    "ruff:PLC0105": {
+      "severity": "error"
+    },
+    "ruff:PLC0131": {
+      "severity": "error"
+    },
+    "ruff:PLC0132": {
+      "severity": "error"
+    },
+    "ruff:PLC0205": {
+      "severity": "error"
+    },
+    "ruff:PLC0206": {
+      "severity": "error"
+    },
+    "ruff:PLC0207": {
+      "severity": "error"
+    },
+    "ruff:PLC0208": {
+      "severity": "error"
+    },
+    "ruff:PLC0414": {
+      "severity": "error"
+    },
+    "ruff:PLC0415": {
+      "severity": "error"
+    },
+    "ruff:PLC1802": {
+      "severity": "error"
+    },
+    "ruff:PLC2401": {
+      "severity": "error"
+    },
+    "ruff:PLC2403": {
+      "severity": "error"
+    },
+    "ruff:PLC3002": {
+      "severity": "error"
+    },
+    "ruff:PLE0100": {
+      "severity": "error"
+    },
+    "ruff:PLE0101": {
+      "severity": "error"
+    },
+    "ruff:PLE0115": {
+      "severity": "error"
+    },
+    "ruff:PLE0116": {
+      "severity": "error"
+    },
+    "ruff:PLE0117": {
+      "severity": "error"
+    },
+    "ruff:PLE0118": {
+      "severity": "error"
+    },
+    "ruff:PLE0237": {
+      "severity": "error"
+    },
+    "ruff:PLE0241": {
+      "severity": "error"
+    },
+    "ruff:PLE0302": {
+      "severity": "error"
+    },
+    "ruff:PLE0303": {
+      "severity": "error"
+    },
+    "ruff:PLE0305": {
+      "severity": "error"
+    },
+    "ruff:PLE0307": {
+      "severity": "error"
+    },
+    "ruff:PLE0308": {
+      "severity": "error"
+    },
+    "ruff:PLE0309": {
+      "severity": "error"
+    },
+    "ruff:PLE0604": {
+      "severity": "error"
+    },
+    "ruff:PLE0605": {
+      "severity": "error"
+    },
+    "ruff:PLE0643": {
+      "severity": "error"
+    },
+    "ruff:PLE0704": {
+      "severity": "error"
+    },
+    "ruff:PLE1132": {
+      "severity": "error"
+    },
+    "ruff:PLE1142": {
+      "severity": "error"
+    },
+    "ruff:PLE1205": {
+      "severity": "error"
+    },
+    "ruff:PLE1206": {
+      "severity": "error"
+    },
+    "ruff:PLE1300": {
+      "severity": "error"
+    },
+    "ruff:PLE1307": {
+      "severity": "error"
+    },
+    "ruff:PLE1310": {
+      "severity": "error"
+    },
+    "ruff:PLE1507": {
+      "severity": "error"
+    },
+    "ruff:PLE1519": {
+      "severity": "error"
+    },
+    "ruff:PLE1520": {
+      "severity": "error"
+    },
+    "ruff:PLE1700": {
+      "severity": "error"
+    },
+    "ruff:PLE2502": {
+      "severity": "error"
+    },
+    "ruff:PLE2510": {
+      "severity": "error"
+    },
+    "ruff:PLE2512": {
+      "severity": "error"
+    },
+    "ruff:PLE2513": {
+      "severity": "error"
+    },
+    "ruff:PLE2514": {
+      "severity": "error"
+    },
+    "ruff:PLE2515": {
+      "severity": "error"
+    },
+    "ruff:PLR0124": {
+      "severity": "error"
+    },
+    "ruff:PLR0133": {
+      "severity": "error"
+    },
+    "ruff:PLR0206": {
+      "severity": "error"
+    },
+    "ruff:PLR0402": {
+      "severity": "error"
+    },
+    "ruff:PLR0911": {
+      "severity": "error"
+    },
+    "ruff:PLR0912": {
+      "severity": "error"
+    },
+    "ruff:PLR0913": {
+      "severity": "error"
+    },
+    "ruff:PLR0915": {
+      "severity": "error"
+    },
+    "ruff:PLR1704": {
+      "severity": "error"
+    },
+    "ruff:PLR1711": {
+      "severity": "error"
+    },
+    "ruff:PLR1714": {
+      "severity": "error"
+    },
+    "ruff:PLR1716": {
+      "severity": "error"
+    },
+    "ruff:PLR1722": {
+      "severity": "error"
+    },
+    "ruff:PLR1730": {
+      "severity": "error"
+    },
+    "ruff:PLR1733": {
+      "severity": "error"
+    },
+    "ruff:PLR1736": {
+      "severity": "error"
+    },
+    "ruff:PLR2004": {
+      "severity": "error"
+    },
+    "ruff:PLR2044": {
+      "severity": "error"
+    },
+    "ruff:PLR5501": {
+      "severity": "error"
+    },
+    "ruff:PLW0108": {
+      "severity": "error"
+    },
+    "ruff:PLW0120": {
+      "severity": "error"
+    },
+    "ruff:PLW0127": {
+      "severity": "error"
+    },
+    "ruff:PLW0128": {
+      "severity": "error"
+    },
+    "ruff:PLW0129": {
+      "severity": "error"
+    },
+    "ruff:PLW0131": {
+      "severity": "error"
+    },
+    "ruff:PLW0133": {
+      "severity": "error"
+    },
+    "ruff:PLW0177": {
+      "severity": "error"
+    },
+    "ruff:PLW0211": {
+      "severity": "error"
+    },
+    "ruff:PLW0245": {
+      "severity": "error"
+    },
+    "ruff:PLW0406": {
+      "severity": "error"
+    },
+    "ruff:PLW0602": {
+      "severity": "error"
+    },
+    "ruff:PLW0603": {
+      "severity": "error"
+    },
+    "ruff:PLW0604": {
+      "severity": "error"
+    },
+    "ruff:PLW0642": {
+      "severity": "error"
+    },
+    "ruff:PLW0711": {
+      "severity": "error"
+    },
+    "ruff:PLW1501": {
+      "severity": "error"
+    },
+    "ruff:PLW1507": {
+      "severity": "error"
+    },
+    "ruff:PLW1508": {
+      "severity": "error"
+    },
+    "ruff:PLW1509": {
+      "severity": "error"
+    },
+    "ruff:PLW1510": {
+      "severity": "error"
+    },
+    "ruff:PLW1641": {
+      "severity": "error"
+    },
+    "ruff:PLW2101": {
+      "severity": "error"
+    },
+    "ruff:PLW2901": {
+      "severity": "error"
+    },
+    "ruff:PLW3301": {
+      "severity": "error"
+    },
+    "ruff:PT001": {
+      "severity": "error"
+    },
+    "ruff:PT002": {
+      "severity": "error"
+    },
+    "ruff:PT003": {
+      "severity": "error"
+    },
+    "ruff:PT006": {
+      "severity": "error"
+    },
+    "ruff:PT007": {
+      "severity": "error"
+    },
+    "ruff:PT008": {
+      "severity": "error"
+    },
+    "ruff:PT009": {
+      "severity": "error"
+    },
+    "ruff:PT010": {
+      "severity": "error"
+    },
+    "ruff:PT011": {
+      "severity": "error"
+    },
+    "ruff:PT012": {
+      "severity": "error"
+    },
+    "ruff:PT013": {
+      "severity": "error"
+    },
+    "ruff:PT014": {
+      "severity": "error"
+    },
+    "ruff:PT015": {
+      "severity": "error"
+    },
+    "ruff:PT016": {
+      "severity": "error"
+    },
+    "ruff:PT017": {
+      "severity": "error"
+    },
+    "ruff:PT018": {
+      "severity": "error"
+    },
+    "ruff:PT019": {
+      "severity": "error"
+    },
+    "ruff:PT020": {
+      "severity": "error"
+    },
+    "ruff:PT021": {
+      "severity": "error"
+    },
+    "ruff:PT022": {
+      "severity": "error"
+    },
+    "ruff:PT023": {
+      "severity": "error"
+    },
+    "ruff:PT024": {
+      "severity": "error"
+    },
+    "ruff:PT025": {
+      "severity": "error"
+    },
+    "ruff:PT026": {
+      "severity": "error"
+    },
+    "ruff:PT027": {
+      "severity": "error"
+    },
+    "ruff:PT028": {
+      "severity": "error"
+    },
+    "ruff:PT030": {
+      "severity": "error"
+    },
+    "ruff:PT031": {
+      "severity": "error"
+    },
+    "ruff:RUF001": {
+      "severity": "error"
+    },
+    "ruff:RUF002": {
+      "severity": "error"
+    },
+    "ruff:RUF003": {
+      "severity": "error"
+    },
+    "ruff:RUF005": {
+      "severity": "error"
+    },
+    "ruff:RUF006": {
+      "severity": "error"
+    },
+    "ruff:RUF007": {
+      "severity": "error"
+    },
+    "ruff:RUF008": {
+      "severity": "error"
+    },
+    "ruff:RUF009": {
+      "severity": "error"
+    },
+    "ruff:RUF010": {
+      "severity": "error"
+    },
+    "ruff:RUF012": {
+      "severity": "error"
+    },
+    "ruff:RUF013": {
+      "severity": "error"
+    },
+    "ruff:RUF015": {
+      "severity": "error"
+    },
+    "ruff:RUF016": {
+      "severity": "error"
+    },
+    "ruff:RUF017": {
+      "severity": "error"
+    },
+    "ruff:RUF018": {
+      "severity": "error"
+    },
+    "ruff:RUF019": {
+      "severity": "error"
+    },
+    "ruff:RUF020": {
+      "severity": "error"
+    },
+    "ruff:RUF021": {
+      "severity": "error"
+    },
+    "ruff:RUF022": {
+      "severity": "error"
+    },
+    "ruff:RUF023": {
+      "severity": "error"
+    },
+    "ruff:RUF024": {
+      "severity": "error"
+    },
+    "ruff:RUF026": {
+      "severity": "error"
+    },
+    "ruff:RUF028": {
+      "severity": "error"
+    },
+    "ruff:RUF030": {
+      "severity": "error"
+    },
+    "ruff:RUF032": {
+      "severity": "error"
+    },
+    "ruff:RUF033": {
+      "severity": "error"
+    },
+    "ruff:RUF034": {
+      "severity": "error"
+    },
+    "ruff:RUF037": {
+      "severity": "error"
+    },
+    "ruff:RUF040": {
+      "severity": "error"
+    },
+    "ruff:RUF041": {
+      "severity": "error"
+    },
+    "ruff:RUF043": {
+      "severity": "error"
+    },
+    "ruff:RUF046": {
+      "severity": "error"
+    },
+    "ruff:RUF048": {
+      "severity": "error"
+    },
+    "ruff:RUF049": {
+      "severity": "error"
+    },
+    "ruff:RUF051": {
+      "severity": "error"
+    },
+    "ruff:RUF053": {
+      "severity": "error"
+    },
+    "ruff:RUF057": {
+      "severity": "error"
+    },
+    "ruff:RUF058": {
+      "severity": "error"
+    },
+    "ruff:RUF059": {
+      "severity": "error"
+    },
+    "ruff:RUF060": {
+      "severity": "error"
+    },
+    "ruff:RUF061": {
+      "severity": "error"
+    },
+    "ruff:RUF064": {
+      "severity": "error"
+    },
+    "ruff:RUF100": {
+      "severity": "error"
+    },
+    "ruff:RUF101": {
+      "severity": "error"
+    },
+    "ruff:RUF102": {
+      "severity": "error"
+    },
+    "ruff:RUF103": {
+      "severity": "error"
+    },
+    "ruff:RUF104": {
+      "severity": "error"
+    },
+    "ruff:RUF200": {
+      "severity": "error"
+    },
+    "ruff:S101": {
+      "severity": "error"
+    },
+    "ruff:S102": {
+      "severity": "error"
+    },
+    "ruff:S103": {
+      "severity": "error"
+    },
+    "ruff:S104": {
+      "severity": "error"
+    },
+    "ruff:S105": {
+      "severity": "error"
+    },
+    "ruff:S106": {
+      "severity": "error"
+    },
+    "ruff:S107": {
+      "severity": "error"
+    },
+    "ruff:S108": {
+      "severity": "error"
+    },
+    "ruff:S110": {
+      "severity": "error"
+    },
+    "ruff:S112": {
+      "severity": "error"
+    },
+    "ruff:S113": {
+      "severity": "error"
+    },
+    "ruff:S201": {
+      "severity": "error"
+    },
+    "ruff:S202": {
+      "severity": "error"
+    },
+    "ruff:S301": {
+      "severity": "error"
+    },
+    "ruff:S302": {
+      "severity": "error"
+    },
+    "ruff:S303": {
+      "severity": "error"
+    },
+    "ruff:S304": {
+      "severity": "error"
+    },
+    "ruff:S305": {
+      "severity": "error"
+    },
+    "ruff:S306": {
+      "severity": "error"
+    },
+    "ruff:S307": {
+      "severity": "error"
+    },
+    "ruff:S308": {
+      "severity": "error"
+    },
+    "ruff:S310": {
+      "severity": "error"
+    },
+    "ruff:S311": {
+      "severity": "error"
+    },
+    "ruff:S312": {
+      "severity": "error"
+    },
+    "ruff:S313": {
+      "severity": "error"
+    },
+    "ruff:S314": {
+      "severity": "error"
+    },
+    "ruff:S315": {
+      "severity": "error"
+    },
+    "ruff:S316": {
+      "severity": "error"
+    },
+    "ruff:S317": {
+      "severity": "error"
+    },
+    "ruff:S318": {
+      "severity": "error"
+    },
+    "ruff:S319": {
+      "severity": "error"
+    },
+    "ruff:S321": {
+      "severity": "error"
+    },
+    "ruff:S323": {
+      "severity": "error"
+    },
+    "ruff:S324": {
+      "severity": "error"
+    },
+    "ruff:S501": {
+      "severity": "error"
+    },
+    "ruff:S502": {
+      "severity": "error"
+    },
+    "ruff:S503": {
+      "severity": "error"
+    },
+    "ruff:S504": {
+      "severity": "error"
+    },
+    "ruff:S505": {
+      "severity": "error"
+    },
+    "ruff:S506": {
+      "severity": "error"
+    },
+    "ruff:S507": {
+      "severity": "error"
+    },
+    "ruff:S508": {
+      "severity": "error"
+    },
+    "ruff:S509": {
+      "severity": "error"
+    },
+    "ruff:S601": {
+      "severity": "error"
+    },
+    "ruff:S602": {
+      "severity": "error"
+    },
+    "ruff:S603": {
+      "severity": "error"
+    },
+    "ruff:S604": {
+      "severity": "error"
+    },
+    "ruff:S605": {
+      "severity": "error"
+    },
+    "ruff:S606": {
+      "severity": "error"
+    },
+    "ruff:S607": {
+      "severity": "error"
+    },
+    "ruff:S608": {
+      "severity": "error"
+    },
+    "ruff:S609": {
+      "severity": "error"
+    },
+    "ruff:S610": {
+      "severity": "error"
+    },
+    "ruff:S611": {
+      "severity": "error"
+    },
+    "ruff:S612": {
+      "severity": "error"
+    },
+    "ruff:S701": {
+      "severity": "error"
+    },
+    "ruff:S702": {
+      "severity": "error"
+    },
+    "ruff:S704": {
+      "severity": "error"
+    },
+    "ruff:SIM101": {
+      "severity": "error"
+    },
+    "ruff:SIM102": {
+      "severity": "error"
+    },
+    "ruff:SIM103": {
+      "severity": "error"
+    },
+    "ruff:SIM105": {
+      "severity": "error"
+    },
+    "ruff:SIM107": {
+      "severity": "error"
+    },
+    "ruff:SIM108": {
+      "severity": "error"
+    },
+    "ruff:SIM109": {
+      "severity": "error"
+    },
+    "ruff:SIM110": {
+      "severity": "error"
+    },
+    "ruff:SIM112": {
+      "severity": "error"
+    },
+    "ruff:SIM113": {
+      "severity": "error"
+    },
+    "ruff:SIM114": {
+      "severity": "error"
+    },
+    "ruff:SIM115": {
+      "severity": "error"
+    },
+    "ruff:SIM116": {
+      "severity": "error"
+    },
+    "ruff:SIM117": {
+      "severity": "error"
+    },
+    "ruff:SIM118": {
+      "severity": "error"
+    },
+    "ruff:SIM201": {
+      "severity": "error"
+    },
+    "ruff:SIM202": {
+      "severity": "error"
+    },
+    "ruff:SIM208": {
+      "severity": "error"
+    },
+    "ruff:SIM210": {
+      "severity": "error"
+    },
+    "ruff:SIM211": {
+      "severity": "error"
+    },
+    "ruff:SIM212": {
+      "severity": "error"
+    },
+    "ruff:SIM220": {
+      "severity": "error"
+    },
+    "ruff:SIM221": {
+      "severity": "error"
+    },
+    "ruff:SIM222": {
+      "severity": "error"
+    },
+    "ruff:SIM223": {
+      "severity": "error"
+    },
+    "ruff:SIM300": {
+      "severity": "error"
+    },
+    "ruff:SIM401": {
+      "severity": "error"
+    },
+    "ruff:SIM905": {
+      "severity": "error"
+    },
+    "ruff:SIM910": {
+      "severity": "error"
+    },
+    "ruff:SIM911": {
+      "severity": "error"
+    },
+    "ruff:T201": {
+      "severity": "error"
+    },
+    "ruff:T203": {
+      "severity": "error"
+    },
+    "ruff:TC001": {
+      "severity": "error"
+    },
+    "ruff:TC002": {
+      "severity": "error"
+    },
+    "ruff:TC003": {
+      "severity": "error"
+    },
+    "ruff:TC004": {
+      "severity": "error"
+    },
+    "ruff:TC005": {
+      "severity": "error"
+    },
+    "ruff:TC006": {
+      "severity": "error"
+    },
+    "ruff:TC007": {
+      "severity": "error"
+    },
+    "ruff:TC010": {
+      "severity": "error"
+    },
+    "ruff:UP001": {
+      "severity": "error"
+    },
+    "ruff:UP003": {
+      "severity": "error"
+    },
+    "ruff:UP004": {
+      "severity": "error"
+    },
+    "ruff:UP005": {
+      "severity": "error"
+    },
+    "ruff:UP006": {
+      "severity": "error"
+    },
+    "ruff:UP007": {
+      "severity": "error"
+    },
+    "ruff:UP008": {
+      "severity": "error"
+    },
+    "ruff:UP009": {
+      "severity": "error"
+    },
+    "ruff:UP010": {
+      "severity": "error"
+    },
+    "ruff:UP011": {
+      "severity": "error"
+    },
+    "ruff:UP012": {
+      "severity": "error"
+    },
+    "ruff:UP013": {
+      "severity": "error"
+    },
+    "ruff:UP014": {
+      "severity": "error"
+    },
+    "ruff:UP015": {
+      "severity": "error"
+    },
+    "ruff:UP017": {
+      "severity": "error"
+    },
+    "ruff:UP018": {
+      "severity": "error"
+    },
+    "ruff:UP019": {
+      "severity": "error"
+    },
+    "ruff:UP020": {
+      "severity": "error"
+    },
+    "ruff:UP021": {
+      "severity": "error"
+    },
+    "ruff:UP022": {
+      "severity": "error"
+    },
+    "ruff:UP023": {
+      "severity": "error"
+    },
+    "ruff:UP024": {
+      "severity": "error"
+    },
+    "ruff:UP025": {
+      "severity": "error"
+    },
+    "ruff:UP026": {
+      "severity": "error"
+    },
+    "ruff:UP028": {
+      "severity": "error"
+    },
+    "ruff:UP029": {
+      "severity": "error"
+    },
+    "ruff:UP030": {
+      "severity": "error"
+    },
+    "ruff:UP031": {
+      "severity": "error"
+    },
+    "ruff:UP032": {
+      "severity": "error"
+    },
+    "ruff:UP033": {
+      "severity": "error"
+    },
+    "ruff:UP034": {
+      "severity": "error"
+    },
+    "ruff:UP035": {
+      "severity": "error"
+    },
+    "ruff:UP036": {
+      "severity": "error"
+    },
+    "ruff:UP037": {
+      "severity": "error"
+    },
+    "ruff:UP039": {
+      "severity": "error"
+    },
+    "ruff:UP040": {
+      "severity": "error"
+    },
+    "ruff:UP041": {
+      "severity": "error"
+    },
+    "ruff:UP042": {
+      "severity": "error"
+    },
+    "ruff:UP043": {
+      "severity": "error"
+    },
+    "ruff:UP044": {
+      "severity": "error"
+    },
+    "ruff:UP045": {
+      "severity": "error"
+    },
+    "ruff:UP046": {
+      "severity": "error"
+    },
+    "ruff:UP047": {
+      "severity": "error"
+    },
+    "ruff:UP049": {
+      "severity": "error"
+    },
+    "ruff:UP050": {
+      "severity": "error"
+    },
+    "ruff:W191": {
+      "severity": "error"
+    },
+    "ruff:W291": {
+      "severity": "error"
+    },
+    "ruff:W292": {
+      "severity": "error"
+    },
+    "ruff:W293": {
+      "severity": "error"
+    },
+    "ruff:W505": {
+      "severity": "error"
+    },
+    "ruff:W605": {
+      "severity": "error"
+    }
+  },
+  "settings": {
+    "mypy.ini": {
+      "mypy": {
+        "enable_error_code": "ignore-without-code,redundant-expr,truthy-bool",
+        "strict": "True",
+        "warn_unreachable": "True",
+        "warn_unused_ignores": "True"
+      }
+    },
+    "ruff.toml": {
+      "line-length": 100,
+      "lint": {
+        "mccabe": {
+          "max-complexity": 20
+        },
+        "per-file-ignores": {
+          "*_test.py": [
+            "S101",
+            "PLR2004"
+          ],
+          "test_*.py": [
+            "S101",
+            "PLR2004"
+          ],
+          "tests/**": [
+            "S101",
+            "PLR2004"
+          ]
+        },
+        "pylint": {
+          "max-args": 8,
+          "max-branches": 20,
+          "max-nested-blocks": 5,
+          "max-statements": 60
+        },
+        "select": [
+          "E",
+          "W",
+          "F",
+          "I",
+          "N",
+          "UP",
+          "B",
+          "BLE",
+          "S",
+          "A",
+          "C4",
+          "PIE",
+          "SIM",
+          "RUF",
+          "PERF",
+          "C90",
+          "PL",
+          "T20",
+          "ASYNC",
+          "TC",
+          "PT",
+          "ERA"
+        ]
+      },
+      "respect-gitignore": false
+    },
+    "ruff:linter.line_length": "100",
+    "ruff:linter.mccabe.max_complexity": "20",
+    "ruff:linter.pylint.max_args": "8",
+    "ruff:linter.pylint.max_branches": "20",
+    "ruff:linter.pylint.max_nested_blocks": "5",
+    "ruff:linter.pylint.max_statements": "60"
+  },
+  "thresholds": {
+    "complexity_ceiling": 20,
+    "complexity_reported_above": 10,
+    "nesting_ceiling": 5,
+    "parameters_ceiling": 8
+  },
+  "tool_commands": {
+    "mypy": {
+      "argv": [
+        "mypy"
+      ],
+      "version_argv": [
+        "mypy",
+        "--version"
+      ]
+    },
+    "ruff": {
+      "argv": [
+        "ruff"
+      ],
+      "version_argv": [
+        "ruff",
+        "--version"
+      ]
+    }
+  },
+  "tools": {
+    "mypy": "2.2.0",
+    "ruff": "0.15.20"
+  },
+  "version": "0.2.0"
+}
