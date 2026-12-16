@@ -167,11 +167,13 @@ when their formatter cannot parse a file, so nothing of theirs reaches an invent
 on the same, but Prettier strips front matter (`---` … `---`) that Stylelint cannot parse, so
 `stylelint:CssSyntaxError` is declared.
 
-Coverage findings are different on purpose: `gecq:not-type-checked`, `go:file-not-linted`,
+Coverage findings are gaps too: `gecq:not-type-checked`, `go:file-not-linted`,
 `gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration
-leaves out (a tsconfig, a Go module, a submodule). They can be inventoried, so a repository can adopt
-the profiles before changing that configuration; each new one still fails the ratchet, and the
-inventory lists every file the tools do not yet see.
+leaves out (a tsconfig, a Go module, a submodule), so no tool checked it. Incomplete coverage is never
+historical debt (GECQ-001, glencoe-tech/.github#60): the typescript, go and opentofu profiles declare
+theirs in `not_analysed`, and `gecq:path-not-checked`, which qp reports for every profile, is always
+one. A repository fixes that configuration before it enrols. These are qp's own rules, so a
+`not_analysed` entry may name `gecq` as well as a tool of the profile.
 
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only

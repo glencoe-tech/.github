@@ -944,8 +944,8 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
             failures.append(f"fail/{fixture}: expected a finding, got none")
     for entry in profile.get("not_analysed", []):
         matcher = _gap_matchers([entry])
-        if matcher[0][0].split(":", 1)[0] not in profile["tools"]:
-            failures.append(f"not-analysed rule {_entry_key(entry)}: names no tool of this profile")
+        if matcher[0][0].split(":", 1)[0] not in {*profile["tools"], "gecq"}:
+            failures.append(f"not-analysed rule {_entry_key(entry)}: names neither a tool of this profile nor gecq")
         elif not any(is_not_analysed(item, matcher) for item in produced):
             failures.append(f"not-analysed rule {_entry_key(entry)}: no fail fixture produces it, "
                             "so the tool may report the gap another way")
@@ -1127,10 +1127,16 @@ def is_not_analysed(finding: Mapping[str, Any], matchers: Sequence[tuple[str, re
                for pattern, check in matchers)
 
 
+# Gaps qp reports itself for every profile: a path Git lists that no check can read (`listing`).
+TREE_GAPS = ("gecq:path-not-checked",)
+
+
 def not_analysed_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] | None]]:
-    """What, across every profile, says a tool did not analyse a file (a parse error, a package that does not
-    type-check, a shell the linter refuses). Each profile declares its own in `not_analysed`."""
-    return _gap_matchers(entry for name in profile_names(root) for entry in load_profile(name, root).get("not_analysed", []))
+    """What, across every profile, says a file was not analysed (a parse error, a package that does not
+    type-check, a shell the linter refuses, a file the repository's configuration leaves out). Each profile
+    declares its own in `not_analysed`; `TREE_GAPS` hold for every profile."""
+    return _gap_matchers([*TREE_GAPS, *(entry for name in profile_names(root)
+                                       for entry in load_profile(name, root).get("not_analysed", []))])
 
 
 def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
@@ -1154,7 +1160,7 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     once the shrunk inventory is committed they cannot return.
     """
     today = today or dt.date.today()
-    matchers = not_analysed_entries() if not_analysed is None else _gap_matchers(not_analysed)
+    matchers = not_analysed_entries() if not_analysed is None else _gap_matchers([*TREE_GAPS, *not_analysed])
     known = {entry["fingerprint"] for entry in inventory.get("findings", [])}
     entries = exception_entries(exceptions, today)
     live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}

@@ -59,10 +59,10 @@
     }
   },
   "configuration": {
-    "profile.json": "2e12b564f9b54fdd71e97106059935e1f5cb8bbda79252ee6b2ecf32f2eb5d63",
+    "profile.json": "12d34eb8c4695e66def8ec42b031f9cbb4e7b7fd950a1070293103d9b6848e6f",
     "tflint.hcl": "2865616df7d609f7c67687404ead6bddec30c0885328915ae6bfd73e7f6eda71"
   },
-  "digest": "c922e885d5c0c4cdc3e6a4e66ba95d3b94ff18cd9fadd63b5dfa6479ff63241f",
+  "digest": "9dc25b136eab6f474bf68587b732e45a4bb3e1714c53b7dc9dd4e3ed10971d62",
   "effective_sources": [
     {
       "file": "tflint.hcl",
@@ -78,7 +78,9 @@
     "tflint:terraform_unused_declarations",
     "tofu:format"
   ],
-  "not_analysed": [],
+  "not_analysed": [
+    "gecq:tofu-file-not-linted"
+  ],
   "overlays": [],
   "profile": "opentofu",
   "rules": {},
@@ -115,5 +117,5 @@
     "tflint": "0.63.1",
     "tofu": "1.11.5"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

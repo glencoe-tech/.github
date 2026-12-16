@@ -72,9 +72,9 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "7c833159ec0d4b60bc2eecea194cad0c56697aa59f5b71775e60ac83e3276be2"
+    "profile.json": "91f23a20b760ebdf9e7e5ce8cb6188b22df2ee6d93c37e2c72fe62647a9f87fd"
   },
-  "digest": "09233b5297c179d2d3b988f2bc6ac5a15ce4c6b3ed3dc7d827351e6e40ea523c",
+  "digest": "78f0aa1907fe91e3aa940f0842a14023f3639e95ae4db5778556d46a7e83a66e",
   "effective_sources": [
     {
       "argv": [
@@ -111,6 +111,7 @@
     "golangci-lint:noctx"
   ],
   "not_analysed": [
+    "go:file-not-linted",
     "golangci-lint:typecheck"
   ],
   "overlays": [],
@@ -284,5 +285,5 @@
     "gofmt": "go1.26.5",
     "golangci-lint": "2.12.2"
   },
-  "version": "2.0.0"
+  "version": "2.1.0"
 }

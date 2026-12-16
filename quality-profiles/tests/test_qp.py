@@ -953,6 +953,24 @@ class Ratchet(unittest.TestCase):
         control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
         self.assertEqual(control["result"], "PASS")
 
+    def test_a_coverage_gap_is_never_debt(self) -> None:
+        """A file the repository's configuration leaves out was checked by nothing (GECQ-001): no inventory
+        holds one, the ratchet counts it as new whatever covers it, and a path Git lists that no check can
+        read is a gap even when the caller names no other."""
+        today = dt.date(2026, 12, 16)
+        for rule in ("gecq:not-type-checked", "go:file-not-linted", "gecq:tofu-file-not-linted", "gecq:path-not-checked"):
+            with self.subTest(rule=rule):
+                current = self.findings(self.SOURCE, rule=rule)
+                with self.assertRaisesRegex(qp.QualityError, "cannot be inventoried as debt"):
+                    qp.refuse_not_analysed(current, "inventory")
+                exceptions = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+                verdict = qp.ratchet(current, self.inventory(current), exceptions, today)
+                self.assertEqual((verdict["result"], len(verdict["new"]), verdict["exceptions_used"]), ("FAIL", 2, []))
+        tree = self.findings(self.SOURCE, rule="gecq:path-not-checked")
+        self.assertEqual(qp.ratchet(tree, self.inventory(tree), None, today, not_analysed=set())["result"], "FAIL")
+        control = self.findings(self.SOURCE, rule="tflint:terraform_naming_convention")
+        self.assertEqual(qp.ratchet(control, self.inventory(control), None, today)["result"], "PASS")
+
     STOPPED = r"Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\. Sorry!"
 
     def test_every_declared_not_analysed_entry_is_loaded_from_the_profiles(self) -> None:
@@ -960,7 +978,9 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
                                   ("squawk:syntax-error", None), ("prettier:SyntaxError", None), ("stylelint:CssSyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
-                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
+                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML"),
+                                  ("gecq:path-not-checked", None), ("gecq:not-type-checked", None), ("go:file-not-linted", None),
+                                  ("gecq:tofu-file-not-linted", None)})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
                              self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
         self.assertEqual(verdict["result"], "FAIL")
