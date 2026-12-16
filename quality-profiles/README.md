@@ -17,7 +17,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Next.js | `typescript`, overlay `next` | `@next/eslint-plugin-next` 16.5.1, on only where the tree holds a `next.config.*` | included above |
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
-| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 17 |
+| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 20 |
 | Go | `go` | golangci-lint 2.12.2 (generated files included), gofmt and `go list` (Go 1.26.5) | 13 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
@@ -30,13 +30,15 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Secrets | none here | `repo-minimum-gates.yml` (gitleaks) and the required policy workflow | |
 | Test code (unit, integration, end-to-end) | the profile of its language | Linted, formatted and type-checked like other code; a focused test and an unconditional skip are findings. Contract tests are GACS-1's (`api-contract/`) | |
 
-Eighty-nine material rules in all (the counts the self-test proves). No profile exists for a technology
+Ninety-two material rules in all (the counts the self-test proves). No profile exists for a technology
 the estate does not use.
 
 **Python 2.0.0 calibration (CTO decisions C1-C7, 2026-12-16).** Ruff and mypy each read their own scope.
 
 - **Ruff, in a tests directory** (`tests/**` or `**/tests/**`): unittest-style assertions (PT009, PT027,
-  PT018), test names that quote the behaviour (N802) and imports inside a test (PLC0415) are allowed. A
+  PT018), test names that quote the behaviour (N802), imports inside a test (PLC0415), `assert` (S101) and
+  literal expected values (PLR2004) are allowed. Any directory named `tests` counts as test code to both
+  tools, so a product package must not be named `tests`. A
   file named `test_*.py` or `*_test.py` elsewhere gets only the 1.0.0 relief (S101, PLR2004), because a bare
   file-name key also matches production modules such as `billing/test_mode.py`.
 - **mypy, in a test package** (`tests.*` or `*.tests.*`): annotations need not be present. What is annotated

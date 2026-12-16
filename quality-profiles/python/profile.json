@@ -169,7 +169,7 @@
     "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7). The scan reads one line, so it cannot prove the `try` holds an import; review checks that",
     "mypy:no-untyped-def and mypy:no-untyped-call in tests.* and *.tests.* modules: annotation presence in tests. Annotated code is still type-checked, generics included, but a value returned by an untyped helper is Any (CTO 2026-12-16, C2)",
     "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/** and **/tests/** only: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
-    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values",
+    "ruff:S101 and ruff:PLR2004 in tests/**, **/tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values (**/tests/** new in 2.0.0, CTO 2026-12-16, C4)",
     "ruff:T201 in the repository's root scripts/** and in **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "thresholds": {
@@ -240,12 +240,24 @@
       "fixture": "stray-print"
     },
     {
+      "rule": "ruff:T201",
+      "fixture": "print-in-product-scripts"
+    },
+    {
       "rule": "ruff:N802",
-      "fixture": "test-rules-outside-tests"
+      "fixture": "test-prefix-outside-tests"
     },
     {
       "rule": "ruff:PLC0415",
-      "fixture": "test-rules-outside-tests"
+      "fixture": "test-prefix-outside-tests"
+    },
+    {
+      "rule": "ruff:N802",
+      "fixture": "test-suffix-outside-tests"
+    },
+    {
+      "rule": "ruff:PLC0415",
+      "fixture": "test-suffix-outside-tests"
     }
   ]
 }

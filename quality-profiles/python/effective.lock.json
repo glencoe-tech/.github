@@ -110,10 +110,10 @@
   },
   "configuration": {
     "mypy.ini": "985a11b02ab73407712cbe136275dbc22ed01b47ab12fa73cf23d726ef6735ef",
-    "profile.json": "b4e194ad95dd6f3e3d282ca02b0350bcac94147895679e6ad5a65cda3630ffb6",
+    "profile.json": "e8b486866a6c4eb72fdbede729964eb4aecb1f6da67db7d09517f3b86b1d4240",
     "ruff.toml": "800060cea0949ede18bfce4b2a9faec9545278b9bf340964d7f7981c1757712d"
   },
-  "digest": "c6d24f32e656c2a31e8bbeaff77067670f8ef407329fba1ed1ec1dcec34862c6",
+  "digest": "14e02e52673aec2d376eb16d6516c7b010c10af0d1cb108dafde9c3078655b83",
   "effective_sources": [
     {
       "argv": [
@@ -146,7 +146,7 @@
     "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7). The scan reads one line, so it cannot prove the `try` holds an import; review checks that",
     "mypy:no-untyped-def and mypy:no-untyped-call in tests.* and *.tests.* modules: annotation presence in tests. Annotated code is still type-checked, generics included, but a value returned by an untyped helper is Any (CTO 2026-12-16, C2)",
     "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/** and **/tests/** only: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
-    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values",
+    "ruff:S101 and ruff:PLR2004 in tests/**, **/tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values (**/tests/** new in 2.0.0, CTO 2026-12-16, C4)",
     "ruff:T201 in the repository's root scripts/** and in **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "material_rules": [
@@ -163,8 +163,11 @@
     "ruff:F401",
     "ruff:I001",
     "ruff:N802",
+    "ruff:N802",
+    "ruff:PLC0415",
     "ruff:PLC0415",
     "ruff:S608",
+    "ruff:T201",
     "ruff:T201",
     "ruff:format"
   ],
