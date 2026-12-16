@@ -1163,7 +1163,7 @@ class SelfTestRefusals(unittest.TestCase):
 
     def test_a_not_analysed_rule_no_fixture_produces_or_no_tool_owns_is_a_failure(self) -> None:
         real = qp.load_profile("shell", ROOT)
-        for declared, message in ((["shellcheck:SC1072"], "no fail fixture produces it"), (["eslint:fatal"], "names no tool")):
+        for declared, message in ((["shellcheck:SC1072"], "no fail fixture produces it"), (["eslint:fatal"], "names neither a tool of this profile nor gecq")):
             with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": declared}):
                 failures = self.failures(self.honest)
             self.assertTrue(any(message in failure for failure in failures), failures)
@@ -1505,7 +1505,9 @@ class LiveTypeCoverage(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
         self.assertEqual(verdict["result"], "FAIL")
-        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]), sorted(("eslint:eqeqeq", path) for path in odd))
+        # The gap is new whatever the inventory holds (GECQ-001), and the lint finding is new beside it.
+        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]),
+                         sorted([*(("eslint:eqeqeq", path) for path in odd), *(("gecq:not-type-checked", path) for path in odd)]))
 
     ASYNC = "export async function f(): Promise<number> {\n  return await Promise.resolve(1);\n}\n"
     LAYOUTS = {
@@ -1534,7 +1536,7 @@ class LiveTypeCoverage(unittest.TestCase):
                 subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
                 verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
                 self.assertEqual((verdict["result"], [(f["rule"], f["path"]) for f in verdict["new"]]),
-                                 ("FAIL", [(rule, path)]))
+                                 ("FAIL", [("gecq:not-type-checked", path), (rule, path)]))
 
     def test_a_file_eslint_could_not_parse_cannot_be_baselined(self) -> None:
         """.github#51: a directory tsconfig ESLint cannot use stops it on every file there, while tsc's root
