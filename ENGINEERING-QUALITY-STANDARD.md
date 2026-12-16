@@ -3,8 +3,7 @@
 **The quality contract every managed repository inherits: how code ships, how infrastructure
 exists, and what CI must prove.**
 
-> Status: **DRAFT 2.0.0** for CTO approval. Version 1.0.0 remains in force until this is approved;
-> its text is
+> Status: **ADOPTED**. Version: **2.0.0**. It replaces version 1.0.0, whose text is
 > [here](https://github.com/glencoe-tech/.github/blob/2d7e48db91674a3396bd8657e24c8d35d8fedd32/ENGINEERING-QUALITY-STANDARD.md).
 > Changes land by pull request to this repository.
 > Version 2.0.0 removes references to an organization and a runner pool that are gone, replaces
@@ -17,7 +16,7 @@ repository:
 
 | Chapter | Subject | State |
 |---|---|---|
-| GECQ-001 `docs/ENGINEERING-CODE-QUALITY-STANDARD.md` | Code quality, technology profiles, technical debt, engineering skills | Draft, in review |
+| GECQ-001 `docs/ENGINEERING-CODE-QUALITY-STANDARD.md` | Code quality, technology profiles, technical debt, engineering skills | Draft |
 | GEDS-001 `docs/ENGINEERING-DOCUMENTATION-STANDARD.md` | Documentation | Adopted |
 | GACS-1 `docs/api-contracts/GACS-1.md` | API contracts | Draft |
 
@@ -82,8 +81,8 @@ lifecycle class.
 ## 2. Operating model
 
 Glencoe Technology has one human engineer, the CTO, supported by AI agents. The Founder-Led
-Engineering Operating Model (`docs/FOUNDER-LED-OPERATING-MODEL.md`, a draft added by governance pull
-request 152 and not merged yet) governs how this contract is applied:
+Engineering Operating Model (`docs/FOUNDER-LED-OPERATING-MODEL.md`, a draft) governs how this
+contract is applied:
 
 - The CTO is the acceptance authority. No second human approver is required.
 - The CTO's administrative merge and override stay available. An override is attributable and is
@@ -99,9 +98,9 @@ change can come from, and the CTO authorizes it.
 ## 3. Lifecycle: what is asked beyond the contract
 
 A managed repository's lifecycle class is recorded in the governance repository's
-`policy/code-quality.json` (added by governance pull request 152, not merged yet). A class is
-confirmed by the CTO; until it is, the repository is *proposed* or *held* and receives no
-enrollment and no remediation. A repository that is not listed has no class and is treated as held.
+`policy/code-quality.json`. A class is confirmed by the CTO; until it is, the repository is
+*proposed* or *held* and receives no enrollment and no remediation. A repository that is not listed
+has no class and is treated as held.
 The contract of section 1 applies in every case. The class decides only what is asked on top of it:
 
 | Lifecycle | Quality profiles | Engineering skills | Debt remediation |
@@ -115,8 +114,8 @@ The contract of section 1 applies in every case. The class decides only what is 
 bypassed.
 
 Until its quality profiles are in force, a repository keeps the gates version 1.0.0 asked of its
-surface, whatever its class and whether or not the class is confirmed. The surface is stated in
-the repository's README:
+surface, whatever its class and whether or not the class is confirmed. Each repository states its
+surface in its README; one that states none keeps the product gates:
 
 - A product, service or application: build, type check or lint, and tests on every pull request;
   secret scanning; a pinned toolchain; production deploys authorized by the CTO.
@@ -130,8 +129,7 @@ it with a GitHub-hosted runner (rule 12).
 ## 4. Managed organizations
 
 The managed organizations are listed in the governance repository's policy (the file section 3
-names, added by governance pull request 152 and not merged yet). Landing in a managed
-organization is opting into this standard. What can be enforced differs by organization plan, and
+names). Landing in a managed organization is opting into this standard. What can be enforced differs by organization plan, and
 this standard does not describe a control as enforced where the platform cannot enforce it.
 
 ## 5. Cloud accounts
@@ -174,7 +172,7 @@ document first.
 | 1.0.0 | 2.0.0 | Effect |
 |---|---|---|
 | Rule 6: secrets never in the repository; tokens stored only as repository or environment secrets (§3) | Rule 6, with the storage rule moved into it | Unchanged |
-| Rule 7: default branches protected; reviewed pull request; production through a `production` environment with required reviewers | Rule 7: default branches protected; pull request with checks passing; production through a `production` environment that admits only the default branch | "Required reviewers" removed: with one engineer the only possible reviewer is the author, so it either blocks every deploy or approves itself. Branch and environment restriction kept; the CTO authorizes |
+| Rule 7: default branches protected; reviewed pull request; production through a `production` environment with required reviewers | Rule 7: default branches protected; pull request with checks passing; production through a `production` environment that admits only the default branch | "Required reviewers" removed: with one engineer the only possible reviewer is the author, so it either blocks every deploy or approves itself. Branch and environment restriction kept; the CTO authorizes. Pull-request review is likewise governed by section 2 |
 | §2 infra tier: fmt, validate, plan on pull request, gated apply, destroy guard, lock files | Rule 10 | Unchanged, now in the contract |
 | §2 product and site tiers: build, type check or lint, tests, secret scanning | Section 3: the same gates, restated per surface, stay until a repository's quality profiles are in force; then GECQ-001 | Unchanged until profiles replace them. "Reviewed deploys" becomes "authorized by the CTO" |
 | Rule 11: coverage proven by a named recon job in a repository that no longer applies | Rule 11: coverage checked by reconciliation of accounts against state, as ADR-0021 (proposed) defines | Same requirement; the stale job name is gone |
