@@ -1298,6 +1298,21 @@ class LiveProfiles(unittest.TestCase):
         for found in results:
             self.assertIn("golangci-lint:errcheck", {f["rule"] for f in found})
 
+    def test_every_go_finding_reaches_the_ratchet_uncapped(self) -> None:
+        """golangci-lint's defaults report at most 3 issues with the same text, 50 per linter and one per line,
+        so a finding past a cap never reaches the ratchet (glencoe-tech/.github#55)."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            calls = "\n".join(f'\tos.Remove("stale{n}.txt")' for n in range(5))
+            (repo / "main.go").write_text("// Package main removes files.\npackage main\n\nimport \"os\"\n\n"
+                                          f"func main() {{\n{calls}\n\tos.Chmod(\"shared.txt\", 0o777)\n}}\n")
+            found = qp.run_profile("go", repo, ROOT)
+        self.assertGreaterEqual(len([f for f in found if f["rule"] == "golangci-lint:errcheck"]), 6, found)
+        chmod_line = 12
+        self.assertLessEqual({"golangci-lint:errcheck", "golangci-lint:gosec"},
+                             {f["rule"] for f in found if f["line"] == chmod_line}, found)
+
     def test_a_json_tofu_file_is_linted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

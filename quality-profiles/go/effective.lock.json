@@ -71,10 +71,10 @@
     }
   },
   "configuration": {
-    "golangci.json": "c036eda983a4d28f76189ee57c9838caaa3464487db3a8b5cf7481e4acd92d46",
-    "profile.json": "7d60162fc238704a6ef510bf117aff5355d5a21fffa3c42317424944d8c2fe20"
+    "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
+    "profile.json": "7c833159ec0d4b60bc2eecea194cad0c56697aa59f5b71775e60ac83e3276be2"
   },
-  "digest": "3a07d82b588984e85835c7a9b6a00d14115b630ce6d715bcada1472e51175d0e",
+  "digest": "09233b5297c179d2d3b988f2bc6ac5a15ce4c6b3ed3dc7d827351e6e40ea523c",
   "effective_sources": [
     {
       "argv": [
@@ -105,6 +105,7 @@
     "golangci-lint:errorlint",
     "golangci-lint:funlen",
     "golangci-lint:gocognit",
+    "golangci-lint:gosec",
     "golangci-lint:gosec",
     "golangci-lint:nestif",
     "golangci-lint:noctx"
@@ -181,6 +182,11 @@
   },
   "settings": {
     "golangci.json": {
+      "issues": {
+        "max-issues-per-linter": 0,
+        "max-same-issues": 0,
+        "uniq-by-line": false
+      },
       "linters": {
         "default": "standard",
         "enable": [
@@ -278,5 +284,5 @@
     "gofmt": "go1.26.5",
     "golangci-lint": "2.12.2"
   },
-  "version": "1.1.0"
+  "version": "2.0.0"
 }
