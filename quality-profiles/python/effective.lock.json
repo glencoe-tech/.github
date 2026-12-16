@@ -71,8 +71,8 @@
           "rule": "suppression-format-off"
         },
         {
-          "message": "a coverage exclusion in code is a finding; exclusions are declared by path",
-          "pattern": "pragma:\\s*no cover",
+          "message": "a coverage exclusion in code is a finding, in any spelling coverage.py honours, except on an `except ImportError:` (or ModuleNotFoundError) line of an optional import; other exclusions are declared by path",
+          "pattern": "^(?!\\s*except\\s*\\(?\\s*(?:ImportError|ModuleNotFoundError)\\s*\\)?\\s*(?:as\\s+\\w+\\s*)?:\\s*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)).*(?i:#\\s*pragma[:\\s]?\\s*no\\s*cover)",
           "rule": "suppression-no-cover"
         },
         {
@@ -109,11 +109,11 @@
     }
   },
   "configuration": {
-    "mypy.ini": "8258ce4573aa4c596588e0c71efaf2ab28f6c5d4a7801b57104a3b30dfbad969",
-    "profile.json": "ac868e3e49c5fe2edbd5340bae698b3a1a8aa0348c347235688a3021feb33288",
-    "ruff.toml": "7c825e471340b2138eebdb940bec7df2a63a2a516955c58999fdd57c91d461e8"
+    "mypy.ini": "985a11b02ab73407712cbe136275dbc22ed01b47ab12fa73cf23d726ef6735ef",
+    "profile.json": "e8b486866a6c4eb72fdbede729964eb4aecb1f6da67db7d09517f3b86b1d4240",
+    "ruff.toml": "800060cea0949ede18bfce4b2a9faec9545278b9bf340964d7f7981c1757712d"
   },
-  "digest": "fc836fe698bc53aa32c03d3adabb3db984bce0645fcd230280422cda5c60d562",
+  "digest": "14e02e52673aec2d376eb16d6516c7b010c10af0d1cb108dafde9c3078655b83",
   "effective_sources": [
     {
       "argv": [
@@ -143,12 +143,17 @@
     }
   ],
   "exclusions": [
-    "ruff:S101 and ruff:PLR2004 in tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values"
+    "gecq:suppression-no-cover on an `except ImportError:` or `except ModuleNotFoundError:` line: an optional import (CTO 2026-12-16, C7). The scan reads one line, so it cannot prove the `try` holds an import; review checks that",
+    "mypy:no-untyped-def and mypy:no-untyped-call in tests.* and *.tests.* modules: annotation presence in tests. Annotated code is still type-checked, generics included, but a value returned by an untyped helper is Any (CTO 2026-12-16, C2)",
+    "ruff:PT009, ruff:PT027, ruff:PT018, ruff:N802 and ruff:PLC0415 in tests/** and **/tests/** only: unittest-style assertions, behaviour-quoting test names and imports inside a test (CTO 2026-12-16, C3 and C6)",
+    "ruff:S101 and ruff:PLR2004 in tests/**, **/tests/**, test_*.py and *_test.py: assert is how pytest asserts, and tests compare against literal expected values (**/tests/** new in 2.0.0, CTO 2026-12-16, C4)",
+    "ruff:T201 in the repository's root scripts/** and in **/__main__.py: printing is a command-line tool's output (CTO 2026-12-16, C4)"
   ],
   "material_rules": [
     "gecq:nesting-depth",
     "gecq:suppression-format-off",
     "gecq:suppression-mypy-directive",
+    "gecq:suppression-no-cover",
     "gecq:suppression-no-type-check",
     "gecq:suppression-noqa",
     "gecq:unconditional-skip",
@@ -157,7 +162,13 @@
     "ruff:BLE001",
     "ruff:F401",
     "ruff:I001",
+    "ruff:N802",
+    "ruff:N802",
+    "ruff:PLC0415",
+    "ruff:PLC0415",
     "ruff:S608",
+    "ruff:T201",
+    "ruff:T201",
     "ruff:format"
   ],
   "not_analysed": [],
@@ -1648,6 +1659,11 @@
         "strict": "True",
         "warn_unreachable": "True",
         "warn_unused_ignores": "True"
+      },
+      "mypy-tests.*,*.tests.*": {
+        "disallow_incomplete_defs": "False",
+        "disallow_untyped_calls": "False",
+        "disallow_untyped_defs": "False"
       }
     },
     "ruff.toml": {
@@ -1657,9 +1673,24 @@
           "max-complexity": 20
         },
         "per-file-ignores": {
+          "**/__main__.py": [
+            "T201"
+          ],
+          "**/tests/**": [
+            "S101",
+            "PLR2004",
+            "PT009",
+            "PT027",
+            "PT018",
+            "N802",
+            "PLC0415"
+          ],
           "*_test.py": [
             "S101",
             "PLR2004"
+          ],
+          "scripts/**": [
+            "T201"
           ],
           "test_*.py": [
             "S101",
@@ -1667,7 +1698,12 @@
           ],
           "tests/**": [
             "S101",
-            "PLR2004"
+            "PLR2004",
+            "PT009",
+            "PT027",
+            "PT018",
+            "N802",
+            "PLC0415"
           ]
         },
         "pylint": {
@@ -1738,5 +1774,5 @@
     "mypy": "2.2.0",
     "ruff": "0.15.20"
   },
-  "version": "1.0.0"
+  "version": "2.0.0"
 }

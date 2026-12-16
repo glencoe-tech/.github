@@ -428,6 +428,31 @@ class Parsers(unittest.TestCase):
                              [("gecq:suppression-noqa", 1), ("gecq:suppression-type-ignore", 2)])
 
 
+class CoverageExclusions(unittest.TestCase):
+    """gecq:suppression-no-cover: every spelling coverage.py honours is a finding, except on an optional import's
+    `except ImportError:` (or ModuleNotFoundError) line (CTO 2026-12-16, C7)."""
+
+    def found(self, lines: list[str]) -> list[int]:
+        check = next(c for c in qp.load_profile("python", ROOT)["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "a.py").write_text("\n".join(lines) + "\n")
+            found = qp._scan(check, Path(directory), ["a.py"])
+        return [f["line"] for f in found if f["rule"] == "gecq:suppression-no-cover"]
+
+    def test_every_spelling_elsewhere_is_a_finding(self) -> None:
+        lines = ["if x:  # pragma: no cover", "if x:  # PRAGMA: NO COVER", "if x:  # pragma nocover",
+                 "if x:  # pragma: no  cover", "if x:  #pragma:nocover", "    return x  # Pragma: No Cover",
+                 "except (ImportError, ValueError):  # pragma: no cover", "except Exception:  # pragma: no cover",
+                 "except (  # pragma: no cover", 'if __name__ == "__main__":  # pragma: no cover',
+                 "except ImportError: x = 1  # pragma: no cover"]
+        self.assertEqual(self.found(lines), list(range(1, len(lines) + 1)))
+
+    def test_an_optional_import_handler_is_not(self) -> None:
+        lines = ["except ImportError:  # pragma: no cover", "    except ModuleNotFoundError as error:  # PRAGMA: NO COVER",
+                 "except (ImportError):  #pragma:nocover", "x = 'no cover'  # coverage is fine"]
+        self.assertEqual(self.found(lines), [])
+
+
 class FailClosed(unittest.TestCase):
     def profile(self, **tool: object) -> dict:
         return {"name": "t", "dir": "/nonexistent", "applies": ["*.x"],

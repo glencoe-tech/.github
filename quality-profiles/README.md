@@ -12,13 +12,13 @@ workflow in this or any other repository runs them, and no repository is enrolle
 
 | Technology in the estate | Profile | Tools (pinned) | Material rules |
 |---|---|---|---|
-| TypeScript, JavaScript | `typescript` | ESLint 9.39.5 with typescript-eslint 8.75.0 (strict, type-aware for TypeScript), Prettier 3.10.2, TypeScript 5.9.3 | 18 |
+| TypeScript, JavaScript | `typescript` | ESLint 9.39.5 with typescript-eslint 8.75.0 (strict, type-aware for TypeScript), Prettier 3.10.2, TypeScript 5.9.3 | 23 |
 | React (`*.tsx`, `*.jsx`) | `typescript` | react-hooks and jsx-a11y rules | included above |
 | Next.js | `typescript`, overlay `next` | `@next/eslint-plugin-next` 16.5.1, on only where the tree holds a `next.config.*` | included above |
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
-| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 12 |
-| Go | `go` | golangci-lint 2.12.2 (generated files included), gofmt and `go list` (Go 1.26.5) | 10 |
+| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 20 |
+| Go | `go` | golangci-lint 2.12.2 (generated files included), gofmt and `go list` (Go 1.26.5) | 13 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
@@ -30,7 +30,28 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Secrets | none here | `repo-minimum-gates.yml` (gitleaks) and the required policy workflow | |
 | Test code (unit, integration, end-to-end) | the profile of its language | Linted, formatted and type-checked like other code; a focused test and an unconditional skip are findings. Contract tests are GACS-1's (`api-contract/`) | |
 
-Seventy material rules in all. No profile exists for a technology the estate does not use.
+Ninety-two material rules in all (the counts the self-test proves). No profile exists for a technology
+the estate does not use.
+
+**Python 2.0.0 calibration (CTO decisions C1-C7, 2026-12-16).** Ruff and mypy each read their own scope.
+
+- **Ruff, in a tests directory** (`tests/**` or `**/tests/**`): unittest-style assertions (PT009, PT027,
+  PT018), test names that quote the behaviour (N802), imports inside a test (PLC0415), `assert` (S101) and
+  literal expected values (PLR2004) are allowed. Any directory named `tests` counts as test code to both
+  tools, so a product package must not be named `tests`. A
+  file named `test_*.py` or `*_test.py` elsewhere gets only the 1.0.0 relief (S101, PLR2004), because a bare
+  file-name key also matches production modules such as `billing/test_mode.py`.
+- **mypy, in a test package** (`tests.*` or `*.tests.*`): annotations need not be present. What is annotated
+  is still type-checked, generics included. A value returned by an untyped helper is `Any`.
+- **Print:** `print` (T201) is allowed in the repository's root `scripts/` and in any `__main__.py`.
+  Anywhere else it is still a finding, including a `scripts` package inside the product, and so is a magic
+  value outside tests.
+- **Coverage:** `# pragma: no cover`, in any spelling coverage.py honours, is allowed only on an
+  `except ImportError:` or `except ModuleNotFoundError:` line. The scan reads that one line, so it cannot
+  prove the `try` holds an import; review checks that.
+- **Unchanged:** E501, S603 and S607 stay on everywhere. A justified line-length case is a dated exception
+  (below). A test file outside a `tests` package stays fully strict for mypy, because mypy cannot scope by
+  file name.
 
 ## What a profile holds
 
