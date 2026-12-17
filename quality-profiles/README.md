@@ -167,13 +167,18 @@ when their formatter cannot parse a file, so nothing of theirs reaches an invent
 on the same, but Prettier strips front matter (`---` … `---`) that Stylelint cannot parse, so
 `stylelint:CssSyntaxError` is declared.
 
-Coverage findings are gaps too: `gecq:not-type-checked`, `go:file-not-linted`,
-`gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration
-leaves out (a tsconfig, a Go module, a submodule), so no tool checked it. Incomplete coverage is never
-historical debt (GECQ-001, glencoe-tech/.github#60): the typescript, go and opentofu profiles declare
-theirs in `not_analysed`, and `gecq:path-not-checked`, which qp reports for every profile, is always
-one. A repository fixes that configuration before it enrols. These are qp's own rules, so a
-`not_analysed` entry may name `gecq` as well as a tool of the profile.
+Coverage findings are gaps too, and are never historical debt (GECQ-001, glencoe-tech/.github#60):
+`gecq:not-type-checked`, `go:file-not-linted`, `gecq:tofu-file-not-linted` and `gecq:path-not-checked`
+name a file no check read. The typescript, go and opentofu profiles declare theirs in `coverage_gaps`, and
+`gecq:path-not-checked`, which qp reports for every profile, is always one. `inventory` refuses them, an
+inventory entry never covers one, and each is new in the ratchet. Unlike a not-analysed finding, a
+coverage gap can come from a tool's limit the repository cannot change: Go leaves a file behind a build
+tag (`//go:build integration`) or for another platform out of its build, tflint never reads `.tofu`, and a
+submodule is checked in its own repository. So a dated, approved exception may name a coverage gap; the
+run then reports `PASS WITH EXCEPTIONS` with who approved it, never `PASS`. Where the configuration is the
+cause (a file outside every tsconfig, a module the go profile cannot see), fix the configuration. A
+coverage-gap entry may name `gecq` as well as a tool of the profile; declaring one is a strengthening,
+removing one a weakening.
 
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only
@@ -247,7 +252,8 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
     reports type-check errors for every importing package instead of its real findings.
   - `go list` uses the build of the machine it runs on, so a file with a `GOOS` or `GOARCH` suffix
     for another platform (`x_windows.go`, `x_amd64.go` on arm64) is reported as not linted. That is
-    accurate, and it is noise until the profile lints each platform the repository builds for.
+    accurate; until the profile lints each platform the repository builds for, it is a coverage gap that
+    only a dated exception can let through.
   - A `/*line file:N*/` or `//line` directive makes the linter report a finding at the file and line
     the directive names, so a finding can be attributed to another file in the repository. A finding
     attributed outside the repository is an error.

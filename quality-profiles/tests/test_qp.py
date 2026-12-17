@@ -644,6 +644,15 @@ class LockClassification(unittest.TestCase):
         self.assertFalse(fewer["allowed"])
         self.assertIn({"direction": "weakening", "change": "not-analysed rule removed: eslint:fatal"}, fewer["changes"])
 
+    def test_declaring_a_coverage_gap_strengthens_and_dropping_one_weakens(self) -> None:
+        base = {**copy.deepcopy(self.BASE), "coverage_gaps": ["go:file-not-linted"]}
+        more = qp.classify(base, {**copy.deepcopy(base), "coverage_gaps": ["go:file-not-linted", "gecq:not-type-checked"]})
+        self.assertEqual((more["allowed"], more["changes"]),
+                         (True, [{"direction": "strengthening", "change": "coverage-gap rule added: gecq:not-type-checked"}]))
+        fewer = qp.classify(base, {**copy.deepcopy(base), "coverage_gaps": []})
+        self.assertFalse(fewer["allowed"])
+        self.assertIn({"direction": "weakening", "change": "coverage-gap rule removed: go:file-not-linted"}, fewer["changes"])
+
     def test_each_weakening_is_named(self) -> None:
         lowered = copy.deepcopy(self.BASE["rules"])
         lowered["ruff:F401"]["severity"] = "warn"
@@ -954,22 +963,35 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(control["result"], "PASS")
 
     def test_a_coverage_gap_is_never_debt(self) -> None:
-        """A file the repository's configuration leaves out was checked by nothing (GECQ-001): no inventory
-        holds one, the ratchet counts it as new whatever covers it, and a path Git lists that no check can
-        read is a gap even when the caller names no other."""
+        """A file nothing checked is never historical debt (GECQ-001): no inventory holds one and an inventory
+        entry never covers one. A tool's limit can cause one (a build tag, a .tofu file, a submodule), so a
+        dated, approved exception may name it, and the run then says PASS WITH EXCEPTIONS, never PASS."""
         today = dt.date(2026, 12, 16)
         for rule in ("gecq:not-type-checked", "go:file-not-linted", "gecq:tofu-file-not-linted", "gecq:path-not-checked"):
             with self.subTest(rule=rule):
                 current = self.findings(self.SOURCE, rule=rule)
                 with self.assertRaisesRegex(qp.QualityError, "cannot be inventoried as debt"):
                     qp.refuse_not_analysed(current, "inventory")
-                exceptions = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
-                verdict = qp.ratchet(current, self.inventory(current), exceptions, today)
-                self.assertEqual((verdict["result"], len(verdict["new"]), verdict["exceptions_used"]), ("FAIL", 2, []))
+                inventoried = qp.ratchet(current, self.inventory(current), None, today)
+                self.assertEqual((inventoried["result"], len(inventoried["new"]), inventoried["remaining"]), ("FAIL", 2, 2))
+                approved = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+                excepted = qp.ratchet(current, {"findings": []}, approved, today)
+                self.assertEqual((excepted["result"], excepted["new"], len(excepted["exceptions_used"]), excepted["excepted"]),
+                                 ("PASS WITH EXCEPTIONS", [], 2, 2))
+                lapsed = qp.ratchet(current, {"findings": []}, approved, dt.date(2027, 12, 31))
+                self.assertEqual((lapsed["result"], len(lapsed["new"])), ("FAIL", 2))
         tree = self.findings(self.SOURCE, rule="gecq:path-not-checked")
-        self.assertEqual(qp.ratchet(tree, self.inventory(tree), None, today, not_analysed=set())["result"], "FAIL")
+        self.assertEqual(qp.ratchet(tree, self.inventory(tree), None, today, coverage_gaps=set())["result"], "FAIL")
         control = self.findings(self.SOURCE, rule="tflint:terraform_naming_convention")
         self.assertEqual(qp.ratchet(control, self.inventory(control), None, today)["result"], "PASS")
+
+    def test_a_not_analysed_finding_has_no_exception_route(self) -> None:
+        """Unlike a coverage gap, a file a tool could not parse is fixed, never excepted."""
+        current = self.findings(self.SOURCE, rule="eslint:fatal")
+        today = dt.date(2026, 12, 16)
+        approved = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+        verdict = qp.ratchet(current, {"findings": []}, approved, today)
+        self.assertEqual((verdict["result"], len(verdict["new"]), verdict["exceptions_used"]), ("FAIL", 2, []))
 
     STOPPED = r"Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\. Sorry!"
 
@@ -978,9 +1000,10 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
                                   ("squawk:syntax-error", None), ("prettier:SyntaxError", None), ("stylelint:CssSyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
-                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML"),
-                                  ("gecq:path-not-checked", None), ("gecq:not-type-checked", None), ("go:file-not-linted", None),
-                                  ("gecq:tofu-file-not-linted", None)})
+                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
+        covered = {(rule, check.pattern if check else None) for rule, check in qp.coverage_gap_entries(ROOT)}
+        self.assertEqual(covered, {("gecq:path-not-checked", None), ("gecq:not-type-checked", None), ("go:file-not-linted", None),
+                                   ("gecq:tofu-file-not-linted", None)})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
                              self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
         self.assertEqual(verdict["result"], "FAIL")
@@ -1731,6 +1754,27 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(json.loads(inventory.read_text())["findings"], [])
             with mock.patch.object(qp, "collect", return_value=[finding]), mock.patch("builtins.print"):
                 self.assertEqual(qp.main(argv), 1)                       # reintroduced: it is new again
+
+    def test_a_coverage_gap_enrols_only_under_an_approved_exception(self) -> None:
+        """A build-tagged Go file is a tool limit the repository cannot change. inventory refuses it; with a
+        live exception naming it, the inventory leaves it out and the ratchet passes WITH EXCEPTIONS."""
+        gap = {"rule": "go:file-not-linted", "path": "cmd/server/lifecycle_test.go", "line": 1, "end_line": 1,
+               "message": "m", "fingerprint": "b" * 32}
+        other = {"rule": "golangci-lint:errcheck", "path": "main.go", "line": 3, "end_line": 3, "message": "m", "fingerprint": "c" * 32}
+        expires = (dt.date.today() + dt.timedelta(days=30)).isoformat()
+        with tempfile.TemporaryDirectory() as directory:
+            written, exceptions = Path(directory) / "inventory.json", Path(directory) / "exceptions.json"
+            exceptions.write_text(json.dumps({"exceptions": [{"id": "GECQ-EX-1", "fingerprint": "b" * 32, "reason": "build tag",
+                                                              "owner": "CTO", "approved_by": "CTO", "expires": expires}]}))
+            with mock.patch.object(qp, "collect", return_value=[gap, other]), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 2)
+            self.assertIn("dated, approved exception", err.getvalue())
+            self.assertFalse(written.exists())
+            with mock.patch.object(qp, "collect", return_value=[gap, other]), mock.patch("builtins.print"):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written), "--exceptions", str(exceptions)]), 0)
+                self.assertEqual([f["fingerprint"] for f in json.loads(written.read_text())["findings"]], ["c" * 32])
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(written), "--exceptions", str(exceptions)]), 0)
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(written)]), 1)
 
     def test_passing_with_an_exception_exits_zero_and_says_so(self) -> None:
         finding = {"rule": "ruff:S608", "path": "q.py", "line": 1, "end_line": 1, "message": "m", "fingerprint": "a" * 32}

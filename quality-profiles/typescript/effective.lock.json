@@ -187,10 +187,13 @@
     "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "ea1db2d3e3bab15c8ffb68c8cf05361acb9a37c2d76c38ad7a5f2d00548a0a3c",
+    "profile.json": "28369b3550c4ce012da4f85838db8dc6a276067a64636975588c3c85a0855a5f",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
-  "digest": "341e76ef35f184a227b6b9222f229c630744d290f976fdf41f96bbb94cea484e",
+  "coverage_gaps": [
+    "gecq:not-type-checked"
+  ],
+  "digest": "0212c5d79183dd5c740aa768819235258b1f55f05c6ac942ad6519a877626659",
   "effective_sources": [
     {
       "argv": [
@@ -316,8 +319,7 @@
     "tsc:TS7027"
   ],
   "not_analysed": [
-    "eslint:fatal",
-    "gecq:not-type-checked"
+    "eslint:fatal"
   ],
   "overlays": [
     {

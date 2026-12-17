@@ -1,7 +1,7 @@
 {
   "name": "opentofu",
   "version": "0.3.0",
-  "not_analysed": ["gecq:tofu-file-not-linted"],
+  "coverage_gaps": ["gecq:tofu-file-not-linted"],
   "applies": [
     "*.tf",
     "*.tofu",
