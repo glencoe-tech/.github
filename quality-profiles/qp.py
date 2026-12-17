@@ -749,24 +749,33 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
         # line only at "\n" and deletes "\r" inside a comment, and a Go linter reads \f, \v, U+0085, U+2028
         # and U+2029 as spaces inside a directive (`//gocyclo:<form feed>ignore` is obeyed), so the second
         # reading drops every "\r" and splits at "\n" alone. Independent reviews found a directive that each
-        # reading alone hid. Every match is reported at the line, in `splitlines` numbering (the numbering
-        # fingerprints read), where it starts, so the two readings never disagree about which line a hit is on.
+        # reading alone hid. Every match is reported in `splitlines` numbering (the numbering fingerprints
+        # read) over every line its text touches, from where it starts to where it ends. A finding's
+        # fingerprint hashes the text of those lines, so a directive added inside another match's span (a
+        # pattern with a greedy prefix such as `#.*noqa` can reach across a lone "\r") changes the text a
+        # finding covers and is a new finding, never merged into the old one.
         starts = [0, *(m.end() for m in _LINE_BREAK.finditer(text))]
-        kept = [index for index, char in enumerate(text) if char != "\r"]
-        hits = [(rule, number, message) for number, line in enumerate(text.splitlines(), start=1)
+        if "\r" in text:
+            kept: Sequence[int] = [index for index, char in enumerate(text) if char != "\r"]
+            go_text = "".join(text[index] for index in kept)
+        else:  # nothing is deleted, so a Go position is a position in the file
+            kept, go_text = range(len(text)), text
+        hits = [(rule, number, number, message) for number, line in enumerate(text.splitlines(), start=1)
                 for rule, pattern, message in rules if pattern.search(line)]
         offset = 0
-        for line in "".join(text[index] for index in kept).split("\n"):
+        for line in go_text.split("\n"):
             for rule, pattern, message in rules:
                 for match in pattern.finditer(line):
-                    where = kept[min(offset + match.start(), len(kept) - 1)] if kept else 0
-                    hits.append((rule, bisect.bisect_right(starts, where), message))
+                    # A zero-width match at the very end has no character of its own: it is on the last one.
+                    first = kept[min(offset + match.start(), len(kept) - 1)] if kept else 0
+                    last = kept[min(offset + max(match.end() - 1, match.start()), len(kept) - 1)] if kept else 0
+                    hits.append((rule, bisect.bisect_right(starts, first), bisect.bisect_right(starts, last), message))
             offset += len(line) + 1
-        reported: set[tuple[str, int]] = set()
-        for rule, number, message in hits:
-            if (rule, number) not in reported:
-                reported.add((rule, number))
-                out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
+        reported: set[tuple[str, int, int]] = set()
+        for rule, number, end, message in hits:
+            if (rule, number, end) not in reported:
+                reported.add((rule, number, end))
+                out.append({**_finding(rule, path, number, end, message), "rule": f"gecq:{rule}", "check": check["id"]})
     return out
 
 
