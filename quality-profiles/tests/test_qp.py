@@ -933,18 +933,40 @@ class Census(unittest.TestCase):
                                  "bom": "script (sh)", "blank": "script (bash)", ".envrc": "shell",
                                  ".husky/pre-commit": "shell", "docs/page.mdx": "mdx", "q.jq": "jq"})
 
-    def test_html_is_listed_only_for_the_code_in_it(self) -> None:
-        pages = {
+    def test_markup_is_listed_only_for_the_code_in_it(self) -> None:
+        listed = {
+            "inline.html": "<script>\n  document.documentElement.classList.add('js');\n</script>\n",
+            "handler.HTML": '<button onclick="go()">Go</button>\n',
+            "loader.html": '<script src="https://cdn.example/sdk.js" async></script>\n<script>\n  init();\n</script>\n',
+            "data-src.html": '<script data-src="x">run()</script>\n',
+            "module.html": '<script type="module">import "./a.js";</script>\n',
+            "babel.html": '<script type="text/babel"><App/></script>\n',
+            "wrapped.html": "<script><!--\nrun();\n//--></script>\n",
+            "link.html": '<a href="javascript:void(run())">x</a>\n',
+            "alpine.html": '<div x-on:click="open = true"></div>\n',
+            "short.html": '<button @click="open = true">x</button>\n',
+            "htmx.html": '<div hx-on:click="run()"></div>\n',
+            "late.html": "<p>" + "x" * 70000 + "</p><script>run()</script>\n",
+            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" onload="run()"></svg>\n'}
+        quiet = {
             "vite.html": '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
             "email.html": "<p>Your code is {{ .Token }}</p>\n",
             "seo.html": '<script type="application/ld+json">{"@type": "Organization"}</script>\n',
+            "shader.html": '<script type="x-shader/x-vertex">void main() {}</script>\n',
             "empty.html": "<script></script>\n",
-            "inline.html": "<script>\n  document.documentElement.classList.add('js');\n</script>\n",
-            "handler.HTML": '<button onclick="go()">Go</button>\n',
-            "loader.html": '<script src="https://cdn.example/sdk.js" async></script>\n<script>\n  init();\n</script>\n'}
+            "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n'}
         with tempfile.TemporaryDirectory() as directory:
-            found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, pages))}
-        self.assertEqual(found, {name: "html (inline script)" for name in ("inline.html", "handler.HTML", "loader.html")})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, {**listed, **quiet}))}
+        self.assertEqual(found, {name: Path(name).suffix.lower()[1:] + " (inline code)" for name in listed})
+
+    def test_a_template_is_listed_by_what_it_renders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
+                                          "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n",
+                                          ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"run.py.j2": "template (code a profile checks)", "app.rb.tpl": "template (ruby)",
+                                 ".githooks/pre-push": "shell", ".zshenv": "zsh"})
 
     def test_a_path_nothing_can_check_is_listed(self) -> None:
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
