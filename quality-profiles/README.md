@@ -166,21 +166,23 @@ toolchain/               the pinned image every tool is qualified in
   honoured them. So are unconditional skips (`@skip(`, `pytestmark = pytest.mark.skip`, `xit(`,
   `it.todo(`) and focused tests.
 - **A directive a tool needs is not a suppression** (CTO, 2026-12-17). A scan rule can leave out files where
-  its directive is necessary, by name (`except_files`) or by content (`except_if_file_matches`), and each
-  such case has a test beside one that is still reported. Measured on the 40 estate repositories:
-  - `@ts-expect-error` in a test file (`*.test.*`, `*.spec.*`, `__tests__/`) asserts that a call is a type
-    error, and TypeScript fails it if the error goes away: it is `suppression-ts-expect-error` everywhere
-    else. `@ts-ignore` and `@ts-nocheck` stay findings in every file.
-  - A focused or skipped test is a test call: a string title, no arguments, `true`, or a name followed by
-    the test body. `fit({ width })` (a function named `fit`, 19 times in one repository) and Playwright's
-    conditional `test.skip(browserName === "webkit", "reason")` (21 times) are not skips. A text scan still
-    reports `test.skip()` written in prose inside a comment (2 in the estate).
-  - A `//line` directive in a file whose leading comments carry Go's generated header
-    (`// Code generated … DO NOT EDIT.`, before `package`) is how goyacc and cgo point at their source;
-    elsewhere it stays a finding. Every other Go directive is still reported in a generated file.
+  its directive is necessary (`except_files`: a file-name pattern, or `dir/*` for a directory of that name
+  anywhere above the file), and each case has a test beside one that is still reported. Measured on the 40
+  estate repositories:
+  - `@ts-expect-error` in a test file (`*.test.*`, `*.spec.*`, `*.test-d.*`, under `__tests__/`) asserts
+    that a call is a type error, and TypeScript fails it if the error goes away. Everywhere else it is
+    `suppression-ts-expect-error`. `@ts-ignore` and `@ts-nocheck` stay findings in every file. Limit: a
+    shipped file named like a test (`charge.test.ts`) is exempt; the scan cannot see what imports it.
+  - A focused or skipped test is a test call: a literal title, a call left open at the end of a line, or any
+    title followed by a test body (`it.skip(name(), () => …)`), including `.concurrent`, `.each` and
+    Playwright's `test.fixme`. `fit({ width })` and `fit(urgentCard)` (a function named `fit`, 19 times in
+    one repository) and Playwright's conditional `test.skip(browserName === "webkit", "reason")` (18) are not
+    skips. Limits: a condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition, and
+    `test.skip()` written in prose inside a comment is reported (2 in the estate).
   - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
-    `--ignore-noqa`), and `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured
-    by running the module).
+    `--ignore-noqa`), `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured by
+    running the module), and Go's `//line` in a file with a generated header (the header is free text: with
+    it, `//line` moved an errcheck finding away).
 - **Fail closed.** A missing tool, a tool at another version (matched as a whole token, so a
   pre-release is another version, and the version command must succeed; every tool the profile
   names is verified on every run, not only the one a check starts), an unexpected exit status, an empty or misshapen report, an output

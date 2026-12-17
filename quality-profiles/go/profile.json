@@ -160,7 +160,6 @@
         {
           "rule": "suppression-line-directive",
           "pattern": "//line |/\\*line ",
-          "except_if_file_matches": "\\A(?:[ \\t]*(?://[^\\n]*)?\\r?\\n)*// Code generated [^\\n]* DO NOT EDIT\\.\\r?$",
           "message": "a line directive can move a finding to another file or drop it; it is a finding, and relief is a dated exception"
         }
       ]

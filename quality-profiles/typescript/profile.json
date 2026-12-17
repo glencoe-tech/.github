@@ -207,17 +207,17 @@
         {
           "rule": "suppression-ts-expect-error",
           "pattern": "(?i)@ts-expect-error",
-          "except_files": ["*.test.*", "*.spec.*", "__tests__/*", "*/__tests__/*"],
+          "except_files": ["*.test.*", "*.spec.*", "*.test-d.*", "__tests__/*"],
           "message": "@ts-expect-error outside a test hides a type error; in a test it asserts one and is allowed"
         },
         {
           "rule": "focused-test",
-          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(\\s*(?:['\\\"`]|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.only\\b\\s*[.(]|\\bf(?:it|describe)\\s*\\(\\s*(?:$|['\\\"`]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))",
           "message": "a focused test silently skips every other test"
         },
         {
           "rule": "unconditional-skip",
-          "pattern": "\\b(?:it|test|describe)\\.skip\\(\\s*(?:['\\\"`)]|true\\b|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.(?:skip|fixme)\\s*\\(\\s*(?:$|['\\\"`)]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))|\\b(?:it|test|describe)(?:\\.concurrent)?\\.skip\\.each\\b|\\bx(?:it|test|describe)\\s*\\(|\\b(?:it|test)\\.todo\\s*\\(",
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test"
         },
         {
