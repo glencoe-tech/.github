@@ -967,12 +967,22 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
         os.symlink("/opt/qp/node/node_modules", os.path.join(mounted, "quality-profiles", "node_modules"))
         tools = Toolchain(docker, image, source, mounted, venv)
 
-        census = listed(tools.qp("census", "/src"), "qp census")
-        if not census or not all(isinstance(p, str) for p in census):
+        result = tools.qp("census", "/src")
+        if result.returncode in (0, 2) and result.stdout.strip() == "[]":
             return ["no quality profile applies to this tree, so nothing would be checked"]
-        unchecked = listed(tools.qp("census", "--unchecked", "/src"), "qp census --unchecked")
-        if unchecked:
-            return [f"{len(unchecked)} source file(s) no profile checks, e.g. {', '.join(map(str, unchecked[:5]))}"]
+        census = listed(result, "qp census")
+        if not census or not all(isinstance(p, str) for p in census):
+            raise Unverifiable("qp census printed no list of profile names")
+        # Source code in a language no profile covers: exit 1 with a list of {path, kind}.
+        result = tools.qp("census", "--unchecked", "/src")
+        if result.returncode == 1:
+            unchecked = listed(subprocess.CompletedProcess([], 0, result.stdout), "qp census --unchecked")
+            if unchecked and all(isinstance(u, dict) and "path" in u for u in unchecked):
+                shown = ", ".join(f"{u['path']} ({u.get('kind', '?')})" for u in unchecked[:5])
+                return [f"{len(unchecked)} source file(s) no profile checks: {shown}{' …' if len(unchecked) > 5 else ''}"]
+            raise Unverifiable("qp census --unchecked exited 1 without listing the files")
+        if listed(result, "qp census --unchecked"):
+            raise Unverifiable("qp census --unchecked listed files but exited 0")
         print(f"profiles: {', '.join(census)} ({spec['mode']})")
 
         # Dependencies, with a network, from the base's contract. The repository's Python environment is a
@@ -992,7 +1002,7 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
             return regressions(tools, source, base, spec, target)
         for name in census:
             version, mandatory = maturity(policy_root, name)
-            tags = [a for t in spec["build_tags"] for a in ("--build-tags", ",".join(t))] if name == "go" else []
+            tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]] if name == "go" else []
             result = tools.qp("run", name, "/src", *target, *tags)
             label = f"{name} {version} {'MANDATORY' if mandatory else 'ADVISORY, not enforced'}"
             if result.returncode == 0:

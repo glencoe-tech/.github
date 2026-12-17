@@ -37,7 +37,7 @@ if command[:3] == ["python3", "-I", "-S"]:
     if qp[:2] == ["census", "--unchecked"]:
         answer(*b.get("unchecked", [0, []]))
     if qp[0] == "census":
-        answer(0, b["census"])
+        answer(0 if b["census"] else 2, b["census"])
     if qp[0] == "run":
         answer(*b["run"].get(qp[1], [0, []]))
     if qp[0] == "ratchet":
@@ -129,8 +129,12 @@ class Profiles(Repository):
         self.refuses(self.run_profiles(), "no quality profile applies")
 
     def test_unchecked_source_refuses(self):
-        self.behave(census=["python"], unchecked=[0, ["lib/x.rb", "y.rs"]], run={})
-        self.refuses(self.run_profiles(), "2 source file(s) no profile checks", "lib/x.rb")
+        self.behave(census=["python"], unchecked=[1, [{"path": "lib/x.rb", "kind": "ruby"}, {"path": "y.rs", "kind": "rust"}]], run={})
+        self.refuses(self.run_profiles(), "2 source file(s) no profile checks", "lib/x.rb (ruby)")
+        for broken in ([1, []], [1, ["x.rb"]], [0, [{"path": "x.rb"}]]):
+            with self.subTest(broken=broken):
+                self.behave(census=["python"], unchecked=broken, run={})
+                self.assertEqual(self.run_profiles()[0], 2)
 
     def test_unchecked_listing_that_cannot_run_is_never_a_pass(self):
         self.behave(census=["python"], unchecked=[2, None], run={})
@@ -141,7 +145,7 @@ class Profiles(Repository):
         self.behave(census=["go", "python"], run={})
         self.assertEqual(self.run_profiles()[0], 0)
         go = self.qp("run", "go")
-        self.assertEqual([go[i + 1] for i, v in enumerate(go) if v == "--build-tags"], ["lifecycletest", "a,b"])
+        self.assertEqual([v for v in go if v.startswith("--build-tags")], ["--build-tags=lifecycletest", "--build-tags=a,b"])
         py = self.qp("run", "python")
         self.assertNotIn("--build-tags", py)
 
