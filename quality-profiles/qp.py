@@ -32,6 +32,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -170,7 +171,9 @@ def target_environment(path: str | os.PathLike[str]) -> list[str]:
     `import` line runs at every start), which could change what is being checked. So the interpreter must
     belong to a virtual environment (a `pyvenv.cfg` beside its `bin` directory), its one `site-packages`
     directory is searched, and of each `.pth` file only the lines that name a directory are followed, as
-    Python's `site` would add them; an `import` line is never run."""
+    Python 3.12's `site` would add them (it skips a `.pth` whose name starts with a dot or that is marked
+    hidden, and reads it as UTF-8); an `import` line is never run. A `.pth` that is not UTF-8 is not
+    followed (Python would fall back to the locale's encoding): its imports then fail as coverage gaps."""
     given = os.path.abspath(path)
     if not os.path.isfile(given) or not os.access(given, os.X_OK):
         raise QualityError(f"--target-python {path}: not an executable file")
@@ -182,30 +185,37 @@ def target_environment(path: str | os.PathLike[str]) -> list[str]:
         raise QualityError(f"--target-python {path}: expected one lib/python3.*/site-packages in {root}, found {len(sites)}")
     site_dir = sites[0]
     dirs = [str(site_dir)]
-    for pth in sorted(site_dir.glob("*.pth")):
-        for line in pth.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.rstrip()
-            if not line or line.startswith("#") or line.startswith(("import ", "import\t")):
+    for name in sorted(n for n in os.listdir(site_dir) if n.endswith(".pth") and not n.startswith(".")):
+        pth = site_dir / name
+        try:
+            if getattr(os.lstat(pth), "st_flags", 0) & stat.UF_HIDDEN:
                 continue
-            entry = os.path.normpath(os.path.join(site_dir, line))
+            text = pth.read_bytes().decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in text.splitlines():
+            if line.startswith("#") or not line.strip() or line.startswith(("import ", "import\t")):
+                continue
+            entry = os.path.abspath(os.path.join(site_dir, line.rstrip()))
             if os.path.isdir(entry) and entry not in dirs:
                 dirs.append(entry)
     return dirs
 
 
 def _search_shim(directory: Path, dirs: Sequence[str]) -> str:
-    """An interpreter for mypy's `--python-executable`: the toolchain's own Python, isolated (`-I`) and without
-    `site` (`-S`), that reports exactly `dirs` as its search path. mypy runs it only to ask where packages
-    are; nothing from the repository's environment runs."""
+    """An interpreter for mypy's `--python-executable`. mypy starts it once, as `<it> pyinfo.py getsearchdirs`,
+    and reads back `(sys_path, site_packages)`. The shim prints that answer, worked out here, and does nothing
+    else: it is the toolchain's own Python, isolated (`-I`) and without `site` (`-S`), and it neither imports
+    from nor puts on its path any directory of the repository's environment. (Running mypy's `pyinfo.py`
+    with those directories on the path would import `sysconfig` from them, which is code the environment
+    supplies.) Any other request is refused, so a change in how mypy asks fails loudly."""
+    answer = ascii((list(dirs[1:]), list(dirs[:1])))  # ASCII escapes: no output encoding can change it
     shim = directory / "python"
     shim.write_text(f"#!{sys.executable} -IS\n"
-                    "import runpy, site, sys\n"
-                    f"dirs = {list(dirs)!r}\n"
-                    "sys.path[:0] = dirs[1:]\n"
-                    "site.ENABLE_USER_SITE = False\n"
-                    "site.getsitepackages = lambda prefixes=None: dirs[:1]\n"
-                    "sys.argv = sys.argv[1:]\n"
-                    "runpy.run_path(sys.argv[0], run_name='__main__')\n", encoding="utf-8")
+                    "import sys\n"
+                    "if sys.argv[-1] != 'getsearchdirs':\n"
+                    "    sys.exit('qp: this interpreter only answers getsearchdirs for mypy')\n"
+                    f"sys.stdout.write({answer!r} + '\\n')\n", encoding="utf-8")
     shim.chmod(0o700)
     return str(shim)
 
