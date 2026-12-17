@@ -118,6 +118,7 @@
           "rule": "suppression-lint-ignore"
         },
         {
+          "except_if_file_matches": "\\A(?:[ \\t]*(?://[^\\n]*)?\\r?\\n)*// Code generated [^\\n]* DO NOT EDIT\\.\\r?$",
           "message": "a line directive can move a finding to another file or drop it; it is a finding, and relief is a dated exception",
           "pattern": "//line |/\\*line ",
           "rule": "suppression-line-directive"
@@ -127,12 +128,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "9533840c1148bb40724ae4d64045e85e25e694f02a27e5c8776f61c79ca0c103"
+    "profile.json": "92030ba9ff4228cb618ca5cd9c045becc0f9f27b9e00fcb13bbb3af880f79e3f"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "d372b772c9561d9ae2b5b480ba601d78ea3c598b48b0b08f7bb2395381317f3d",
+  "digest": "de5dacd9a8dba83ba33529ec1533f211015a969555f0b8c079f1871eec408dcb",
   "effective_sources": [
     {
       "argv": [

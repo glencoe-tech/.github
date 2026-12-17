@@ -165,6 +165,22 @@ toolchain/               the pinned image every tool is qualified in
   `continue-on-error: true`, `|| true` and `@no_type_check` are reported whether or not the tool
   honoured them. So are unconditional skips (`@skip(`, `pytestmark = pytest.mark.skip`, `xit(`,
   `it.todo(`) and focused tests.
+- **A directive a tool needs is not a suppression** (CTO, 2026-12-17). A scan rule can leave out files where
+  its directive is necessary, by name (`except_files`) or by content (`except_if_file_matches`), and each
+  such case has a test beside one that is still reported. Measured on the 40 estate repositories:
+  - `@ts-expect-error` in a test file (`*.test.*`, `*.spec.*`, `__tests__/`) asserts that a call is a type
+    error, and TypeScript fails it if the error goes away: it is `suppression-ts-expect-error` everywhere
+    else. `@ts-ignore` and `@ts-nocheck` stay findings in every file.
+  - A focused or skipped test is a test call: a string title, no arguments, `true`, or a name followed by
+    the test body. `fit({ width })` (a function named `fit`, 19 times in one repository) and Playwright's
+    conditional `test.skip(browserName === "webkit", "reason")` (21 times) are not skips. A text scan still
+    reports `test.skip()` written in prose inside a comment (2 in the estate).
+  - A `//line` directive in a file whose leading comments carry Go's generated header
+    (`// Code generated … DO NOT EDIT.`, before `package`) is how goyacc and cgo point at their source;
+    elsewhere it stays a finding. Every other Go directive is still reported in a generated file.
+  - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
+    `--ignore-noqa`), and `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured
+    by running the module).
 - **Fail closed.** A missing tool, a tool at another version (matched as a whole token, so a
   pre-release is another version, and the version command must succeed; every tool the profile
   names is verified on every run, not only the one a check starts), an unexpected exit status, an empty or misshapen report, an output

@@ -731,7 +731,7 @@ _LINE_BREAK = re.compile("\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 
 def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
     """Directives that silence a tool are findings themselves: nothing is suppressed to get green."""
-    rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in check["rules"] if rule.get("pattern")]
+    patterned = [rule for rule in check["rules"] if rule.get("pattern")]
     out = []
     for path in files:
         try:
@@ -739,6 +739,12 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
             text = (directory / path).read_bytes().decode("utf-8", errors="replace")
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
+        # A rule can leave out files where its directive is necessary rather than a suppression: by name
+        # (`except_files`: `@ts-expect-error` in a test asserts a type error) or by content
+        # (`except_if_file_matches`, read per line: a `//line` directive in a file Go marks as generated).
+        rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in patterned
+                 if not any(fnmatch(path, pattern) for pattern in rule.get("except_files", []))
+                 and not (rule.get("except_if_file_matches") and re.search(rule["except_if_file_matches"], text, re.MULTILINE))]
         for item in check["rules"]:
             # A file the profile's tools cannot check at all is reported once, whatever it contains.
             if item.get("every_file") and any(fnmatch(path, pattern) for pattern in item["every_file"]):

@@ -76,17 +76,28 @@
         },
         {
           "message": "a type-suppression directive (any case) is a finding; relief is a dated exception",
-          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
+          "pattern": "(?i)@ts-(?:ignore|nocheck)",
           "rule": "suppression-ts-ignore"
         },
         {
+          "except_files": [
+            "*.test.*",
+            "*.spec.*",
+            "__tests__/*",
+            "*/__tests__/*"
+          ],
+          "message": "@ts-expect-error outside a test hides a type error; in a test it asserts one and is allowed",
+          "pattern": "(?i)@ts-expect-error",
+          "rule": "suppression-ts-expect-error"
+        },
+        {
           "message": "a focused test silently skips every other test",
-          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(",
+          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(\\s*(?:['\\\"`]|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))",
           "rule": "focused-test"
         },
         {
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test",
-          "pattern": "\\b(?:it|test|describe)\\.skip\\(|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
+          "pattern": "\\b(?:it|test|describe)\\.skip\\(\\s*(?:['\\\"`)]|true\\b|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
           "rule": "unconditional-skip"
         },
         {
@@ -187,13 +198,13 @@
     "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "28369b3550c4ce012da4f85838db8dc6a276067a64636975588c3c85a0855a5f",
+    "profile.json": "70347931573f6954812a0905f0b1295880638237ac8c91838cfab0bce04d2254",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
   "coverage_gaps": [
     "gecq:not-type-checked"
   ],
-  "digest": "0212c5d79183dd5c740aa768819235258b1f55f05c6ac942ad6519a877626659",
+  "digest": "31a1e027b7920a353a1667f243efefe45e8ce377301791df4f2e4d59f2932714",
   "effective_sources": [
     {
       "argv": [
@@ -309,6 +320,7 @@
     "gecq:not-type-checked",
     "gecq:suppression-eslint-disable",
     "gecq:suppression-prettier-ignore",
+    "gecq:suppression-ts-expect-error",
     "gecq:suppression-ts-ignore",
     "gecq:unconditional-skip",
     "prettier:format",
@@ -5306,5 +5318,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "1.2.0"
+  "version": "2.0.0"
 }

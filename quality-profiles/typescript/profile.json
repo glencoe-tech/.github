@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "not_analysed": ["eslint:fatal"],
   "coverage_gaps": ["gecq:not-type-checked"],
   "applies": [
@@ -201,17 +201,23 @@
         },
         {
           "rule": "suppression-ts-ignore",
-          "pattern": "(?i)@ts-(?:ignore|nocheck|expect-error)",
+          "pattern": "(?i)@ts-(?:ignore|nocheck)",
           "message": "a type-suppression directive (any case) is a finding; relief is a dated exception"
         },
         {
+          "rule": "suppression-ts-expect-error",
+          "pattern": "(?i)@ts-expect-error",
+          "except_files": ["*.test.*", "*.spec.*", "__tests__/*", "*/__tests__/*"],
+          "message": "@ts-expect-error outside a test hides a type error; in a test it asserts one and is allowed"
+        },
+        {
           "rule": "focused-test",
-          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(",
+          "pattern": "\\b(?:it|test|describe)\\.only\\(|\\bf(?:it|describe)\\(\\s*(?:['\\\"`]|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))",
           "message": "a focused test silently skips every other test"
         },
         {
           "rule": "unconditional-skip",
-          "pattern": "\\b(?:it|test|describe)\\.skip\\(|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
+          "pattern": "\\b(?:it|test|describe)\\.skip\\(\\s*(?:['\\\"`)]|true\\b|[\\w.$]+\\s*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>))|\\bx(?:it|test|describe)\\(|\\b(?:it|test)\\.todo\\(",
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test"
         },
         {
@@ -393,6 +399,10 @@
       "fixture": "unconditional-skip"
     },
     {
+      "rule": "gecq:suppression-ts-expect-error",
+      "fixture": "type-error-suppressed"
+    },
+    {
       "rule": "gecq:suppression-prettier-ignore",
       "fixture": "format-switched-off"
     },
@@ -418,7 +428,7 @@
     },
     {
       "rule": "gecq:suppression-ts-ignore",
-      "fixture": "type-error-suppressed"
+      "fixture": "type-error-ignored"
     }
   ],
   "overlays": [
