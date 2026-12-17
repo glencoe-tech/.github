@@ -327,12 +327,14 @@ not check: a missing or empty directory, or not exactly one directory. Code is:
 
 Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
 `.tftpl`) are not listed; a template is judged by the name it renders, so `Makefile.j2` is Make and a
-`page.html.j2` holding a script is listed. Every markup pattern stops at the next `<` or `>`, so reading a
-file costs linear time whatever it holds (a test runs 2 MB of unclosed tags). Limits: a text scan cannot see
+`page.html.j2` holding a script is listed. Reading a file costs linear time whatever it holds: a tag's
+attributes are read only up to the next `<` or `>`, a script body only up to `</script>` or the end, and no
+two quantifiers can match the same characters in a row (a test times 19 ways a match can start against 13
+fillers, 400 KB each). Limits: a text scan cannot see
 JavaScript built at run time, such as `setAttribute("onclick", …)`, and it errs towards listing (`one=`,
 a `javascript:` inside a `data-` attribute, a `<script src>` that also has a body), while a `<` or `>` in
-an attribute value before a handler hides that handler (`<li v-if="i < max" @click="pick(i)">`): the price of
-linear time; a suffix missing from the list is not seen; a profile claims a file
+an attribute value hides a handler, `javascript:` URL or meta refresh after it
+(`<li v-if="i < max" @click="pick(i)">`): the price of linear time; a suffix missing from the list is not seen; a profile claims a file
 by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
 skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
 `dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
