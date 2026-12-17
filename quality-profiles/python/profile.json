@@ -1,6 +1,7 @@
 {
   "name": "python",
   "version": "3.0.0",
+  "coverage_gaps": ["mypy:import-not-found"],
   "applies": [
     "*.py"
   ],

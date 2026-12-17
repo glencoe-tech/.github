@@ -38,18 +38,30 @@ the estate does not use.
 caps off. An enrolled Go repository's inventory grows by the findings the caps were hiding; its baseline is
 generated at 2.0.0.
 
-**Python 3.0.0: mypy reads the repository's own environment.** A repository's lock usually pins its own
-mypy, so installing it into the toolchain's interpreter replaces the pinned mypy (qp then refuses), and
-installing it anywhere else hides every third-party import from mypy (`import-not-found`, and decorators
-it cannot see become `untyped-decorator`). Measured on glencoe-fastapi-template on 2026-12-16: 139
-`import-not-found` and 104 `untyped-decorator` without the environment, 117 real errors and no import
-failure with it. mypy now runs with `--python-executable` set to the interpreter given as
-`--target-python <path>` (`run`, `inventory`, `ratchet`): the caller installs the repository's lock into an
-environment outside the checkout (a virtual environment in the checkout would itself be checked) and
-passes its interpreter. The path is kept as given, never resolved, so a virtual environment keeps its
-packages. Without it, the python profile refuses (exit 2), as it does for a path that is not an
-executable Python 3. The self-test runs the fixtures with the toolchain's own interpreter, since they
-import nothing outside the standard library.
+**Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
+lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
+(qp then refuses), and installing it anywhere else hides every third-party import from mypy
+(`import-not-found`, and decorators it cannot see become `untyped-decorator`). Measured on
+glencoe-fastapi-template on 2026-12-16: 139 `import-not-found` and 104 `untyped-decorator` without the
+environment, 117 real errors and no import failure with it.
+
+- The caller installs the repository's lock into a virtual environment **outside the checkout** (one in
+  the checkout would itself be checked) and passes its interpreter as `--target-python <path>` (`run`,
+  `inventory`, `ratchet`). A path that is not an executable file in a virtual environment (`pyvenv.cfg`
+  beside its `bin` directory, one `lib/python3.*/site-packages`) is refused before anything runs, and
+  without one the python profile refuses (exit 2).
+- **qp never runs that interpreter.** Starting it would run its dependencies' code: a `.pth` file's
+  `import` line runs at every start, and could rewrite the files being checked (an independent review
+  showed a defect turned into a PASS that way). qp reads the environment instead: its `site-packages`,
+  and of each `.pth` file only the lines that name a directory. mypy's `--python-executable` gets a shim
+  that runs the toolchain's own Python (`-I -S`) and reports exactly those directories.
+- An import mypy cannot resolve (`mypy:import-not-found`) is a coverage gap: a missing or incomplete
+  environment cannot pass by being inventoried, and an optional import a repository really lacks needs a
+  dated exception.
+- The self-test runs the fixtures with no environment beyond the standard library.
+- Run the gate on a checkout the job cannot push from: installing the environment (`--require-hashes
+  --no-deps --only-binary :all:`) runs no package code, and qp runs none, but the job should hold no
+  write credential in any case.
 
 **Python 2.0.0 calibration (CTO decisions C1-C7, 2026-12-16).** Ruff and mypy each read their own scope.
 

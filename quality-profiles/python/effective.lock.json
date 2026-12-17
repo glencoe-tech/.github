@@ -112,10 +112,13 @@
   },
   "configuration": {
     "mypy.ini": "985a11b02ab73407712cbe136275dbc22ed01b47ab12fa73cf23d726ef6735ef",
-    "profile.json": "6326377c21f0df47be903a5e9fa596002dab77c4194ea4afca002d60ca4805d9",
+    "profile.json": "3e30a72e90705f62802f3b1c4f3e6fe59da697f0e50832568cdfb85a8ff69201",
     "ruff.toml": "800060cea0949ede18bfce4b2a9faec9545278b9bf340964d7f7981c1757712d"
   },
-  "digest": "18b81b93e02276fa0660e239a0c9959ee41320b76cd4c0fca59f8dfe0131b7cd",
+  "coverage_gaps": [
+    "mypy:import-not-found"
+  ],
+  "digest": "db7f8ee7fdc01cb50da6f94137c5302f10ef3a5cf2af75ae8c9e345d1f96c0ac",
   "effective_sources": [
     {
       "argv": [

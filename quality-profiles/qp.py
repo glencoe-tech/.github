@@ -160,21 +160,54 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
     return out
 
 
-def target_interpreter(path: str | os.PathLike[str]) -> str:
-    """The repository's Python, outside the checkout, whose installed packages mypy resolves imports from.
-    Kept as given, never resolved: a virtual environment's interpreter is a link, and resolving it would
-    name the base Python and lose the environment's packages."""
+# The self-test's environment: its fixtures import nothing outside the standard library.
+STDLIB_ONLY = object()
+
+
+def target_environment(path: str | os.PathLike[str]) -> list[str]:
+    """Where mypy finds the repository's installed packages, read from its virtual environment without running
+    anything in it. Running the environment's interpreter would run its dependencies' code (a `.pth` file's
+    `import` line runs at every start), which could change what is being checked. So the interpreter must
+    belong to a virtual environment (a `pyvenv.cfg` beside its `bin` directory), its one `site-packages`
+    directory is searched, and of each `.pth` file only the lines that name a directory are followed, as
+    Python's `site` would add them; an `import` line is never run."""
     given = os.path.abspath(path)
     if not os.path.isfile(given) or not os.access(given, os.X_OK):
         raise QualityError(f"--target-python {path}: not an executable file")
-    try:
-        done = subprocess.run([given, "-c", "import sys; print(sys.version_info[0])"], capture_output=True, text=True,
-                              check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise QualityError(f"--target-python {path}: could not be started: {error}") from error
-    if done.returncode != 0 or done.stdout.strip() != "3":
-        raise QualityError(f"--target-python {path}: is not a Python 3 interpreter")
-    return given
+    root = Path(given).parent.parent
+    if not (root / "pyvenv.cfg").is_file():
+        raise QualityError(f"--target-python {path}: not the interpreter of a virtual environment (no pyvenv.cfg in {root})")
+    sites = sorted(root.glob("lib/python3*/site-packages"))
+    if len(sites) != 1:
+        raise QualityError(f"--target-python {path}: expected one lib/python3.*/site-packages in {root}, found {len(sites)}")
+    site_dir = sites[0]
+    dirs = [str(site_dir)]
+    for pth in sorted(site_dir.glob("*.pth")):
+        for line in pth.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.rstrip()
+            if not line or line.startswith("#") or line.startswith(("import ", "import\t")):
+                continue
+            entry = os.path.normpath(os.path.join(site_dir, line))
+            if os.path.isdir(entry) and entry not in dirs:
+                dirs.append(entry)
+    return dirs
+
+
+def _search_shim(directory: Path, dirs: Sequence[str]) -> str:
+    """An interpreter for mypy's `--python-executable`: the toolchain's own Python, isolated (`-I`) and without
+    `site` (`-S`), that reports exactly `dirs` as its search path. mypy runs it only to ask where packages
+    are; nothing from the repository's environment runs."""
+    shim = directory / "python"
+    shim.write_text(f"#!{sys.executable} -IS\n"
+                    "import runpy, site, sys\n"
+                    f"dirs = {list(dirs)!r}\n"
+                    "sys.path[:0] = dirs[1:]\n"
+                    "site.ENABLE_USER_SITE = False\n"
+                    "site.getsitepackages = lambda prefixes=None: dirs[:1]\n"
+                    "sys.argv = sys.argv[1:]\n"
+                    "runpy.run_path(sys.argv[0], run_name='__main__')\n", encoding="utf-8")
+    shim.chmod(0o700)
+    return str(shim)
 
 
 def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, str]:
@@ -622,8 +655,17 @@ PARSERS = {
 
 
 def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None,
-                target_python: str | None = None) -> list[dict[str, Any]]:
-    profile = {**load_profile(name, root), "target_python": target_interpreter(target_python) if target_python else None}
+                target_python: str | object | None = None) -> list[dict[str, Any]]:
+    profile = load_profile(name, root)
+    if target_python is None or not any("{target_python}" in arg for check in profile["checks"] for arg in check.get("argv", [])):
+        # Without an environment, `_expand` refuses any check that needs one, once there are files to check.
+        return _run_profile({**profile, "target_python": None}, name, directory, files)
+    dirs = [] if target_python is STDLIB_ONLY else target_environment(str(target_python))
+    with tempfile.TemporaryDirectory(prefix="qp-python-") as shim_dir:
+        return _run_profile({**profile, "target_python": _search_shim(Path(shim_dir), dirs)}, name, directory, files)
+
+
+def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: Sequence[str] | None) -> list[dict[str, Any]]:
     # When this function lists the tree itself, the paths Git lists but that cannot be checked are
     # part of the result: a run that left them out would report a clean tree it never read.
     everything, unchecked = (list(files), []) if files is not None else listing(directory)
@@ -952,7 +994,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
     if not passing:
         failures.append("no pass fixture: a profile must show it accepts correct code")
     for fixture in passing:
-        found = run_profile(name, fixture, root, target_python=sys.executable)
+        found = run_profile(name, fixture, root, target_python=STDLIB_ONLY)
         if found:
             failures.append(f"pass/{fixture.name}: expected no finding, got {sorted({f['rule'] for f in found})}")
     covered: set[str] = set()
@@ -962,7 +1004,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         if not fixture.is_dir():
             failures.append(f"material rule {item['rule']}: fixture fail/{item['fixture']} is missing")
             continue
-        found = run_profile(name, fixture, root, target_python=sys.executable)
+        found = run_profile(name, fixture, root, target_python=STDLIB_ONLY)
         produced.extend(found)
         rules = {f["rule"] for f in found}
         if item["rule"] not in rules:
@@ -970,7 +1012,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         covered.add(item["fixture"])
     extra = sorted(p.name for p in (fixtures / "fail").iterdir() if p.is_dir() and p.name not in covered) if (fixtures / "fail").is_dir() else []
     for fixture in extra:
-        found = run_profile(name, fixtures / "fail" / fixture, root, target_python=sys.executable)
+        found = run_profile(name, fixtures / "fail" / fixture, root, target_python=STDLIB_ONLY)
         produced.extend(found)
         if not found:
             failures.append(f"fail/{fixture}: expected a finding, got none")
@@ -1180,13 +1222,15 @@ def coverage_gap_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] |
 def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
     """A file a tool could not analyse, or that nothing checked, is a gap, never debt to carry: no inventory
     may hold one."""
-    matchers = [*not_analysed_entries(root), *coverage_gap_entries(root)]
-    gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in findings if is_not_analysed(item, matchers)})
+    analysed, covered = not_analysed_entries(root), coverage_gap_entries(root)
+    refused = [item for item in findings if is_not_analysed(item, analysed) or is_not_analysed(item, covered)]
+    gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in refused})
+    route = (" (a coverage gap a tool's limit causes may instead be named by a dated, approved exception, given with "
+             "--exceptions)" if any(not is_not_analysed(item, analysed) for item in refused) else "")
     if gaps:
         shown = "; ".join(gaps[:10]) + (f"; and {len(gaps) - 10} more" if len(gaps) > 10 else "")
         raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed or not checked and cannot be inventoried as debt; "
-                           f"fix them first (a coverage gap a tool's limit causes may instead be named by a dated, "
-                           f"approved exception, given with --exceptions): {shown}")
+                           f"fix them first{route}: {shown}")
 
 
 def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], exceptions: Mapping[str, Any] | None = None,
@@ -1299,6 +1343,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _dispatch(options: argparse.Namespace) -> int:
     args = options.args
+    if options.target_python:
+        target_environment(options.target_python)  # refused before anything runs, whatever the tree holds
     if options.command == "qualify":
         record = qualify()
         text = json.dumps(record, indent=2)
