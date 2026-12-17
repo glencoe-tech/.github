@@ -18,7 +18,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
-| Go | `go` | golangci-lint 2.12.2 (generated files included, no issue caps), gofmt and `go list` (Go 1.26.5) | 14 |
+| Go | `go` | golangci-lint 2.16.0 (generated files included, no issue caps), gofmt and `go list` (Go 1.27.5) | 14 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
