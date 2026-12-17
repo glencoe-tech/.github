@@ -1060,7 +1060,8 @@ class SuppressionCalibration(unittest.TestCase):
                     "it.concurrent.only('a', async () => {})", 'it.skip("adds", () => {})', "test.skip()",
                     "test.skip(true, 'not yet')", "describe.skip(`s`, () => {})", "it.skip(title, function () {})",
                     "it.skip(name(), () => {})", "test.skip(titles[0], fn)", "it.skip(String(x), () => {})",
-                    "test.skip(title, myTestFn)", 'test.skip(/* flaky */ "x", fn)', "test.skip(",
+                    "test.skip(title, myTestFn)", 'test.skip(/* flaky */ "x", fn)', "test.skip(", "it.skip(title,",
+                    "fit(title,",
                     "test.describe.skip('s', () => {})", "it.concurrent.skip('a', async () => {})",
                     "it.skip.each(rows)('a', () => {})", "test.fixme('broken', async () => {})", "test.fixme()",
                     "xit('a', () => {})", "it.todo('a')"]
@@ -1068,7 +1069,8 @@ class SuppressionCalibration(unittest.TestCase):
                    "export const fit = (a, b) => a;", "test.skip(browserName === 'webkit', 'no webkit support');",
                    "test.skip(isMobile, 'desktop only');", "test.skip(!process.env.CI, 'CI only');",
                    "test.fixme(isMobile, 'layout breaks on mobile');", "it.skipIf(flaky)('a', () => {});",
-                   "test.skip(({ browserName }) => browserName === 'webkit');"]
+                   "test.skip(({ browserName }) => browserName === 'webkit');", "fit(bounds, padding)",
+                   "fit(a, b.c)", "model.fit(xs, ys)", "this.fit(a, b)", "map.fit(bounds, (z) => z)"]
         for line in reported:
             with self.subTest(line=line):
                 self.assertTrue(self._rules("typescript", {"a.test.ts": line + "\n"}), "must be reported")

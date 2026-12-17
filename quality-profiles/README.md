@@ -173,12 +173,17 @@ toolchain/               the pinned image every tool is qualified in
     that a call is a type error, and TypeScript fails it if the error goes away. Everywhere else it is
     `suppression-ts-expect-error`. `@ts-ignore` and `@ts-nocheck` stay findings in every file. Limit: a
     shipped file named like a test (`charge.test.ts`) is exempt; the scan cannot see what imports it.
-  - A focused or skipped test is a test call: a literal title, a call left open at the end of a line, or any
-    title followed by a test body (`it.skip(name(), () => …)`), including `.concurrent`, `.each` and
-    Playwright's `test.fixme`. `fit({ width })` and `fit(urgentCard)` (a function named `fit`, 19 times in
-    one repository) and Playwright's conditional `test.skip(browserName === "webkit", "reason")` (18) are not
-    skips. Limits: a condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition, and
-    `test.skip()` written in prose inside a comment is reported (2 in the estate).
+  - A focused or skipped test is a test call: a literal title, a call left open at the end of a line (or
+    after its first argument), or a title followed by a test body (`it.skip(name(), () => …)`), including
+    `.concurrent`, `.each` and Playwright's `test.fixme`. `fit({ width })`, `fit(urgentCard)`,
+    `fit(bounds, padding)` and a method named `fit` (`model.fit(xs, ys)`) are not focused tests, and
+    Playwright's conditional `test.skip(browserName === "webkit", "reason")` (18 in the estate) is not a skip.
+    Limits of a one-line text scan: a title is read through one level of parentheses, so
+    `it.skip(name(a(b)), fn)`, a generic `t<A, B>(…)`, `` prefix + `a, b` `` and `[a, b].join()` titles, and a
+    body that is itself a call (`makeTest()`) are not seen; neither are `describe.todo`, `test.skip.failing`
+    or `context.only`. A condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition,
+    `fit(x, y => y)` reads as a focused test, and `test.skip()` written in prose inside a comment is reported
+    (2 in the estate).
   - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
     `--ignore-noqa`), `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured by
     running the module), and Go's `//line` in a file with a generated header (the header is free text: with

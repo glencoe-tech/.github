@@ -212,12 +212,12 @@
         },
         {
           "rule": "focused-test",
-          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.only\\b\\s*[.(]|\\bf(?:it|describe)\\s*\\(\\s*(?:$|['\\\"`]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.only\\b\\s*[.(]|(?<![.\\w$])f(?:it|describe)\\s*\\(\\s*(?:$|['\\\"`]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:$|async\\b|function\\b|\\(|[\\w$]+\\s*=>))",
           "message": "a focused test silently skips every other test"
         },
         {
           "rule": "unconditional-skip",
-          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.(?:skip|fixme)\\s*\\(\\s*(?:$|['\\\"`)]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))|\\b(?:it|test|describe)(?:\\.concurrent)?\\.skip\\.each\\b|\\bx(?:it|test|describe)\\s*\\(|\\b(?:it|test)\\.todo\\s*\\(",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.(?:skip|fixme)\\s*\\(\\s*(?:$|['\\\"`)]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:$|async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))|\\b(?:it|test|describe)(?:\\.concurrent)?\\.skip\\.each\\b|\\bx(?:it|test|describe)\\s*\\(|\\b(?:it|test)\\.todo\\s*\\(",
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test"
         },
         {

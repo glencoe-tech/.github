@@ -92,12 +92,12 @@
         },
         {
           "message": "a focused test silently skips every other test",
-          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.only\\b\\s*[.(]|\\bf(?:it|describe)\\s*\\(\\s*(?:$|['\\\"`]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.only\\b\\s*[.(]|(?<![.\\w$])f(?:it|describe)\\s*\\(\\s*(?:$|['\\\"`]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:$|async\\b|function\\b|\\(|[\\w$]+\\s*=>))",
           "rule": "focused-test"
         },
         {
           "message": "an unconditional skip hides a test; use skipIf with a real condition and a reason, or fix the test",
-          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.(?:skip|fixme)\\s*\\(\\s*(?:$|['\\\"`)]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))|\\b(?:it|test|describe)(?:\\.concurrent)?\\.skip\\.each\\b|\\bx(?:it|test|describe)\\s*\\(|\\b(?:it|test)\\.todo\\s*\\(",
+          "pattern": "\\b(?:it|test|describe)(?:\\.concurrent)?\\.(?:skip|fixme)\\s*\\(\\s*(?:$|['\\\"`)]|/\\*|true\\b|[^,()]*(?:\\([^()]*\\)[^,()]*)*,\\s*(?:$|async\\b|function\\b|\\(|[\\w$]+\\s*=>|[\\w$.]+\\s*\\)))|\\b(?:it|test|describe)(?:\\.concurrent)?\\.skip\\.each\\b|\\bx(?:it|test|describe)\\s*\\(|\\b(?:it|test)\\.todo\\s*\\(",
           "rule": "unconditional-skip"
         },
         {
@@ -198,13 +198,13 @@
     "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "351bc3c823f16926a1f3f3f7b44ece7bf8d807d8d9c3eb16879e1b1df3ea6fe0",
+    "profile.json": "dfbf36b58320f5f87ef866c5bdc209916aad2ba19ceaf49925c67e424753b145",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
   "coverage_gaps": [
     "gecq:not-type-checked"
   ],
-  "digest": "b046ecf3c016458c82ac58bc1223e6b82a7745722fb18142e98d18ee344867f4",
+  "digest": "cdd09842614f0bf1c9cddbe8f41104eb7bc7948048ca8686f5860fdc897a20bc",
   "effective_sources": [
     {
       "argv": [
