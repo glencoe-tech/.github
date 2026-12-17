@@ -304,15 +304,30 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
 python3 -I quality-profiles/qp.py run       go path/to/repo --build-tags integration --build-tags e2e,linux
 ```
 
-**Census.** `census` prints the profiles a tree needs. A tree no profile applies to prints `[]` and exits 2:
-a census over nothing is not a pass. `census --unchecked` lists every file no profile's `applies` claims
-that is code, as `{"path", "kind"}`, and exits 1 when it lists any (0 when none, 2 when it could not
-check). Code is source in a language without a profile (Ruby, Rust, Java, C, PHP, SQL outside
-`migrations/`, HCL such as `*.tftest.hcl`, HTML and others; the list is `UNPROFILED_SUFFIXES` in qp.py), a
-Makefile or similar build file, and any file whose first line is `#!` (a script without a suffix, such as
-`bin/deploy`, would otherwise escape the shell profile). Data, documents, images, fonts, plain
-configuration and OpenTofu's generated `.terraform.lock.hcl` are not listed. Measured on the 40 estate
-repositories on 2026-12-17: 25 list something, 23 of them HTML (mostly one Vite `index.html`).
+**Census.** `census DIR` prints the profiles a tree needs. A tree no profile applies to prints `[]` and
+exits 2: a census over nothing is not a pass. `census --unchecked DIR` lists, as `{"path", "kind"}`, every
+file no profile's `applies` claims that is code, and every path Git lists that nothing can check (a
+submodule, a link out of the repository). It exits 1 when it lists any, 0 when none, and 2 when it could
+not check: a missing or empty directory, or not exactly one directory. Code is:
+
+- source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
+  notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
+  linted), templates that render code such as `.erb` and `.mako`, and others);
+- a build or start-up file whose content is code (`Makefile`, `BUILD.bazel`, `.envrc`, `.bashrc`, a hook
+  under `.husky/`);
+- a file whose first line, after any byte-order mark and blank lines, is `#!` (a script without a suffix,
+  such as `bin/deploy`);
+- a file a profile would claim but for the case of its suffix (`deploy.SH`), listed under that profile;
+- HTML only for the code in it: a non-empty inline `<script>` that is JavaScript (not loaded by `src`, not
+  JSON data) or an event-handler attribute. Markup alone is not code.
+
+Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
+`.tftpl`) are not listed. Limits: a suffix missing from the list is not seen; a profile claims a file
+by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
+skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
+`dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
+5, HTML with inline script 6, MDX 6, HCL 5, two `#!` scripts without a suffix). The two scripts are test
+stubs that must be named `aws`; the shell profile claims scripts by their `#!` line in its 1.0.0 release.
 
 **Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
 build, so it is reported as `go:file-not-linted` until it is linted. Each `--build-tags <set>` (tags
