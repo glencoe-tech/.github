@@ -353,7 +353,9 @@ Data, documents, images, fonts, plain configuration and templates that render co
 `page.html.j2` holding a script is listed. Every markup pattern stops at the next `<` or `>`, so reading a
 file costs linear time whatever it holds (a test runs 2 MB of unclosed tags). Limits: a text scan cannot see
 JavaScript built at run time, such as `setAttribute("onclick", …)`, and it errs towards listing (`one=`,
-a `javascript:` inside a `data-` attribute, a `<script src>` that also has a body); a suffix missing from the list is not seen; a profile claims a file
+a `javascript:` inside a `data-` attribute, a `<script src>` that also has a body), while a `<` or `>` in
+an attribute value before a handler hides that handler (`<li v-if="i < max" @click="pick(i)">`): the price of
+linear time; a suffix missing from the list is not seen; a profile claims a file
 by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
 skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
 `dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
