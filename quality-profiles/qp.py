@@ -135,7 +135,7 @@ _JAVASCRIPT_TYPES = {"", "module", "text/javascript", "application/javascript", 
                      "text/x-javascript", "text/jscript", "application/x-ecmascript", "text/x-ecmascript",
                      "text/livescript", "text/javascript1.0", "text/javascript1.5"}
 _MARKUP_CODE = re.compile(r"<[a-z][^<>]*[\s/\"'](?:on[a-z]+|x-on:[\w.:-]+|@[\w.:-]+|v-on:[\w.:-]+|hx-on(?:[:-][\w.:-]*)?)\s*=|"
-                          r"<[a-z][^<>]*[\s/\"'](?:href|src|action|formaction|xlink:href)\s*=\s*[\"']?\s*javascript:|"
+                          r"<[a-z][^<>]*[\s/\"'](?:href|src|action|formaction|xlink:href)\s*=\s*(?:[\"']\s*)?javascript:|"
                           r"<meta(?=[^<>]*http-equiv\s*=\s*[\"']?refresh)[^<>]*javascript:", re.IGNORECASE)
 
 

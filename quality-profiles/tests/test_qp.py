@@ -982,15 +982,21 @@ class Census(unittest.TestCase):
                                  "page.html.j2": "template (html with inline code)"})
 
     def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
-        """A file of unclosed tags made the first patterns quadratic: 100 KB took 56 s (independent review)."""
+        """Unclosed tags, and a run of one character after anything that opens a match, made earlier patterns
+        quadratic (100 KB of `<a ` took 56 s; `<a href=` and spaces passed 20 s at 80 KB; independent reviews).
+        Every opening is tried with every filler at 400 KB, where a quadratic pattern takes minutes."""
+        import itertools
         import time
-        for prefix, unit in (("", "<a "), ("", "<script "), ("", "<meta http-equiv=refresh "), ("", "<b onclick"),
-                             ("", "<a href=javascript"), ("<meta ", "http-equiv=refresh ")):
-            text = prefix + unit * (2_000_000 // len(unit))
+        openings = ["<a ", "<a href=", "<a href='", "<a href= '", "<b onclick", "<b onclick=", "<script", "<script ",
+                    "<script type=", "<script type='", "<script>", "<meta ", "<meta http-equiv=", "<meta http-equiv=refresh ",
+                    "<svg/", "<a x-on:", "<a @", "<a hx-on-", "<a v-on:"]
+        fillers = [" ", "\t", "\n", "a", "'", '"', "=", "/", ":", "-", "<a ", "javascript", "http-equiv=refresh "]
+        for opening, filler in itertools.product(openings, fillers):
+            text = opening + filler * (400_000 // len(filler))
             started = time.monotonic()
             qp._markup_has_code(text)
-            with self.subTest(unit=unit):
-                self.assertLess(time.monotonic() - started, 5.0)
+            with self.subTest(opening=opening, filler=filler):
+                self.assertLess(time.monotonic() - started, 2.0)
 
     def test_a_path_nothing_can_check_is_listed(self) -> None:
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
