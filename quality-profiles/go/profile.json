@@ -68,8 +68,10 @@
         "stdout",
         "--output.text.path",
         "/dev/null",
+        "--build-tags={build_tags}",
         "./..."
       ],
+      "across_tag_sets": "any",
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ]
@@ -79,7 +81,7 @@
       "tool": "go",
       "parser": "go-list",
       "rule": "file-not-linted",
-      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "message": "this file is not in any package the linter loads (a build constraint no --build-tags set satisfies, a nested module, a testdata or underscore directory); it is not checked",
       "files": [
         "*.go"
       ],
@@ -88,8 +90,10 @@
         1
       ],
       "exit_without_findings_ok": true,
+      "across_tag_sets": "every",
       "argv": [
         "list",
+        "-tags={build_tags}",
         "-e",
         "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
         "./..."

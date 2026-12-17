@@ -153,6 +153,11 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
         if arg == "{files}":
             out.extend(files)
             continue
+        if "{build_tags}" in arg:
+            # The one build-tag set this run uses; the default build (no set) drops the argument entirely.
+            if not profile.get("_tag_set"):
+                continue
+            arg = arg.replace("{build_tags}", profile["_tag_set"])
         if "{target_python}" in arg:
             if not profile.get("target_python"):
                 raise QualityError(f"{profile['name']}: the repository's own Python environment is needed, so that its "
@@ -160,6 +165,27 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
             arg = arg.replace("{target_python}", profile["target_python"])
         out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
     return out
+
+
+# A Go build tag is letters, digits, `_` and `.` (go/build/constraint); a set joins tags with commas.
+_TAG_SET = re.compile(r"[A-Za-z0-9_.]+(?:,[A-Za-z0-9_.]+)*")
+
+
+def build_tag_sets(values: Iterable[str] | None) -> tuple[str, ...]:
+    """The build-tag sets a Go repository is linted under besides its default build, each one run of the
+    linter. Anything that is not a list of tags is refused, so a value can never become another flag."""
+    sets: list[str] = []
+    for value in values or ():
+        if not isinstance(value, str) or not _TAG_SET.fullmatch(value):
+            raise QualityError(f"--build-tags {value!r}: expected tags joined by commas (letters, digits, _ and .)")
+        canonical = ",".join(sorted(set(value.split(","))))
+        if canonical not in sets:
+            sets.append(canonical)
+    return tuple(sets)
+
+
+def _takes_build_tags(profile: Mapping[str, Any]) -> bool:
+    return any("{build_tags}" in arg for check in profile["checks"] for arg in check.get("argv", []))
 
 
 # The self-test's environment: its fixtures import nothing outside the standard library.
@@ -292,6 +318,8 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     if check["parser"] == "python-nesting":
         return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
+    if profile.get("build_tags") and any("{build_tags}" in arg for arg in check.get("argv", [])):
+        return _across_tag_sets(profile, check, directory, files, env, report_root)
     if check["parser"] == "tsc-coverage":
         return _tsc_coverage(profile, check, directory, selected, env)
     if check.get("per_project"):
@@ -332,6 +360,37 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         item["rule"] = f"{check['tool']}:{item['rule']}"
         item["check"] = check["id"]
     return found
+
+
+def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                     env: Mapping[str, str] | None, report_root: Path | None) -> list[dict[str, Any]]:
+    """Run the check once under the default build and once under each build-tag set, so a file a build
+    constraint hides from the default build is still checked. The check says how the runs combine:
+    `any` keeps every finding any run reports (lint: a problem in tagged code is a problem), `every`
+    keeps a finding only when every run reports it (coverage: a file is unlinted only if no run loads it)."""
+    mode = check.get("across_tag_sets")
+    if mode not in ("any", "every"):
+        raise QualityError(f"{profile['name']}/{check['id']}: a check that builds with tags must say how its runs "
+                           "combine (across_tag_sets: any or every)")
+    runs: list[list[dict[str, Any]]] = []
+    for tag_set in (None, *profile["build_tags"]):
+        single = {**profile, "build_tags": (), "_tag_set": tag_set}
+        runs.append(run_check(single, check, directory, files, env, report_root))
+
+    def key(item: Mapping[str, Any]) -> str:
+        return json.dumps(item, sort_keys=True)
+
+    if mode == "every":
+        common = set.intersection(*({key(item) for item in run} for run in runs))
+        return [item for item in runs[0] if key(item) in common]
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for run in runs:
+        for item in run:
+            if key(item) not in seen:
+                seen.add(key(item))
+                out.append(item)
+    return out
 
 
 def _untyped_retry(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, found: list[dict[str, Any]],
@@ -705,8 +764,12 @@ PARSERS = {
 
 
 def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None,
-                target_python: str | object | None = None) -> list[dict[str, Any]]:
+                target_python: str | object | None = None, build_tags: Iterable[str] | None = None) -> list[dict[str, Any]]:
     profile = load_profile(name, root)
+    tag_sets = build_tag_sets(build_tags)
+    if tag_sets and not _takes_build_tags(profile):
+        raise QualityError(f"{name}: --build-tags is for a profile whose tools build with tags (go); {name} takes none")
+    profile["build_tags"] = tag_sets
     if target_python is None or not any("{target_python}" in arg for check in profile["checks"] for arg in check.get("argv", [])):
         # Without an environment, `_expand` refuses any check that needs one, once there are files to check.
         return _run_profile({**profile, "target_python": None}, name, directory, files)
@@ -1362,13 +1425,19 @@ def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -
     return {**inventory, "findings": [entry for entry in inventory.get("findings", []) if entry["fingerprint"] in present]}
 
 
-def collect(directory: Path, root: Path = ROOT, target_python: str | None = None) -> list[dict[str, Any]]:
+def collect(directory: Path, root: Path = ROOT, target_python: str | None = None,
+            build_tags: Iterable[str] | None = None) -> list[dict[str, Any]]:
     files, findings = listing(directory)
     names = census(files, root)
     if not names:
         raise QualityError(f"{directory}: no profile applies; nothing was checked")
+    tag_sets = build_tag_sets(build_tags)
+    taking = [name for name in names if _takes_build_tags(load_profile(name, root))]
+    if tag_sets and not taking:
+        # The tags were meant for code this tree does not have: a configuration that checks nothing it names.
+        raise QualityError(f"{directory}: --build-tags given, but no profile the tree needs builds with tags")
     for name in names:
-        findings.extend(run_profile(name, directory, root, files, target_python))
+        findings.extend(run_profile(name, directory, root, files, target_python, tag_sets if name in taking else None))
     return fingerprints(findings, directory)
 
 
@@ -1383,6 +1452,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--exceptions", type=Path)
     # The repository's own Python environment (outside the checkout), for the python profile's mypy.
     parser.add_argument("--target-python")
+    # A build-tag set (tags joined by commas) to lint Go code under as well as the default build; repeatable.
+    parser.add_argument("--build-tags", action="append", default=[])
     options = parser.parse_args(argv)
     try:
         return _dispatch(options)
@@ -1395,6 +1466,7 @@ def _dispatch(options: argparse.Namespace) -> int:
     args = options.args
     if options.target_python:
         target_environment(options.target_python)  # refused before anything runs, whatever the tree holds
+    build_tag_sets(options.build_tags)  # likewise
     if options.command == "qualify":
         record = qualify()
         text = json.dumps(record, indent=2)
@@ -1406,7 +1478,8 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(census(tree(Path(args[0])))))
         return 0
     if options.command == "run":
-        found = run_profile(args[0], Path(args[1]).resolve(), target_python=options.target_python)
+        found = run_profile(args[0], Path(args[1]).resolve(), target_python=options.target_python,
+                            build_tags=options.build_tags)
         print(json.dumps(found, indent=2))
         return int(bool(found))
     if options.command == "lock":
@@ -1435,7 +1508,7 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(verdict, indent=2))
         return int(not verdict["allowed"])
     directory = Path(args[0]).resolve()
-    current = collect(directory, target_python=options.target_python)
+    current = collect(directory, target_python=options.target_python, build_tags=options.build_tags)
     if options.command == "inventory":
         # A coverage gap a live, approved exception names stays out of the inventory (the exception, not the
         # inventory, lets it through). Every other gap is refused: it is never historical debt.

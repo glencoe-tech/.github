@@ -21,6 +21,7 @@ import sys
 import sysconfig
 import tempfile
 from types import SimpleNamespace
+from typing import Any, Mapping
 import unittest
 from unittest import mock
 
@@ -751,6 +752,81 @@ class TargetPython(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(qp.main(["run", "shell", directory, "--target-python", sys.executable]), 2)
         self.assertIn("not the interpreter of a virtual environment", err.getvalue())
+
+
+class BuildTags(unittest.TestCase):
+    """Go code behind a build constraint is linted under each build-tag set the repository names, besides
+    the default build. Each set is one run; lint findings from any run count, and a file is unlinted only
+    when no run loads it."""
+
+    def test_a_tag_set_is_only_tags_so_it_cannot_become_another_flag(self) -> None:
+        for bad in ("", "-toolexec=/bin/sh", "a b", "a,,b", ",a", "a,", "a=b", "integration;x", "é"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(qp.QualityError, "expected tags joined by commas"):
+                qp.build_tag_sets([bad])
+        self.assertEqual(qp.build_tag_sets(["integration", "b,a", "a,b", "go1.27,x_y"]), ("integration", "a,b", "go1.27,x_y"))
+        self.assertEqual(qp.build_tag_sets(None), ())
+
+    def test_without_tags_the_go_commands_are_unchanged(self) -> None:
+        profile = qp.load_profile("go")
+        for check in profile["checks"]:
+            if any("{build_tags}" in arg for arg in check.get("argv", [])):
+                argv = qp._expand(check["argv"], profile)
+                self.assertFalse(any(arg.startswith(("-tags", "--build-tags")) for arg in argv), argv)
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        self.assertIn("--build-tags=integration", qp._expand(lint["argv"], {**profile, "_tag_set": "integration"}))
+        listing = next(c for c in profile["checks"] if c["id"] == "coverage")
+        self.assertEqual(qp._expand(listing["argv"], {**profile, "_tag_set": "a,b"})[1], "-tags=a,b")
+
+    def test_a_profile_that_builds_without_tags_refuses_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "x.sh").write_text("#!/bin/sh\necho hi\n")
+            with self.assertRaisesRegex(qp.QualityError, "takes none"):
+                qp.run_profile("shell", Path(directory), build_tags=["integration"])
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "add", "-A"], check=True)
+            with self.assertRaisesRegex(qp.QualityError, "no profile the tree needs builds with tags"):
+                qp.collect(Path(directory), build_tags=["integration"])
+
+    def test_the_command_line_refuses_a_bad_tag_set_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err, \
+                mock.patch.object(qp, "run_profile") as run:
+            self.assertEqual(qp.main(["run", "go", directory, "--build-tags=-toolexec=/bin/sh"]), 2)
+        run.assert_not_called()
+        self.assertIn("expected tags joined by commas", err.getvalue())
+
+    def _runs(self, check_id: str, by_set: Mapping[Any, list[dict[str, Any]]]) -> tuple[list[dict[str, Any]], list[Any]]:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration", "e2e")}
+        check = next(c for c in profile["checks"] if c["id"] == check_id)
+        seen: list[Any] = []
+
+        def fake(profile, _check, _directory, _selected, _env):
+            seen.append(profile.get("_tag_set"))
+            return copy.deepcopy(by_set[profile.get("_tag_set")])
+
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", side_effect=fake), \
+                tempfile.TemporaryDirectory() as directory:
+            return qp.run_check(profile, check, Path(directory), ["a.go", "b.go", "c.go"]), seen
+
+    def test_lint_keeps_a_finding_any_run_reports_once(self) -> None:
+        a = qp._finding("errcheck", "a.go", 3, None, "unchecked")
+        b = qp._finding("errcheck", "b.go", 4, None, "unchecked")
+        c = qp._finding("errcheck", "c.go", 5, None, "unchecked")
+        found, seen = self._runs("lint", {None: [a], "integration": [a, b], "e2e": [c]})
+        self.assertEqual(seen, [None, "integration", "e2e"])
+        self.assertEqual([(f["path"], f["rule"]) for f in found],
+                         [("a.go", "golangci-lint:errcheck"), ("b.go", "golangci-lint:errcheck"), ("c.go", "golangci-lint:errcheck")])
+
+    def test_a_file_is_unlinted_only_when_no_run_loads_it(self) -> None:
+        gap = {path: qp._finding("file-not-linted", path, 1, None, "not linted") for path in ("b.go", "c.go")}
+        found, _ = self._runs("coverage", {None: [gap["b.go"], gap["c.go"]], "integration": [gap["c.go"]], "e2e": [gap["b.go"], gap["c.go"]]})
+        self.assertEqual([f["path"] for f in found], ["c.go"])
+
+    def test_a_check_that_builds_with_tags_must_say_how_its_runs_combine(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        check = {k: v for k, v in next(c for c in profile["checks"] if c["id"] == "lint").items() if k != "across_tag_sets"}
+        with mock.patch.object(qp, "tool_version"), tempfile.TemporaryDirectory() as directory, \
+                self.assertRaisesRegex(qp.QualityError, "across_tag_sets"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
 
 
 class LockClassification(unittest.TestCase):
@@ -1583,6 +1659,33 @@ class LiveProfiles(unittest.TestCase):
         for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
             found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
             self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+
+    def test_build_tagged_go_code_is_linted_under_its_tag_set(self) -> None:
+        """The build-constrained fixture's hidden.go (`//go:build never`) is a coverage finding under the
+        default build. With `--build-tags never` it is linted: its unchecked error is reported and the
+        coverage finding is gone. Two sets that exclude each other are each linted."""
+        fixture = ROOT / "go" / "fixtures" / "fail" / "build-constrained"
+        tagged = {(f["rule"], f["path"]) for f in qp.run_profile("go", fixture, ROOT, build_tags=["never"])}
+        self.assertEqual(tagged, {("golangci-lint:errcheck", "hidden.go")})
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(fixture / "go.mod", repo / "go.mod")
+            body = 'package main\n\nimport "os"\n\n// {name} removes a stale file.\nfunc {name}() {{\n\tos.Remove("stale.txt")\n}}\n'
+            (repo / "main.go").write_text('// Package main runs.\npackage main\n\nfunc main() {}\n')
+            (repo / "plain.go").write_text("//go:build !special\n\n" + body.format(name="Plain"))
+            (repo / "special.go").write_text("//go:build special\n\n" + body.format(name="Special"))
+            (repo / "both.go").write_text("//go:build special && extra\n\n" + body.format(name="Both"))
+            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+            self.assertEqual(default, {("golangci-lint:errcheck", "plain.go"), ("go:file-not-linted", "special.go"),
+                                       ("go:file-not-linted", "both.go")})
+            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            self.assertEqual(one, {("golangci-lint:errcheck", "plain.go"), ("golangci-lint:errcheck", "special.go"),
+                                   ("go:file-not-linted", "both.go")})
+            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])}
+            self.assertEqual(two, {("golangci-lint:errcheck", name) for name in ("plain.go", "special.go", "both.go")})
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
+            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue())}, two)
 
     def test_two_go_lint_runs_at_once_do_not_fail_each_other(self) -> None:
         """golangci-lint takes one lock per machine and exits when another run holds it. Two jobs on

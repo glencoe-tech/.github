@@ -5,8 +5,10 @@
   ],
   "checks": {
     "coverage": {
+      "across_tag_sets": "every",
       "argv": [
         "list",
+        "-tags={build_tags}",
         "-e",
         "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
         "./..."
@@ -15,7 +17,7 @@
       "files": [
         "*.go"
       ],
-      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "message": "this file is not in any package the linter loads (a build constraint no --build-tags set satisfies, a nested module, a testdata or underscore directory); it is not checked",
       "ok_exit": [
         0,
         1
@@ -39,6 +41,7 @@
       "tool": "gofmt"
     },
     "lint": {
+      "across_tag_sets": "any",
       "argv": [
         "run",
         "--allow-parallel-runners",
@@ -48,6 +51,7 @@
         "stdout",
         "--output.text.path",
         "/dev/null",
+        "--build-tags={build_tags}",
         "./..."
       ],
       "fresh_cache_env": [
@@ -117,12 +121,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "a4031c814386b70dcae175f48be101f1b6088dd5c3b0786c8337fbd9ebda6104"
+    "profile.json": "db9bffa0933d63b277b7afdff590b6a9f6063d673fb48c186a23302292c0fd3e"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "269a8a07dc5ca567ecfadb304349be5821529f946b4620a8eaf92862f0426b8d",
+  "digest": "a11a9e7ad1eb41d2c21887c77bb4044a9f9d338d816eefa798877dbe84194df7",
   "effective_sources": [
     {
       "argv": [

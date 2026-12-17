@@ -153,8 +153,8 @@ toolchain/               the pinned image every tool is qualified in
   under its target (they are checked under their own names). A link whose target is missing or
   outside the repository, a submodule, a nested repository and a special file are each reported as
   `gecq:path-not-checked`; the rest of the tree is still checked. A regular file that cannot be read
-  is an error. A Go file outside every package the linter loads (a build constraint, a
-  nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
+  is an error. A Go file outside every package the linter loads (a build constraint no
+  `--build-tags` set satisfies, a nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
   including against `"noCheck": true`.
 - **A switch-off directive is a finding.** `# noqa`, `# type: ignore`, `# mypy:` comments,
   `# fmt: off`, `eslint-disable`, `@ts-ignore`, `prettier-ignore`, `//nolint`, `# shellcheck disable`,
@@ -297,7 +297,19 @@ python3 -I quality-profiles/qp.py lock      python --check            # is the c
 python3 -I quality-profiles/qp.py classify  old.lock.json new.lock.json
 python3 -I quality-profiles/qp.py inventory path/to/repo -o inventory.json
 python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.json [--exceptions exceptions.json] [--write]
+python3 -I quality-profiles/qp.py run       go path/to/repo --build-tags integration --build-tags e2e,linux
 ```
+
+**Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
+build, so it is reported as `go:file-not-linted` until it is linted. Each `--build-tags <set>` (tags
+joined by commas; repeatable; `run`, `inventory`, `ratchet`) adds one run of the linter and of
+`go list` under that set, besides the default build, which always runs. A lint finding from any run is
+reported once. A file is reported as not linted only when no run loads it, so two sets that exclude
+each other (`//go:build special` and `//go:build !special`) are both checked. A set is only letters,
+digits, `_` and `.` joined by commas; anything else is refused before a tool runs, so a value cannot
+become another flag. `--build-tags` with no profile that builds with tags (no Go in the tree) is an
+error. The caller takes the sets from the default branch, so a pull request cannot change which code
+its own check sees.
 
 ## Known limits
 
