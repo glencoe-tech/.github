@@ -292,6 +292,7 @@ required policy workflow that will call these profiles is GECI-001's.
 
 ```sh
 python3 -I quality-profiles/qp.py census    path/to/repo              # which profiles the tree needs
+python3 -I quality-profiles/qp.py census    --unchecked path/to/repo  # code no profile checks; exit 1 if any
 python3 -I quality-profiles/qp.py run       python path/to/repo       # findings as JSON; exit 1 if any, 2 on error
 python3 -I quality-profiles/qp.py lock      python --check            # is the committed lock current?
 python3 -I quality-profiles/qp.py classify  old.lock.json new.lock.json
@@ -299,6 +300,16 @@ python3 -I quality-profiles/qp.py inventory path/to/repo -o inventory.json
 python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.json [--exceptions exceptions.json] [--write]
 python3 -I quality-profiles/qp.py run       go path/to/repo --build-tags integration --build-tags e2e,linux
 ```
+
+**Census.** `census` prints the profiles a tree needs. A tree no profile applies to prints `[]` and exits 2:
+a census over nothing is not a pass. `census --unchecked` lists every file no profile's `applies` claims
+that is code, as `{"path", "kind"}`, and exits 1 when it lists any (0 when none, 2 when it could not
+check). Code is source in a language without a profile (Ruby, Rust, Java, C, PHP, SQL outside
+`migrations/`, HCL such as `*.tftest.hcl`, HTML and others; the list is `UNPROFILED_SUFFIXES` in qp.py), a
+Makefile or similar build file, and any file whose first line is `#!` (a script without a suffix, such as
+`bin/deploy`, would otherwise escape the shell profile). Data, documents, images, fonts, plain
+configuration and OpenTofu's generated `.terraform.lock.hcl` are not listed. Measured on the 40 estate
+repositories on 2026-12-17: 25 list something, 23 of them HTML (mostly one Vite `index.html`).
 
 **Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
 build, so it is reported as `go:file-not-linted` until it is linted. Each `--build-tags <set>` (tags

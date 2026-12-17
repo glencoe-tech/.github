@@ -853,6 +853,56 @@ class BuildTags(unittest.TestCase):
             qp.run_check(profile, check, Path(directory), ["a.go"])
 
 
+class Census(unittest.TestCase):
+    """The profiles a tree needs, and the code no profile checks: both fail visibly instead of passing."""
+
+    @staticmethod
+    def _repo(directory: str, files: Mapping[str, str]) -> Path:
+        repo = Path(directory)
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        return repo
+
+    def test_code_no_profile_checks_is_listed_with_its_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "app.rb": "puts 1\n", "Makefile": "all:\n\ttrue\n", "tests/check.sql": "select 1;\n",
+                "bin/deploy": "#!/usr/bin/env bash\necho hi\n", "bin/tool": "#!/usr/bin/env -S python3 -u\nprint(1)\n",
+                "bin/raw": "#!/bin/sh\necho\n", "notes.txt": "#!/bin/sh in prose\n", "infra/main.tftest.hcl": "run \"x\" {}\n",
+                # Claimed by a profile, or not code: never listed.
+                "migrations/001.sql": "select 1;\n", "x.sh": "#!/bin/sh\necho\n", "README.md": "# x\n", "logo.png": "\x89PNG\n",
+                "infra/.terraform.lock.hcl": "provider \"x\" {}\n", "data.toml": "a = 1\n", "main.py": "X = 1\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"app.rb": "ruby", "Makefile": "make", "tests/check.sql": "sql", "bin/deploy": "script (bash)",
+                                 "bin/tool": "script (python3)", "bin/raw": "script (sh)", "notes.txt": "script (sh)",
+                                 "infra/main.tftest.hcl": "hcl"})
+
+    def test_the_command_line_fails_on_unchecked_code_and_passes_without(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "bin/run": "#!/bin/bash\necho\n"})
+            self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1)
+        self.assertEqual(json.loads(out.getvalue()), [{"path": "bin/run", "kind": "script (bash)"}])
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "b.sh": "#!/bin/sh\necho\n"})
+            self.assertEqual(qp.main(["census", str(repo), "--unchecked"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), [])
+
+    def test_a_census_that_finds_nothing_to_check_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            repo = self._repo(directory, {"README.md": "# x\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 2)
+        self.assertEqual(json.loads(out.getvalue()), [])
+        self.assertIn("no profile applies", err.getvalue())
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 0)
+        self.assertEqual(json.loads(out.getvalue()), ["python"])
+
+
 class LockClassification(unittest.TestCase):
     BASE = {
         "version": "1.2.0",
