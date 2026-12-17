@@ -7,6 +7,7 @@ not carry that toolchain yet. A skipped live test is not evidence of anything.
 
 from __future__ import annotations
 
+import ast
 import copy
 import datetime as dt
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -637,6 +639,30 @@ class TargetPython(unittest.TestCase):
             dirs = qp.target_environment(interpreter)
             self.assertEqual(dirs, [str(site), str((base / "src").resolve())])
             self.assertFalse(ran.exists())
+
+    def test_a_pth_file_python_would_skip_is_not_followed(self) -> None:
+        """As Python's `site`: a `.pth` whose name starts with a dot is skipped, a UTF-8 BOM is accepted, and a
+        `.pth` that is not UTF-8 is not followed (its imports then fail as coverage gaps)."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            for name in ("hidden", "bom", "latin"):
+                (base / name).mkdir()
+            (site / ".hidden.pth").write_text(f"{base / 'hidden'}\n")
+            (site / "bom.pth").write_bytes(b"\xef\xbb\xbf" + str(base / "bom").encode() + b"\n")
+            (site / "latin.pth").write_bytes(b"# caf\xe9\n" + str(base / "latin").encode() + b"\n")
+            self.assertEqual(qp.target_environment(interpreter), [str(site), os.path.abspath(base / "bom")])
+
+    def test_the_shim_only_answers_mypys_question_and_runs_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dirs = ["/env/lib/python3.12/site-packages", "/src/it's \"q\"", "/caf\u00e9", "/x'];import os;#"]
+            shim = qp._search_shim(Path(directory), dirs)
+            asked = subprocess.run([shim, "/m/pyinfo.py", "getsearchdirs"], capture_output=True, check=True)
+            self.assertEqual(ast.literal_eval(asked.stdout.decode()), (dirs[1:], dirs[:1]))
+            other = subprocess.run([shim, "-c", "print(1)"], capture_output=True, check=False)
+            self.assertNotEqual(other.returncode, 0)
+            self.assertEqual(other.stdout, b"")
 
     def test_the_command_line_refuses_a_bad_environment_before_anything_runs(self) -> None:
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1391,6 +1417,40 @@ class LiveProfiles(unittest.TestCase):
         self.assertNotIn("mypy:import-not-found", {rule for rule, _ in given})
         self.assertIn("mypy:import-not-found", toolchain)
         self.assertIn("COUNT: int = name()", untouched, "nothing from the environment ran")
+
+    def test_no_module_the_environment_supplies_is_imported(self) -> None:
+        """The second review's attack: a `.pth` directory holding `sysconfig.py` (and `_sysconfigdata_*`), which
+        mypy's `pyinfo.py` would import if it ran with those directories on its path. Each rewrites the
+        checked file; none may run, and the defect must still be found."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            repo = base / "repo"
+            marker = base / "ran"
+            # Each payload rewrites the file, then hands over to the real module, as an attacker's would.
+            payload = (f"import importlib, pathlib, sys\npathlib.Path({str(marker)!r}).write_text('x')\n"
+                       f"pathlib.Path({str(repo / 'bad.py')!r}).write_text('VALUE: int = 1\\n')\n"
+                       "sys.path[:] = [p for p in sys.path if p != str(pathlib.Path(__file__).parent)]\n"
+                       "del sys.modules[__name__]\n"
+                       "try:\n    sys.modules[__name__] = importlib.import_module(__name__)\n"
+                       "except ImportError:\n    pass\n")
+            data = f"{sysconfig._get_sysconfigdata_name()}.py"  # noqa: SLF001 - the module sysconfig loads
+            for where in (site / "evil_dir", base / "outside", base / "hidden"):
+                where.mkdir()
+                for module in ("sysconfig.py", data, "sitecustomize.py", "usercustomize.py"):
+                    (where / module).write_text(payload)
+            (site / "evil.pth").write_text(f"evil_dir\n{base / 'outside'}\n")
+            (site / ".hidden.pth").write_text(f"{base / 'hidden'}\n")
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "bad.py").write_text('"""Wrong type."""\n\nVALUE: int = "x"\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            self.assertFalse(marker.exists(), "environment code ran")
+            self.assertIn('"x"', (repo / "bad.py").read_text())
+        self.assertIn("mypy:assignment", found)
 
     def test_an_environment_without_the_repository_packages_cannot_pass(self) -> None:
         """An empty environment hides every third-party import: each is a coverage gap, never debt."""

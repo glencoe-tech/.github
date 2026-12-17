@@ -53,8 +53,12 @@ environment, 117 real errors and no import failure with it.
 - **qp never runs that interpreter.** Starting it would run its dependencies' code: a `.pth` file's
   `import` line runs at every start, and could rewrite the files being checked (an independent review
   showed a defect turned into a PASS that way). qp reads the environment instead: its `site-packages`,
-  and of each `.pth` file only the lines that name a directory. mypy's `--python-executable` gets a shim
-  that runs the toolchain's own Python (`-I -S`) and reports exactly those directories.
+  and of each `.pth` file only the lines that name a directory, skipping the `.pth` files Python's `site`
+  skips (a name starting with a dot, a hidden file) and any that are not UTF-8. mypy's
+  `--python-executable` gets a shim: the toolchain's own Python (`-I -S`), which prints that list as
+  mypy's answer and runs nothing else. It never puts an environment directory on its own path: a second
+  review showed that running mypy's `pyinfo.py` with those directories first imports `sysconfig` from
+  them, which is environment code.
 - An import mypy cannot resolve (`mypy:import-not-found`) is a coverage gap: a missing or incomplete
   environment cannot pass by being inventoried, and an optional import a repository really lacks needs a
   dated exception.
