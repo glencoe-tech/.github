@@ -979,9 +979,11 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
             unchecked = listed(subprocess.CompletedProcess([], 0, result.stdout), "qp census --unchecked")
             if unchecked and all(isinstance(u, dict) and "path" in u for u in unchecked):
                 shown = ", ".join(f"{u['path']} ({u.get('kind', '?')})" for u in unchecked[:5])
-                return [f"{len(unchecked)} source file(s) no profile checks: {shown}{' …' if len(unchecked) > 5 else ''}"]
-            raise Unverifiable("qp census --unchecked exited 1 without listing the files")
-        if listed(result, "qp census --unchecked"):
+                # Refused, but the profiles still run, so one run shows everything to fix.
+                out.append(f"{len(unchecked)} source file(s) no profile checks: {shown}{' …' if len(unchecked) > 5 else ''}")
+            else:
+                raise Unverifiable("qp census --unchecked exited 1 without listing the files")
+        elif listed(result, "qp census --unchecked"):
             raise Unverifiable("qp census --unchecked listed files but exited 0")
         print(f"profiles: {', '.join(census)} ({spec['mode']})")
 
@@ -993,13 +995,13 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
         for command in spec["setup"]:
             argv = [a.replace("{python_env}", VENV) for a in command]
             if tools.run(argv, network=True, capture=False).returncode:
-                return [f"profiles setup failed: {' '.join(command)}"]
+                return out + [f"profiles setup failed: {' '.join(command)}"]
         if git(source, "status", "--porcelain", "--untracked-files=no"):
-            return ["profiles setup changed tracked files; it may only install dependencies"]
+            return out + ["profiles setup changed tracked files; it may only install dependencies"]
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
         if spec["mode"] == NO_REGRESSIONS:
-            return regressions(tools, source, base, spec, target)
+            return out + regressions(tools, source, base, spec, target)
         for name in census:
             version, mandatory = maturity(policy_root, name)
             tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]] if name == "go" else []
@@ -1010,6 +1012,7 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
                 continue
             if result.returncode == 1:
                 findings = listed(subprocess.CompletedProcess([], 0, result.stdout), f"qp run {name}")
+                print(f"{label}: every finding\n{show(findings, len(findings))}")
                 message = f"{label}: {len(findings)} finding(s)\n{show(findings)}"
             else:
                 message = f"{label}: could not check (exit {result.returncode})"

@@ -130,7 +130,9 @@ class Profiles(Repository):
 
     def test_unchecked_source_refuses(self):
         self.behave(census=["python"], unchecked=[1, [{"path": "lib/x.rb", "kind": "ruby"}, {"path": "y.rs", "kind": "rust"}]], run={})
-        self.refuses(self.run_profiles(), "2 source file(s) no profile checks", "lib/x.rb (ruby)")
+        self.behave(census=["python"], unchecked=[1, [{"path": "lib/x.rb", "kind": "ruby"}, {"path": "y.rs", "kind": "rust"}]],
+                    run={"python": [1, [{"path": "code.py", "line": 1, "rule": "E1"}]]})
+        self.refuses(self.run_profiles(), "2 source file(s) no profile checks", "lib/x.rb (ruby)", "python 3.0.0 MANDATORY: 1 finding(s)")
         for broken in ([1, []], [1, ["x.rb"]], [0, [{"path": "x.rb"}]]):
             with self.subTest(broken=broken):
                 self.behave(census=["python"], unchecked=broken, run={})
