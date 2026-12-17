@@ -1189,7 +1189,7 @@ class SelfTestRefusals(unittest.TestCase):
         profile = qp.load_profile("shell", ROOT)
         material = {item["fixture"]: item["rule"] for item in profile["material_rules"]}
 
-        def run(_name: str, fixture: Path, _root: Path = ROOT, files: object = None) -> list[dict]:
+        def run(_name: str, fixture: Path, _root: Path = ROOT, files: object = None, target_python: object = None) -> list[dict]:
             return findings(fixture, material)
 
         lock = qp.read_lock(profile)
@@ -1239,7 +1239,7 @@ class SelfTestRefusals(unittest.TestCase):
     def test_a_lock_that_differs_from_what_the_tools_report_is_a_failure(self) -> None:
         profile = qp.load_profile("shell", ROOT)
         with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "effective", return_value={"digest": "other"}), \
-                mock.patch.object(qp, "run_profile", side_effect=lambda _n, fixture, _r=ROOT, files=None: self.honest(
+                mock.patch.object(qp, "run_profile", side_effect=lambda _n, fixture, _r=ROOT, files=None, **_kwargs: self.honest(
                     fixture, {item["fixture"]: item["rule"] for item in profile["material_rules"]})):
             self.assertTrue(any("does not match what the tools report" in failure for failure in qp.selftest("shell", ROOT)))
 
