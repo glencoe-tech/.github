@@ -305,7 +305,9 @@ build, so it is reported as `go:file-not-linted` until it is linted. Each `--bui
 joined by commas; repeatable; `run`, `inventory`, `ratchet`) adds one run of the linter and of
 `go list` under that set, besides the default build, which always runs. A lint finding from any run is
 reported once. A file is reported as not linted only when no run loads it, so two sets that exclude
-each other (`//go:build special` and `//go:build !special`) are both checked. A set is only letters,
+each other (`//go:build special` and `//go:build !special`) are both checked. `unused` judges the whole
+build, so its finding stands only when every run that loads the file reports it: a helper that only
+tagged code calls is used, not dead. A set is only letters,
 digits, `_` and `.` joined by commas; anything else is refused before a tool runs, so a value cannot
 become another flag. `--build-tags` with no profile that builds with tags (no Go in the tree) is an
 error. The caller takes the sets from the default branch, so a pull request cannot change which code
