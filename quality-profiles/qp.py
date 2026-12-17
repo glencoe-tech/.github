@@ -127,7 +127,9 @@ NOT_CODE_NAMES = {".terraform.lock.hcl"}
 # them is listed: an inline script that a browser runs as JavaScript (no `src`, a JavaScript type or none,
 # a body that is not empty), an event-handler attribute (`onclick=`, Alpine `x-on:`/`@click`, htmx
 # `hx-on`), or a `javascript:` URL. A false positive errs towards listing.
-# Every pattern stops at the next "<" or ">": a file of unclosed tags costs linear time, never quadratic.
+# Linear time whatever a file holds: attributes are read only up to the next "<" or ">", a script body only up
+# to "</script>" or the end, and no two quantifiers can match the same characters in a row (`\s*=\s*(?:["']\s*)?`,
+# never `\s*["']?\s*`). The census tests time every way a match can start against every filler.
 _SCRIPT = re.compile(r"<script\b([^<>]*?)(/?)>(.*?)(?:</script\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _SCRIPT_TYPE = re.compile(r"(?:^|\s)type\s*=\s*[\"']?([^\"'\s>]*)", re.IGNORECASE)
 _JAVASCRIPT_TYPES = {"", "module", "text/javascript", "application/javascript", "text/ecmascript",
