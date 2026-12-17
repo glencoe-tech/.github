@@ -922,6 +922,52 @@ class Census(unittest.TestCase):
                                  "bin/tool": "script (python3)", "bin/raw": "script (sh)", "notes.txt": "script (sh)",
                                  "infra/main.tftest.hcl": "hcl"})
 
+    def test_code_hidden_by_case_a_byte_order_mark_a_dotfile_or_a_hook_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "deploy.SH": "echo\n", "x.Py": "X = 1\n", "bom": "\ufeff#!/bin/sh\necho\n", "blank": "\n\n  #!/bin/bash\necho\n",
+                ".envrc": "export A=1\n", ".husky/pre-commit": "npm test\n", "docs/page.mdx": "# x\n", "q.jq": ".a\n",
+                "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"deploy.SH": "shell (suffix in another case)", "x.Py": "python (suffix in another case)",
+                                 "bom": "script (sh)", "blank": "script (bash)", ".envrc": "shell",
+                                 ".husky/pre-commit": "shell", "docs/page.mdx": "mdx", "q.jq": "jq"})
+
+    def test_html_is_listed_only_for_the_code_in_it(self) -> None:
+        pages = {
+            "vite.html": '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
+            "email.html": "<p>Your code is {{ .Token }}</p>\n",
+            "seo.html": '<script type="application/ld+json">{"@type": "Organization"}</script>\n',
+            "empty.html": "<script></script>\n",
+            "inline.html": "<script>\n  document.documentElement.classList.add('js');\n</script>\n",
+            "handler.HTML": '<button onclick="go()">Go</button>\n',
+            "loader.html": '<script src="https://cdn.example/sdk.js" async></script>\n<script>\n  init();\n</script>\n'}
+        with tempfile.TemporaryDirectory() as directory:
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, pages))}
+        self.assertEqual(found, {name: "html (inline script)" for name in ("inline.html", "handler.HTML", "loader.html")})
+
+    def test_a_path_nothing_can_check_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            (Path(outside) / "x.rb").write_text("puts 1\n")
+            (repo / "vendored").symlink_to(Path(outside) / "x.rb")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = qp.unchecked_code(repo)
+        self.assertEqual([item["path"] for item in found], ["vendored"])
+        self.assertTrue(found[0]["kind"].startswith("not checked ("), found)
+
+    def test_a_census_of_nothing_or_of_the_wrong_arguments_cannot_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            empty = Path(directory) / "empty"
+            empty.mkdir()
+            subprocess.run(["git", "init", "-q", str(empty)], check=True)
+            for argv in (["census", "--unchecked", str(Path(directory) / "missing")], ["census", "--unchecked", str(empty)],
+                         ["census", "--unchecked"], ["census"], ["census", directory, directory, "--unchecked"]):
+                with self.subTest(argv=argv):
+                    self.assertEqual(qp.main(argv), 2)
+        self.assertIn("census takes one directory", err.getvalue())
+
     def test_the_command_line_fails_on_unchecked_code_and_passes_without(self) -> None:
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
             repo = self._repo(directory, {"a.py": "X = 1\n", "bin/run": "#!/bin/bash\necho\n"})
@@ -1847,17 +1893,20 @@ class LiveProfiles(unittest.TestCase):
             (repo / "plain.go").write_text("//go:build !special\n\n" + body.format(name="Plain"))
             (repo / "special.go").write_text("//go:build special\n\n" + body.format(name="Special"))
             (repo / "both.go").write_text("//go:build special && extra\n\n" + body.format(name="Both"))
-            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+            # gosec also reports the unchecked call; the two rules this test is about are compared.
+            about = ("golangci-lint:errcheck", "go:file-not-linted")
+            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT) if f["rule"] in about}
             self.assertEqual(default, {("golangci-lint:errcheck", "plain.go"), ("go:file-not-linted", "special.go"),
                                        ("go:file-not-linted", "both.go")})
-            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"]) if f["rule"] in about}
             self.assertEqual(one, {("golangci-lint:errcheck", "plain.go"), ("golangci-lint:errcheck", "special.go"),
                                    ("go:file-not-linted", "both.go")})
-            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])}
+            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])
+                   if f["rule"] in about}
             self.assertEqual(two, {("golangci-lint:errcheck", name) for name in ("plain.go", "special.go", "both.go")})
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
-            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue())}, two)
+            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue()) if f["rule"] in about}, two)
 
     def test_a_helper_only_tagged_code_calls_is_not_unused(self) -> None:
         """unused judges the whole build. A helper only `//go:build special` code calls is unused in the
