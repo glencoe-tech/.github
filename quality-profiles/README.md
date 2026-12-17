@@ -326,7 +326,7 @@ Data, documents, images, fonts, plain configuration and templates that render co
 by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
 skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
 `dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
-5, HTML with inline script 6, MDX 6, HCL 5, two `#!` scripts without a suffix). The two scripts are test
+5, HTML with inline script 6, MDX 6, HCL 6, Mako 2, jq 1, two `#!` scripts without a suffix). The two scripts are test
 stubs that must be named `aws`; the shell profile claims scripts by their `#!` line in its 1.0.0 release.
 
 **Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
