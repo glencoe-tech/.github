@@ -286,6 +286,48 @@ class Tree(unittest.TestCase):
         self.assertEqual(len(prints[1] - prints[0]), 1, "the new directive must be a new finding")
         self.assertEqual(len(prints[0]), 1, "one directive, one finding")
 
+    @staticmethod
+    def _prints(profile: str, name: str, source: str) -> set[str]:
+        check = next(c for c in qp.load_profile(profile, ROOT)["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / name).write_bytes(source.encode("utf-8"))
+            return {f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), [name]), Path(directory))}
+
+    def test_a_directive_inside_a_greedy_match_is_a_new_finding(self) -> None:
+        """The sixth review's cases: with no newline between them, Go's reading sees two lines as one, and a
+        pattern with a greedy prefix (`#.*noqa`) matches from the first directive to the last. Reported at its
+        start line alone, the new directive merged into the old one. Reported over every line its match
+        touches, it changes the text the finding covers."""
+        for profile, name, before, after in (
+                ("python", "n.py", "import os  # noqa: F401\n", "import os  # noqa: F401\rimport sys  #\fnoqa: F401\n"),
+                ("python", "n.py", "a = 1  # pragma: no cover\n", "a = 1  # pragma: no cover\rb = 2  # pragma:\fno cover\n"),
+                ("python", "n.py", "import os  # noqa: F401\n", "import sys  #\fnoqa: F401\rimport os  # noqa: F401\n"),
+                ("go", "p.go", "package p\n\n//nolint:errcheck\nfunc f() {}\n",
+                 "package p\n\n//nolint:errcheck\r// \v//nolint:all\nfunc f() {}\n")):
+            with self.subTest(after=after):
+                old, now = self._prints(profile, name, before), self._prints(profile, name, after)
+                self.assertTrue(old, "the control finds nothing; the case tests nothing")
+                self.assertTrue(now - old, "the new directive must be a new finding")
+
+    def test_no_inserted_directive_merges_into_another(self) -> None:
+        """Seeded random files of directives, code and every line end either reading knows; a directive set
+        off by line ends is inserted anywhere. Every insertion must add a fingerprint (e405b1f missed 45 of
+        6,000 of this generator's pairs)."""
+        import random
+        separators = ["\n", "\r", "\r\n", "\f", "\v", "\x85", "\u2028", " ", "\t"]
+        cases = {"python": (["import os", "x = 1", "# noqa: F401", "y = 2  # pragma: no cover", "# type: ignore", "def f():"],
+                            ["#\fnoqa: F401", "# noqa: E402", "# pragma:\fno cover", "# type:\fignore", "# noqa"], "p.py"),
+                 "go": (["package p", "func f() {}", "//nolint:errcheck", "// x", "//gocyclo:ignore", "var a = 1"],
+                        ["//nolint:all", "//gocyclo:\fignore", "// /nolint", "//revive:disable", "#nosec"], "p.go")}
+        rng = random.Random(20261217)
+        for profile, (pool, directives, name) in cases.items():
+            for _ in range(300):
+                before = "".join(rng.choice(pool) + rng.choice(separators) for _ in range(rng.randint(1, 6)))
+                where = rng.randint(0, len(before))
+                inserted = rng.choice(["\n", "\r", "\r\n"]) + rng.choice(directives) + rng.choice(["\n", "\r", "\r\n"])
+                after = before[:where] + inserted + before[where:]
+                self.assertTrue(self._prints(profile, name, after) - self._prints(profile, name, before), repr(after))
+
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
                                                  {"rule": "r", "pattern": "tflint-ignore", "message": "m"}]}
