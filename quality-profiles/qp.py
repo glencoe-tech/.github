@@ -713,7 +713,8 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "always_on_tools": sorted(profile.get("always_on_tools", [])),
         "effective_sources": profile["effective"],
         "not_analysed": sorted(profile.get("not_analysed", []), key=_entry_key),
-        "coverage_gaps": sorted(profile.get("coverage_gaps", []), key=_entry_key),
+        # Only where declared, so a profile without coverage gaps keeps the lock it had.
+        **({"coverage_gaps": sorted(profile["coverage_gaps"], key=_entry_key)} if profile.get("coverage_gaps") else {}),
     }
     lock["digest"] = digest(lock)
     return lock
