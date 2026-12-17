@@ -1743,17 +1743,20 @@ class LiveProfiles(unittest.TestCase):
             (repo / "plain.go").write_text("//go:build !special\n\n" + body.format(name="Plain"))
             (repo / "special.go").write_text("//go:build special\n\n" + body.format(name="Special"))
             (repo / "both.go").write_text("//go:build special && extra\n\n" + body.format(name="Both"))
-            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+            # gosec also reports the unchecked call; the two rules this test is about are compared.
+            about = ("golangci-lint:errcheck", "go:file-not-linted")
+            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT) if f["rule"] in about}
             self.assertEqual(default, {("golangci-lint:errcheck", "plain.go"), ("go:file-not-linted", "special.go"),
                                        ("go:file-not-linted", "both.go")})
-            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"]) if f["rule"] in about}
             self.assertEqual(one, {("golangci-lint:errcheck", "plain.go"), ("golangci-lint:errcheck", "special.go"),
                                    ("go:file-not-linted", "both.go")})
-            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])}
+            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])
+                   if f["rule"] in about}
             self.assertEqual(two, {("golangci-lint:errcheck", name) for name in ("plain.go", "special.go", "both.go")})
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
-            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue())}, two)
+            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue()) if f["rule"] in about}, two)
 
     def test_a_helper_only_tagged_code_calls_is_not_unused(self) -> None:
         """unused judges the whole build. A helper only `//go:build special` code calls is unused in the
