@@ -310,9 +310,9 @@ class Tree(unittest.TestCase):
                 self.assertTrue(now - old, "the new directive must be a new finding")
 
     def test_no_inserted_directive_merges_into_another(self) -> None:
-        """Seeded random files of directives, code and every line end either reading knows; a directive set
-        off by line ends is inserted anywhere. Every insertion must add a fingerprint (e405b1f missed 45 of
-        6,000 of this generator's pairs)."""
+        """Seeded random files of directives, code and most line ends either reading knows (not U+2029 or
+        \\x1c-\\x1e); a directive set off by line ends is inserted anywhere. Every insertion must add a
+        fingerprint (e405b1f missed about 1 in 130 of this generator's pairs)."""
         import random
         separators = ["\n", "\r", "\r\n", "\f", "\v", "\x85", "\u2028", " ", "\t"]
         cases = {"python": (["import os", "x = 1", "# noqa: F401", "y = 2  # pragma: no cover", "# type: ignore", "def f():"],
@@ -863,6 +863,13 @@ class BuildTags(unittest.TestCase):
         self.assertEqual(seen, [None, "integration", "e2e"])
         self.assertEqual([(f["path"], f["rule"]) for f in found],
                          [("a.go", "golangci-lint:errcheck"), ("b.go", "golangci-lint:errcheck"), ("c.go", "golangci-lint:errcheck")])
+
+    def test_identical_findings_on_one_line_stay_as_many_as_one_run_reports(self) -> None:
+        """`os.Remove("a"); os.Remove("b")`: errcheck reports the line twice with the same text. Turning tags on
+        must keep both, or the second fingerprint would read as resolved."""
+        twice = [qp._finding("errcheck", "a.go", 3, None, "unchecked"), qp._finding("errcheck", "a.go", 3, None, "unchecked")]
+        found, _ = self._runs("lint", {None: copy.deepcopy(twice), "integration": copy.deepcopy(twice), "e2e": twice[:1]})
+        self.assertEqual(len(found), 2)
 
     def test_code_used_only_by_a_named_build_is_not_unused(self) -> None:
         """`unused` judges the whole build: a helper in a.go that only the integration build calls is unused

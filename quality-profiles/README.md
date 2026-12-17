@@ -313,8 +313,12 @@ build, so its finding stands only when every run that loads the file reports it:
 tagged code calls is used, not dead. A set is only letters,
 digits, `_` and `.` joined by commas; anything else is refused before a tool runs, so a value cannot
 become another flag. `--build-tags` with no profile that builds with tags (no Go in the tree) is an
-error. The caller takes the sets from the default branch, so a pull request cannot change which code
-its own check sees.
+error. A caller must take the sets from the default branch, so that a pull request cannot change which
+code its own check sees (dropping a set only turns its files into coverage gaps, which fail). Identical
+findings on one line are kept as many times as one run reports them. A set that breaks the build is
+reported as `golangci-lint:typecheck` (not analysed, so it fails), and while it stands the linter's other
+findings in that package, `unused` among them, are not seen. A file for another platform
+(`x_windows.go`) is a platform, not a tag: tags do not cover it (see Known limits).
 
 ## Known limits
 
