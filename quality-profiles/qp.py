@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import configparser
 import datetime as dt
 from fnmatch import fnmatch, fnmatchcase
@@ -595,6 +596,10 @@ def _regex_lines(done, check):
     return out
 
 
+# Where `str.splitlines` ends a line.
+_LINE_BREAK = re.compile("\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
 def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
     """Directives that silence a tool are findings themselves: nothing is suppressed to get green."""
     rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in check["rules"] if rule.get("pattern")]
@@ -609,20 +614,30 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
             # A file the profile's tools cannot check at all is reported once, whatever it contains.
             if item.get("every_file") and any(fnmatch(path, pattern) for pattern in item["every_file"]):
                 out.append({**_finding(item["rule"], path, 1, None, item["message"]), "rule": f"gecq:{item['rule']}", "check": check["id"]})
-        # Each file is read two ways and every match of either is reported. Python, JavaScript and YAML end a
-        # line at "\r" and the other `splitlines` breaks, so a pattern anchored at a line start or a word
-        # boundary needs those lines. Go ends a line only at "\n" and deletes "\r" in a comment, and a Go
-        # linter reads \f, \v, U+0085, U+2028 and U+2029 as spaces inside one directive
-        # (`//gocyclo:<form feed>ignore` is obeyed), so its directives need lines split at "\n" alone. Two
-        # independent reviews found a directive each single reading hid. A hit is reported at the line of the
-        # reading that found it; on a file with only "\n" or "\r\n" line ends both readings agree.
-        seen: set[tuple[str, int]] = set()
-        for lines in (text.splitlines(), text.replace("\r", "").split("\n")):
-            for number, line in enumerate(lines, start=1):
-                for rule, pattern, message in rules:
-                    if (rule, number) not in seen and pattern.search(line):
-                        seen.add((rule, number))
-                        out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
+        # Each file is read two ways, and a match in either is reported. `splitlines` ends a line wherever
+        # Python's `str.splitlines` does, which covers where Python, JavaScript and YAML end one (a lone "\r"
+        # among them), so a pattern anchored at a line start or a word boundary sees their lines. Go ends a
+        # line only at "\n" and deletes "\r" inside a comment, and a Go linter reads \f, \v, U+0085, U+2028
+        # and U+2029 as spaces inside a directive (`//gocyclo:<form feed>ignore` is obeyed), so the second
+        # reading drops every "\r" and splits at "\n" alone. Independent reviews found a directive that each
+        # reading alone hid. Every match is reported at the line, in `splitlines` numbering (the numbering
+        # fingerprints read), where it starts, so the two readings never disagree about which line a hit is on.
+        starts = [0, *(m.end() for m in _LINE_BREAK.finditer(text))]
+        kept = [index for index, char in enumerate(text) if char != "\r"]
+        hits = [(rule, number, message) for number, line in enumerate(text.splitlines(), start=1)
+                for rule, pattern, message in rules if pattern.search(line)]
+        offset = 0
+        for line in "".join(text[index] for index in kept).split("\n"):
+            for rule, pattern, message in rules:
+                for match in pattern.finditer(line):
+                    where = kept[min(offset + match.start(), len(kept) - 1)] if kept else 0
+                    hits.append((rule, bisect.bisect_right(starts, where), message))
+            offset += len(line) + 1
+        reported: set[tuple[str, int]] = set()
+        for rule, number, message in hits:
+            if (rule, number) not in reported:
+                reported.add((rule, number))
+                out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
     return out
 
 

@@ -243,8 +243,10 @@ class Tree(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
             found = [(f["rule"], f["line"]) for f in qp._scan(check, Path(directory), ["p.go"])]
-        self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 2 * n) for n in range(len(separators))]
-                         + [("gecq:suppression-nosec", 14), ("gecq:suppression-nolint", 15), ("gecq:suppression-lint-ignore", 16)])
+        # Reported where each directive starts, in the `splitlines` numbering fingerprints read: each separator
+        # is a line break there, so every split directive adds a line.
+        self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 3 * n) for n in range(len(separators))]
+                         + [("gecq:suppression-nosec", 19), ("gecq:suppression-nolint", 21), ("gecq:suppression-lint-ignore", 23)])
 
     def test_a_directive_after_a_lone_carriage_return_is_still_found(self) -> None:
         """Python, JavaScript and YAML end a line at a lone "\r" (or at \f for Python's indentation), so the
@@ -257,14 +259,31 @@ class Tree(unittest.TestCase):
             checks = [c for c in qp.load_profile(profile, ROOT)["checks"] if c.get("parser") == "scan"]
             with tempfile.TemporaryDirectory() as directory:
                 (Path(directory) / name).write_text(source, encoding="utf-8", newline="")
-                now = {f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name])}
+                now = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
                 joined = (Path(directory) / name)
                 joined.write_text(source.replace("\r", "\n").replace("\n\f", "\n"), encoding="utf-8")
-                plain = {f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name])}
+                plain = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
             self.assertTrue(plain, f"{name}: the control finds nothing; the case tests nothing")
             self.assertEqual(now, plain, name)
             if expected:
                 self.assertIn(expected, now)
+
+    def test_a_new_directive_is_never_merged_into_an_old_one_numbered_differently(self) -> None:
+        """The fifth review's case: form feeds early in a Go file make the two readings number lines differently.
+        A new `//gocyclo:<form feed>ignore` must be a new fingerprint, not merged into the existing directive
+        that the other reading puts on the same line number."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        # Go numbers the new directive line 7, the line `splitlines` gives the existing one.
+        head = "package p\n\n// Page one.\f\f\f\n//gocyclo:ignore\nfunc f() {}\n"
+        before = head + "func g() {}\n"
+        after = head + "/* G is complex. */\n//gocyclo:\fignore\nfunc g() {}\n"
+        prints = []
+        for source in (before, after):
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+                prints.append({f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), ["p.go"]), Path(directory))})
+        self.assertEqual(len(prints[1] - prints[0]), 1, "the new directive must be a new finding")
+        self.assertEqual(len(prints[0]), 1, "one directive, one finding")
 
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},

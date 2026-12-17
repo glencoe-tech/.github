@@ -58,9 +58,11 @@ binaries found them:
 | `//line` or `/*line*/` (pointing at a file that is not Go, it drops a finding) | every linter | `suppression-line-directive` |
 
 The suppression scan (every profile's) reads each file two ways and reports a match of either: lines as
-Python, JavaScript and YAML end them (at a carriage return too), and lines as Go ends them (at a newline
-only, with carriage returns deleted). So neither a directive split by a character a Go linter reads as a
-space nor one placed after a lone carriage return escapes it. Except `bodyclose:handled`, golangci-lint
+Python's `str.splitlines` ends them (a superset of where Python, JavaScript and YAML end a line, a lone
+carriage return included), and lines as Go ends them (at a newline only, with carriage returns deleted).
+Every match is reported at the line where it starts in the first numbering, the one fingerprints use, so a
+new directive is never merged into an old one. Neither a directive split by a character a Go linter reads
+as a space nor one placed after a lone carriage return escapes it. Except `bodyclose:handled`, golangci-lint
 2.12.2 obeyed all of these too: the 2.x profiles did not report
 them. Probed and not obeyed: a block-comment `nolint`, `#NOSEC`, staticcheck checks under `lint:ignore`, and
 contextcheck's `@contextcheck` annotation. The suppressions check changed, which the release rule treats as
