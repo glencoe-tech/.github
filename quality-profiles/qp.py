@@ -367,15 +367,19 @@ def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], direc
     """Run the check once under the default build and once under each build-tag set, so a file a build
     constraint hides from the default build is still checked. The check says how the runs combine:
     `any` keeps every finding any run reports (lint: a problem in tagged code is a problem), `every`
-    keeps a finding only when every run reports it (coverage: a file is unlinted only if no run loads it)."""
+    keeps a finding only when every run reports it (coverage: a file is unlinted only if no run loads it).
+
+    A rule that judges the whole build (`whole_build`, such as `unused`) is the exception to `any`: a
+    helper only tagged code calls is unused in the default build and used in the tagged one. Its finding
+    stands only when every run that loads the file reports it, so code is never flagged for being used
+    by a build the repository names. Which files a run loads is asked of the check named `loaded_by`."""
     mode = check.get("across_tag_sets")
     if mode not in ("any", "every"):
         raise QualityError(f"{profile['name']}/{check['id']}: a check that builds with tags must say how its runs "
                            "combine (across_tag_sets: any or every)")
-    runs: list[list[dict[str, Any]]] = []
-    for tag_set in (None, *profile["build_tags"]):
-        single = {**profile, "build_tags": (), "_tag_set": tag_set}
-        runs.append(run_check(single, check, directory, files, env, report_root))
+    sets = (None, *profile["build_tags"])
+    runs = [run_check({**profile, "build_tags": (), "_tag_set": tag_set}, check, directory, files, env, report_root)
+            for tag_set in sets]
 
     def key(item: Mapping[str, Any]) -> str:
         return json.dumps(item, sort_keys=True)
@@ -383,13 +387,30 @@ def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], direc
     if mode == "every":
         common = set.intersection(*({key(item) for item in run} for run in runs))
         return [item for item in runs[0] if key(item) in common]
+    whole = check.get("whole_build") or {}
+    rules = {f"{check['tool']}:{rule}" for rule in whole.get("rules", [])}
+    loaded: list[set[str]] = []
+    if rules:
+        lister = next((c for c in profile["checks"] if c["id"] == whole.get("loaded_by")), None)
+        if lister is None or lister.get("parser") != "go-list":
+            raise QualityError(f"{profile['name']}/{check['id']}: whole_build needs loaded_by naming a go-list check")
+        selected = _selected(lister, files)
+        for tag_set in sets:
+            unloaded = {item["path"] for item in _run_tool({**profile, "build_tags": (), "_tag_set": tag_set}, lister,
+                                                           directory, selected, dict(env if env is not None else os.environ))}
+            loaded.append({path for path in selected if path not in unloaded})
+    reported = [{key(item) for item in run} for run in runs]
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for run in runs:
         for item in run:
-            if key(item) not in seen:
-                seen.add(key(item))
-                out.append(item)
+            if key(item) in seen:
+                continue
+            seen.add(key(item))
+            if item["rule"] in rules and not all(key(item) in reported[index]
+                                                 for index in range(len(sets)) if item["path"] in loaded[index]):
+                continue  # used by a build the repository names
+            out.append(item)
     return out
 
 

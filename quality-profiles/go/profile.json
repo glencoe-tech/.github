@@ -72,6 +72,12 @@
         "./..."
       ],
       "across_tag_sets": "any",
+      "whole_build": {
+        "rules": [
+          "unused"
+        ],
+        "loaded_by": "coverage"
+      },
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ]

@@ -794,14 +794,20 @@ class BuildTags(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("expected tags joined by commas", err.getvalue())
 
-    def _runs(self, check_id: str, by_set: Mapping[Any, list[dict[str, Any]]]) -> tuple[list[dict[str, Any]], list[Any]]:
+    def _runs(self, check_id: str, by_set: Mapping[Any, list[dict[str, Any]]],
+              unloaded: Mapping[Any, list[str]] | None = None) -> tuple[list[dict[str, Any]], list[Any]]:
+        """Run one go check across the default build and two tag sets, each tool run answered from `by_set`
+        (the check's findings) or `unloaded` (the files `go list` leaves out of that build)."""
         profile = {**qp.load_profile("go"), "build_tags": ("integration", "e2e")}
         check = next(c for c in profile["checks"] if c["id"] == check_id)
         seen: list[Any] = []
 
-        def fake(profile, _check, _directory, _selected, _env):
-            seen.append(profile.get("_tag_set"))
-            return copy.deepcopy(by_set[profile.get("_tag_set")])
+        def fake(profile, check, _directory, _selected, _env):
+            tag_set = profile.get("_tag_set")
+            if check["id"] != check_id:
+                return [qp._finding("file-not-linted", path, 1, None, "x") for path in (unloaded or {}).get(tag_set, [])]
+            seen.append(tag_set)
+            return copy.deepcopy(by_set[tag_set])
 
         with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", side_effect=fake), \
                 tempfile.TemporaryDirectory() as directory:
@@ -815,6 +821,24 @@ class BuildTags(unittest.TestCase):
         self.assertEqual(seen, [None, "integration", "e2e"])
         self.assertEqual([(f["path"], f["rule"]) for f in found],
                          [("a.go", "golangci-lint:errcheck"), ("b.go", "golangci-lint:errcheck"), ("c.go", "golangci-lint:errcheck")])
+
+    def test_code_used_only_by_a_named_build_is_not_unused(self) -> None:
+        """`unused` judges the whole build: a helper in a.go that only the integration build calls is unused
+        in the default build. It is reported only when every run that loads a.go reports it."""
+        helper = qp._finding("unused", "a.go", 6, None, "func helper is unused")
+        dead = qp._finding("unused", "a.go", 9, None, "func dead is unused")
+        tagged = qp._finding("unused", "b.go", 4, None, "func onlyTagged is unused")
+        unloaded = {None: ["b.go", "c.go"], "integration": ["c.go"], "e2e": ["b.go"]}
+        found, _ = self._runs("lint", {None: [helper, dead], "integration": [dead, tagged], "e2e": [helper, dead]}, unloaded)
+        self.assertEqual([(f["path"], f["line"]) for f in found], [("a.go", 9), ("b.go", 4)])
+
+    def test_a_whole_build_rule_needs_a_go_list_check_to_say_what_each_run_loads(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        check = {**lint, "whole_build": {"rules": ["unused"], "loaded_by": "format"}}
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", return_value=[]), \
+                tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "loaded_by"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
 
     def test_a_file_is_unlinted_only_when_no_run_loads_it(self) -> None:
         gap = {path: qp._finding("file-not-linted", path, 1, None, "not linted") for path in ("b.go", "c.go")}
@@ -1666,7 +1690,9 @@ class LiveProfiles(unittest.TestCase):
         coverage finding is gone. Two sets that exclude each other are each linted."""
         fixture = ROOT / "go" / "fixtures" / "fail" / "build-constrained"
         tagged = {(f["rule"], f["path"]) for f in qp.run_profile("go", fixture, ROOT, build_tags=["never"])}
-        self.assertEqual(tagged, {("golangci-lint:errcheck", "hidden.go")})
+        self.assertIn(("golangci-lint:errcheck", "hidden.go"), tagged)
+        self.assertNotIn(("go:file-not-linted", "hidden.go"), tagged)
+        self.assertEqual({path for _, path in tagged}, {"hidden.go"})
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copy(fixture / "go.mod", repo / "go.mod")
@@ -1686,6 +1712,22 @@ class LiveProfiles(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
             self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue())}, two)
+
+    def test_a_helper_only_tagged_code_calls_is_not_unused(self) -> None:
+        """unused judges the whole build. A helper only `//go:build special` code calls is unused in the
+        default build; with --build-tags special it is used, so it is not a finding. A helper nothing calls
+        is still reported, under every set."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "build-constrained" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n\n"
+                                          "func helper() int { return 1 }\n\nfunc dead() int { return 2 }\n")
+            (repo / "special.go").write_text("//go:build special\n\npackage main\n\nvar _ = helper()\n")
+            default = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+            self.assertEqual(default, {("golangci-lint:unused", "main.go", 6), ("golangci-lint:unused", "main.go", 8),
+                                       ("go:file-not-linted", "special.go", 1)})
+            tagged = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            self.assertEqual(tagged, {("golangci-lint:unused", "main.go", 8)})
 
     def test_two_go_lint_runs_at_once_do_not_fail_each_other(self) -> None:
         """golangci-lint takes one lock per machine and exits when another run holds it. Two jobs on

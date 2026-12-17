@@ -58,7 +58,13 @@
         "GOLANGCI_LINT_CACHE"
       ],
       "parser": "golangci-json",
-      "tool": "golangci-lint"
+      "tool": "golangci-lint",
+      "whole_build": {
+        "loaded_by": "coverage",
+        "rules": [
+          "unused"
+        ]
+      }
     },
     "suppressions": {
       "files": [
@@ -121,12 +127,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "db9bffa0933d63b277b7afdff590b6a9f6063d673fb48c186a23302292c0fd3e"
+    "profile.json": "9533840c1148bb40724ae4d64045e85e25e694f02a27e5c8776f61c79ca0c103"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "a11a9e7ad1eb41d2c21887c77bb4044a9f9d338d816eefa798877dbe84194df7",
+  "digest": "d372b772c9561d9ae2b5b480ba601d78ea3c598b48b0b08f7bb2395381317f3d",
   "effective_sources": [
     {
       "argv": [
