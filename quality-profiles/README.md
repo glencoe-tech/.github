@@ -18,7 +18,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
-| Go | `go` | golangci-lint 2.16.0 (generated files included, no issue caps, linter directives are findings), gofmt and `go list` (Go 1.27.5) | 19 |
+| Go | `go` | golangci-lint 2.16.0 (generated files included, with the header limit below; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
@@ -30,7 +30,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Secrets | none here | `repo-minimum-gates.yml` (gitleaks) and the required policy workflow | |
 | Test code (unit, integration, end-to-end) | the profile of its language | Linted, formatted and type-checked like other code; a focused test and an unconditional skip are findings. Contract tests are GACS-1's (`api-contract/`) | |
 
-Ninety-eight material rules in all (the counts the self-test proves). No profile exists for a technology
+One hundred and two material rules in all (the counts the self-test proves). No profile exists for a technology
 the estate does not use.
 
 **Go 2.0.0 (glencoe-tech/.github#55).** golangci-lint by default reports at most 3 issues with the same text,
@@ -39,16 +39,35 @@ caps off. An enrolled Go repository's inventory grows by the findings the caps w
 generated at 2.0.0.
 
 **Go 3.0.0 (glencoe-tech/.github#63).** Go 1.27.5 and golangci-lint 2.16.0, so a module that declares
-`go 1.27` can be linted at all (golangci-lint 2.12.2, built with Go 1.26, refused one). golangci-lint 2.16.0
-brings a bodyclose that obeys a `// bodyclose:handled` comment on a function and then skips every call of
-it, with no `nolint`. An independent review found it; probing the linters then found four directives the
-earlier profile already obeyed without reporting them: gosec's `#nosec` (in a line or block comment) and
-`gosec:disable`, revive's `revive:disable` and exhaustive's `exhaustive:ignore`. Each is now a finding,
-like `nolint` (`gecq:suppression-*`, fixture `fail/suppressed-directives`); relief is a dated exception.
-staticcheck's `lint:ignore` and `lint:file-ignore`, a block-comment `nolint` and contextcheck's
-`@contextcheck` annotation were probed and are not obeyed, so they need no rule. The suppressions check
-changed, which the release rule treats as a review item: hence the major. An enrolled Go repository that
-uses one of these directives gains a finding for each.
+`go 1.27` can be linted at all (golangci-lint 2.12.2, built with Go 1.26, refused one). Every in-source
+directive that an enabled linter obeys is now a finding, like `nolint` (`gecq:suppression-*`, fixture
+`fail/suppressed-directives`); relief is a dated exception. Two independent reviews and probes of the real
+binaries found them:
+
+| Directive | Obeyed by | Reported as |
+| --- | --- | --- |
+| `//nolint`, and `// /nolint` (golangci-lint strips leading slashes and spaces) | every linter | `suppression-nolint` |
+| `#nosec`, also glued to more text (`#nosecG204`, `#nosecx`), line or block comment | gosec | `suppression-nosec` |
+| `//gosec:disable` | gosec | `suppression-gosec-disable` |
+| `// bodyclose:handled` on a function (every call of it is skipped); new in 2.16.0 | bodyclose | `suppression-bodyclose-handled` |
+| `//revive:disable` (`-line`, `-next-line`, `:rule`) | revive | `suppression-revive-disable` |
+| `//exhaustive:ignore` | exhaustive | `suppression-exhaustive-ignore` |
+| `//gocyclo:ignore` | gocyclo | `suppression-gocyclo-ignore` |
+| `//gocognit:ignore` | gocognit | `suppression-gocognit-ignore` |
+| `//lint:ignore U1000`, `//lint:file-ignore U1000` (staticcheck's own checks ignore them; unused obeys them) | unused | `suppression-lint-ignore` |
+| `//line` or `/*line*/` (pointing at a file that is not Go, it drops a finding) | every linter | `suppression-line-directive` |
+
+Except `bodyclose:handled`, golangci-lint 2.12.2 obeyed all of these too: the 2.x profiles did not report
+them. Probed and not obeyed: a block-comment `nolint`, `#NOSEC`, staticcheck checks under `lint:ignore`, and
+contextcheck's `@contextcheck` annotation. The suppressions check changed, which the release rule treats as
+a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the
+estate's Go code, measured 2026-12-17: only the `nolint` directives already reported).
+
+**Limit: the generated-code header.** A file whose header says `// Code generated ... DO NOT EDIT.` is
+still analysed by errcheck, gosec, exhaustive, bodyclose, noctx and the other linters (the profile turns
+golangci-lint's own generated-file filter off), but revive, ineffassign, unused and some staticcheck checks
+skip it by their own design. Real generated code (sqlc, protoc) carries the header, so it cannot be a
+finding. A hand-written file carrying it escapes those four linters; a reviewer sees the header in the diff.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy

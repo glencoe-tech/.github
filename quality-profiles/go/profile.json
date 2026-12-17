@@ -104,12 +104,12 @@
       "rules": [
         {
           "rule": "suppression-nolint",
-          "pattern": "//\\s*nolint\\b",
+          "pattern": "//[/\\s]*nolint\\b",
           "message": "a nolint directive is a finding; relief is a dated exception"
         },
         {
           "rule": "suppression-nosec",
-          "pattern": "#nosec\\b",
+          "pattern": "#nosec",
           "message": "a #nosec directive silences gosec; it is a finding, and relief is a dated exception"
         },
         {
@@ -131,6 +131,26 @@
           "rule": "suppression-exhaustive-ignore",
           "pattern": "exhaustive:ignore\\b",
           "message": "an exhaustive:ignore directive silences exhaustive; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gocyclo-ignore",
+          "pattern": "gocyclo:\\s*ignore",
+          "message": "a gocyclo:ignore directive silences gocyclo for the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gocognit-ignore",
+          "pattern": "gocognit:ignore",
+          "message": "a gocognit:ignore directive silences gocognit for the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-lint-ignore",
+          "pattern": "lint:(?:file-)?ignore\\b",
+          "message": "a lint:ignore or lint:file-ignore directive silences unused (U1000); it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-line-directive",
+          "pattern": "//line |/\\*line ",
+          "message": "a line directive can move a finding to another file or drop it; it is a finding, and relief is a dated exception"
         }
       ]
     }
@@ -207,6 +227,22 @@
     },
     {
       "rule": "gecq:suppression-exhaustive-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gocyclo-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gocognit-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-lint-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-line-directive",
       "fixture": "suppressed-directives"
     },
     {

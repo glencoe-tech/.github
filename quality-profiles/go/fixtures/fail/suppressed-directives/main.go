@@ -51,4 +51,5 @@ func main() {
 		fmt.Println(resp.StatusCode, name(Green), first.Run(), second.Run())
 	}
 	Exported()
+	glued(ctx)
 }

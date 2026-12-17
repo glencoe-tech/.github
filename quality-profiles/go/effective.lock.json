@@ -64,12 +64,12 @@
       "rules": [
         {
           "message": "a nolint directive is a finding; relief is a dated exception",
-          "pattern": "//\\s*nolint\\b",
+          "pattern": "//[/\\s]*nolint\\b",
           "rule": "suppression-nolint"
         },
         {
           "message": "a #nosec directive silences gosec; it is a finding, and relief is a dated exception",
-          "pattern": "#nosec\\b",
+          "pattern": "#nosec",
           "rule": "suppression-nosec"
         },
         {
@@ -91,18 +91,38 @@
           "message": "an exhaustive:ignore directive silences exhaustive; it is a finding, and relief is a dated exception",
           "pattern": "exhaustive:ignore\\b",
           "rule": "suppression-exhaustive-ignore"
+        },
+        {
+          "message": "a gocyclo:ignore directive silences gocyclo for the function; it is a finding, and relief is a dated exception",
+          "pattern": "gocyclo:\\s*ignore",
+          "rule": "suppression-gocyclo-ignore"
+        },
+        {
+          "message": "a gocognit:ignore directive silences gocognit for the function; it is a finding, and relief is a dated exception",
+          "pattern": "gocognit:ignore",
+          "rule": "suppression-gocognit-ignore"
+        },
+        {
+          "message": "a lint:ignore or lint:file-ignore directive silences unused (U1000); it is a finding, and relief is a dated exception",
+          "pattern": "lint:(?:file-)?ignore\\b",
+          "rule": "suppression-lint-ignore"
+        },
+        {
+          "message": "a line directive can move a finding to another file or drop it; it is a finding, and relief is a dated exception",
+          "pattern": "//line |/\\*line ",
+          "rule": "suppression-line-directive"
         }
       ]
     }
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "288ec064af84ca760dbc6be709784a9e244f505d67fc1bf339749b02afaeebe6"
+    "profile.json": "e94d1f54b13bd59a0db7ec5ebf58887510fa3fb18ff172a2498f5af8895b8b69"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "cf2d9a2315c7ceae350bbb1c9714cd9a814a18c84384112edc7f3532d8a3874b",
+  "digest": "fc07d704904ebe23ddd870a4af988ddc91ddf3fa4516b161c868618e2b9c6300",
   "effective_sources": [
     {
       "argv": [
@@ -125,7 +145,11 @@
   "material_rules": [
     "gecq:suppression-bodyclose-handled",
     "gecq:suppression-exhaustive-ignore",
+    "gecq:suppression-gocognit-ignore",
+    "gecq:suppression-gocyclo-ignore",
     "gecq:suppression-gosec-disable",
+    "gecq:suppression-line-directive",
+    "gecq:suppression-lint-ignore",
     "gecq:suppression-nolint",
     "gecq:suppression-nosec",
     "gecq:suppression-revive-disable",
