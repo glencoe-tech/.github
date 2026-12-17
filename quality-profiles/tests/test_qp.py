@@ -232,6 +232,20 @@ class Tree(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "cannot read missing.py"):
             qp._scan(check, Path(directory), ["missing.py"])
 
+    def test_a_directive_split_by_a_character_go_does_not_end_a_line_at_is_still_found(self) -> None:
+        """Go ends a line only at "\n" and deletes "\r" in a comment; a linter trims \f, \v, U+0085, U+2028 and
+        U+2029 inside a directive. The scan reads lines the same way, so none of them hides a directive."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        separators = ["\f", "\v", "\x85", "\u2028", "\u2029"]
+        source = "package p\n\n/* F is complex. */\n" + "".join(f"//gocyclo:{sep}ignore\nfunc F{n}() {{}}\n" for n, sep in enumerate(separators))
+        source += "var a = 1 // #no\rsec\nvar b = 2 //\fnolint:contextcheck\nvar c = 3 //lint:\rignore U1000 r\n"
+        source += "// a loglint:ignore comment is not staticcheck's\n"
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+            found = [(f["rule"], f["line"]) for f in qp._scan(check, Path(directory), ["p.go"])]
+        self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 2 * n) for n in range(len(separators))]
+                         + [("gecq:suppression-nosec", 14), ("gecq:suppression-nolint", 15), ("gecq:suppression-lint-ignore", 16)])
+
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
                                                  {"rule": "r", "pattern": "tflint-ignore", "message": "m"}]}

@@ -144,7 +144,7 @@
         },
         {
           "rule": "suppression-lint-ignore",
-          "pattern": "lint:(?:file-)?ignore\\b",
+          "pattern": "//lint:(?:file-)?ignore\\b",
           "message": "a lint:ignore or lint:file-ignore directive silences unused (U1000); it is a finding, and relief is a dated exception"
         },
         {

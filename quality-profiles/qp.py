@@ -601,7 +601,12 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
     out = []
     for path in files:
         try:
-            lines = (directory / path).read_text(encoding="utf-8", errors="replace").splitlines()
+            # Lines as Go reads them (and no language reads fewer): split at "\n" only, with every "\r" removed,
+            # since Go deletes "\r" inside a comment. `splitlines` also splits at \f, \v, U+0085, U+2028 and
+            # U+2029, which a linter may read as spaces inside one directive (an independent review showed
+            # `//gocyclo:<form feed>ignore` obeyed and unseen). Joining more text never hides a match.
+            # (Bytes, decoded here: `read_text` would turn each "\r" into a line end first.)
+            lines = (directory / path).read_bytes().decode("utf-8", errors="replace").replace("\r", "").split("\n")
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
         for item in check["rules"]:

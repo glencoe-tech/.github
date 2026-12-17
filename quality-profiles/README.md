@@ -52,12 +52,14 @@ binaries found them:
 | `// bodyclose:handled` on a function (every call of it is skipped); new in 2.16.0 | bodyclose | `suppression-bodyclose-handled` |
 | `//revive:disable` (`-line`, `-next-line`, `:rule`) | revive | `suppression-revive-disable` |
 | `//exhaustive:ignore` | exhaustive | `suppression-exhaustive-ignore` |
-| `//gocyclo:ignore` | gocyclo | `suppression-gocyclo-ignore` |
+| `//gocyclo:ignore`, with any whitespace before `ignore` (gocyclo trims it, form feed and U+2028 included) | gocyclo | `suppression-gocyclo-ignore` |
 | `//gocognit:ignore` | gocognit | `suppression-gocognit-ignore` |
 | `//lint:ignore U1000`, `//lint:file-ignore U1000` (staticcheck's own checks ignore them; unused obeys them) | unused | `suppression-lint-ignore` |
 | `//line` or `/*line*/` (pointing at a file that is not Go, it drops a finding) | every linter | `suppression-line-directive` |
 
-Except `bodyclose:handled`, golangci-lint 2.12.2 obeyed all of these too: the 2.x profiles did not report
+The scan reads lines as Go does (a line ends only at a newline, and a carriage return inside a comment is
+deleted), so a directive cannot be split by a character a linter reads as a space. Except
+`bodyclose:handled`, golangci-lint 2.12.2 obeyed all of these too: the 2.x profiles did not report
 them. Probed and not obeyed: a block-comment `nolint`, `#NOSEC`, staticcheck checks under `lint:ignore`, and
 contextcheck's `@contextcheck` annotation. The suppressions check changed, which the release rule treats as
 a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the

@@ -104,7 +104,7 @@
         },
         {
           "message": "a lint:ignore or lint:file-ignore directive silences unused (U1000); it is a finding, and relief is a dated exception",
-          "pattern": "lint:(?:file-)?ignore\\b",
+          "pattern": "//lint:(?:file-)?ignore\\b",
           "rule": "suppression-lint-ignore"
         },
         {
@@ -117,12 +117,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "e94d1f54b13bd59a0db7ec5ebf58887510fa3fb18ff172a2498f5af8895b8b69"
+    "profile.json": "a4031c814386b70dcae175f48be101f1b6088dd5c3b0786c8337fbd9ebda6104"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "fc07d704904ebe23ddd870a4af988ddc91ddf3fa4516b161c868618e2b9c6300",
+  "digest": "269a8a07dc5ca567ecfadb304349be5821529f946b4620a8eaf92862f0426b8d",
   "effective_sources": [
     {
       "argv": [
