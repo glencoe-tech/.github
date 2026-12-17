@@ -6,6 +6,7 @@ policy.py secrets   SOURCE --base REF --gitleaks BIN   scan SOURCE's history, ig
 policy.py zizmor    SOURCE --zizmor BIN          audit SOURCE's workflows, ignoring every setting SOURCE carries
 policy.py vulnerabilities SOURCE --base REF --osv-scanner BIN   refuse dependency vulnerabilities the change adds
 policy.py quality   SOURCE --base REF            run the contract's quality commands
+policy.py profiles  SOURCE --base REF --policy-root DIR --image IMAGE   run the stack quality profiles (policy-v3)
 policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
 The contract is SOURCE's `.github/policy/`, read from REF (the protected base branch), never from the
@@ -20,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,9 +106,10 @@ def load(source: str, ref: str) -> dict:
     except json.JSONDecodeError as e:
         raise Unverifiable(f"{CONTRACT} on {ref} is not JSON: {e}") from e
     expected = {"version", "locked", "runners", "quality"}
-    if not isinstance(declared, dict) or set(declared) != expected or declared["version"] != 1:
-        raise Unverifiable(f"{CONTRACT} on {ref} must have exactly {sorted(expected)}, version 1")
+    if not isinstance(declared, dict) or set(declared) - {"profiles"} != expected or declared["version"] != 1:
+        raise Unverifiable(f"{CONTRACT} on {ref} must have exactly {sorted(expected)}, optionally `profiles`, version 1")
     where = f"{CONTRACT} on {ref}"
+    declared["profiles"] = profiles_spec(declared.get("profiles", {"mode": CLEAN}), where)
     if not isinstance(declared["locked"], dict) or not declared["locked"]:
         raise Unverifiable(f"{where}: `locked` must be a non-empty object: it would prove nothing")
     runners = declared["runners"]
@@ -815,14 +818,236 @@ def check_report(path: str, minimum: int) -> list[str]:
     return out
 
 
+# --- profiles (policy-v3) ------------------------------------------------------------------------
+# The stack quality profiles (glencoe-tech/.github quality-profiles/, owned by GECQ), run from this
+# policy's own checkout inside the toolchain image those profiles are qualified in. The repository chooses
+# nothing about them: which profiles apply is the census of its tree, their configuration is the
+# profile's, and the image has no credential. Its contract (base branch) may name only how its
+# dependencies are installed, Go build tags, and, while it cleans up, a no-regressions baseline.
+CLEAN, NO_REGRESSIONS = "clean", "no-regressions"
+PROFILE_KEYS = {"mode", "setup", "build_tags", "baseline"}
+BASELINE_KEYS = {"inventory", "owner", "deadline"}
+BUILD_TAG = re.compile(r"[A-Za-z0-9_.]+")
+QP = "/policy/quality-profiles/qp.py"
+VENV = "/qp-env"
+GOMODCACHE = "/tmp/home/go/pkg/mod"  # the image's HOME is /tmp/home; Go modules setup downloads, read-only after
+
+
+def profiles_spec(spec, where: str) -> dict:
+    """The contract's `profiles`, refused unless complete. Absent means clean-only."""
+    if not isinstance(spec, dict) or not set(spec) <= PROFILE_KEYS or spec.get("mode") not in (CLEAN, NO_REGRESSIONS):
+        raise Unverifiable(f"{where}: `profiles` must be an object with `mode` \"{CLEAN}\" or \"{NO_REGRESSIONS}\" "
+                           f"and, optionally, {sorted(PROFILE_KEYS - {'mode'})}")
+    setup = spec.get("setup", [])
+    if not isinstance(setup, list) or not all(isinstance(c, list) and c and all(isinstance(a, str) and a for a in c) for c in setup):
+        raise Unverifiable(f"{where}: `profiles.setup` must be a list of commands, each a non-empty list of strings")
+    tags = spec.get("build_tags", [])
+    if not isinstance(tags, list) or not all(isinstance(t, list) and t and all(isinstance(x, str) and BUILD_TAG.fullmatch(x) for x in t) for t in tags):
+        raise Unverifiable(f"{where}: `profiles.build_tags` must be a list of tag sets, each a non-empty list of Go build tags")
+    baseline = spec.get("baseline")
+    if spec["mode"] == CLEAN:
+        if baseline is not None:
+            raise Unverifiable(f"{where}: a clean-only repository has no `profiles.baseline`")
+        return {"mode": CLEAN, "setup": setup, "build_tags": tags}
+    if not isinstance(baseline, dict) or set(baseline) != BASELINE_KEYS:
+        raise Unverifiable(f"{where}: `profiles.mode` \"{NO_REGRESSIONS}\" needs `profiles.baseline` with exactly {sorted(BASELINE_KEYS)}")
+    inventory, owner, deadline = baseline["inventory"], baseline["owner"], baseline["deadline"]
+    if not isinstance(inventory, str) or not re.fullmatch(r"[\w.-]+\.json", inventory):
+        raise Unverifiable(f"{where}: `profiles.baseline.inventory` must be a file name in {POLICY_DIR}/")
+    if not isinstance(owner, str) or not owner.strip():
+        raise Unverifiable(f"{where}: `profiles.baseline.owner` must name who is cleaning up")
+    try:
+        deadline = date.fromisoformat(deadline)
+    except (TypeError, ValueError):
+        raise Unverifiable(f"{where}: `profiles.baseline.deadline` must be a date, YYYY-MM-DD") from None
+    return {"mode": NO_REGRESSIONS, "setup": setup, "build_tags": tags,
+            "baseline": {"inventory": f"{POLICY_DIR}/{inventory}", "owner": owner, "deadline": deadline}}
+
+
+def baseline_fingerprints(source: str, ref: str, path: str) -> set[str]:
+    try:
+        inventory = json.loads(git(source, "show", f"{ref}:{path}"))
+        return {f["fingerprint"] for f in inventory["findings"]}
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        raise Unverifiable(f"{path} on {ref} is not a quality-profiles inventory: {e!r}") from e
+
+
+def baseline_change(source: str, base: str, declared: dict, proposed: dict) -> list[str]:
+    """A contract change may tighten the profiles, never loosen them."""
+    before, after = declared["profiles"], proposed["profiles"]
+    if before["mode"] == CLEAN and after["mode"] != CLEAN:
+        return ["a clean-only repository cannot go back to no-regressions: fix the findings instead"]
+    if after["mode"] != NO_REGRESSIONS:
+        return []
+    if before["mode"] == CLEAN:
+        return []  # unreachable: refused above; kept so the rule reads in one place
+    old, new = before["baseline"], after["baseline"]
+    out = []
+    if new["deadline"] > old["deadline"]:
+        print(f"::warning title=Cleanup deadline moved::{old['deadline']} -> {new['deadline']}. Merging this extends the no-regressions period.")
+    grown = baseline_fingerprints(source, "HEAD", new["inventory"]) - baseline_fingerprints(source, base, old["inventory"])
+    if grown:
+        out.append(f"the no-regressions baseline may only shrink; this adds {len(grown)} finding(s)")
+    return out
+
+
+def maturity(policy_root: str, name: str) -> tuple[str, bool]:
+    """A profile's version, and whether it is mandatory (1.0.0 or later)."""
+    with open(os.path.join(policy_root, "quality-profiles", name, "profile.json"), encoding="utf-8") as f:
+        version = json.load(f)["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise Unverifiable(f"profile {name}: unreadable version {version!r}")
+    return version, int(version.split(".")[0]) >= 1
+
+
+class Toolchain:
+    """Runs a command in the toolchain image. No variable of this process reaches the container (only the
+    image's own environment), the policy is mounted read-only, and every check runs without a network."""
+
+    def __init__(self, docker: str, image: str, source: str, policy_root: str, venv: str):
+        self.docker, self.image, self.source, self.policy_root, self.venv = docker, image, source, policy_root, venv
+
+    def argv(self, command: list[str], network: bool, mounts: tuple[tuple[str, str], ...] = ()) -> list[str]:
+        gomod = os.path.join(os.path.dirname(os.path.abspath(self.venv)), "gomod")
+        os.makedirs(gomod, exist_ok=True)
+        argv = [self.docker, "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop=ALL",
+                "--security-opt=no-new-privileges", "-v", f"{os.path.abspath(self.source)}:/src",
+                "-v", f"{os.path.abspath(self.policy_root)}:/policy:ro", "-v", f"{os.path.abspath(self.venv)}:{VENV}",
+                "-v", f"{gomod}:{GOMODCACHE}" + ("" if network else ":ro"), "-w", "/src"]
+        for host, inside in mounts:
+            argv += ["-v", f"{os.path.abspath(host)}:{inside}:ro"]
+        if not network:
+            argv += ["--network", "none"]
+        return argv + [self.image, *command]
+
+    def run(self, command: list[str], network: bool = False, mounts=(), capture: bool = True) -> subprocess.CompletedProcess:
+        # Only the docker client's own settings; `docker run` passes none of them into the container.
+        client = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG") if k in os.environ}
+        return subprocess.run(self.argv(command, network, mounts), env=client,
+                              stdout=subprocess.PIPE if capture else None, text=True, timeout=1800)
+
+    def qp(self, *args: str, mounts=()) -> subprocess.CompletedProcess:
+        return self.run(["python3", "-I", "-S", QP, *args], mounts=mounts)
+
+
+def listed(result: subprocess.CompletedProcess, what: str) -> list:
+    if result.returncode != 0:
+        raise Unverifiable(f"{what} exited {result.returncode}")
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError as e:
+        raise Unverifiable(f"{what} printed no JSON list: {e}") from e
+    if not isinstance(value, list):
+        raise Unverifiable(f"{what} printed no JSON list")
+    return value
+
+
+def show(findings: list, limit: int = 20) -> str:
+    lines = [f"{f.get('path', '?')}:{f.get('line', '')} {f.get('rule', '?')} {f.get('message', '')}".rstrip()
+             for f in findings[:limit] if isinstance(f, dict)]
+    return "\n".join(lines) + (f"\n… and {len(findings) - limit} more" if len(findings) > limit else "")
+
+
+def profiles(source: str, base: str, policy_root: str, image: str, docker: str = "docker", scratch: str = "") -> list[str]:
+    declared, proposed, out = contract(source, base)
+    if out:
+        return out
+    if proposed is not None:
+        out = baseline_change(source, base, declared, proposed)
+        if out:
+            return out
+    spec = declared["profiles"]
+    with tempfile.TemporaryDirectory(dir=scratch or None) as work:
+        venv = os.path.join(work, "qp-env")
+        os.mkdir(venv)
+        # The profiles as the image qualifies them (quality-profiles/toolchain/qualify.sh): this policy
+        # revision's copy, with the image's own Node tools beside qp. Mounted read-only.
+        mounted = os.path.join(work, "policy")
+        shutil.copytree(os.path.join(policy_root, "quality-profiles"), os.path.join(mounted, "quality-profiles"), symlinks=True)
+        os.symlink("/opt/qp/node/node_modules", os.path.join(mounted, "quality-profiles", "node_modules"))
+        tools = Toolchain(docker, image, source, mounted, venv)
+
+        census = listed(tools.qp("census", "/src"), "qp census")
+        if not census or not all(isinstance(p, str) for p in census):
+            return ["no quality profile applies to this tree, so nothing would be checked"]
+        unchecked = listed(tools.qp("census", "--unchecked", "/src"), "qp census --unchecked")
+        if unchecked:
+            return [f"{len(unchecked)} source file(s) no profile checks, e.g. {', '.join(map(str, unchecked[:5]))}"]
+        print(f"profiles: {', '.join(census)} ({spec['mode']})")
+
+        # Dependencies, with a network, from the base's contract. The repository's Python environment is a
+        # venv outside the checkout; qp reads it and never runs it.
+        python = "python" in census
+        if python and tools.run(["python3", "-I", "-m", "venv", VENV]).returncode:
+            raise Unverifiable("could not create the Python environment")
+        for command in spec["setup"]:
+            argv = [a.replace("{python_env}", VENV) for a in command]
+            if tools.run(argv, network=True, capture=False).returncode:
+                return [f"profiles setup failed: {' '.join(command)}"]
+        if git(source, "status", "--porcelain", "--untracked-files=no"):
+            return ["profiles setup changed tracked files; it may only install dependencies"]
+        target = ["--target-python", f"{VENV}/bin/python"] if python else []
+
+        if spec["mode"] == NO_REGRESSIONS:
+            return regressions(tools, source, base, spec, target)
+        for name in census:
+            version, mandatory = maturity(policy_root, name)
+            tags = [a for t in spec["build_tags"] for a in ("--build-tags", ",".join(t))] if name == "go" else []
+            result = tools.qp("run", name, "/src", *target, *tags)
+            label = f"{name} {version} {'MANDATORY' if mandatory else 'ADVISORY, not enforced'}"
+            if result.returncode == 0:
+                print(f"{label}: clean")
+                continue
+            if result.returncode == 1:
+                findings = listed(subprocess.CompletedProcess([], 0, result.stdout), f"qp run {name}")
+                message = f"{label}: {len(findings)} finding(s)\n{show(findings)}"
+            else:
+                message = f"{label}: could not check (exit {result.returncode})"
+            if mandatory:
+                out.append(message)
+            else:
+                print(f"::warning title={name} (advisory)::{message}")
+    return out
+
+
+def regressions(tools: Toolchain, source: str, base: str, spec: dict, target: list[str]) -> list[str]:
+    """Transitional mode: no finding beyond the base's baseline. No exception file is ever passed."""
+    baseline = spec["baseline"]
+    if date.today() > baseline["deadline"]:
+        return [f"the cleanup deadline {baseline['deadline']} (owner: {baseline['owner']}) has passed: "
+                "finish the cleanup and move the contract to clean-only"]
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(tools.venv)) as held:
+        inventory = os.path.join(held, "baseline.json")
+        with open(inventory, "w", encoding="utf-8") as f:
+            f.write(git(source, "show", f"{base}:{baseline['inventory']}"))
+        result = tools.qp("ratchet", "/src", "--inventory", "/baseline/baseline.json", *target, mounts=((held, "/baseline"),))
+    if result.returncode not in (0, 1):
+        raise Unverifiable(f"qp ratchet exited {result.returncode}")
+    try:
+        verdict = json.loads(result.stdout)
+    except json.JSONDecodeError as e:
+        raise Unverifiable(f"qp ratchet printed no verdict: {e}") from e
+    print(f"no-regressions (owner {baseline['owner']}, clean by {baseline['deadline']}): "
+          f"{len(verdict.get('remaining', []))} baseline finding(s) remain, {len(verdict.get('resolved', []))} resolved")
+    if verdict.get("result") == "PASS":
+        return []
+    return [f"qp ratchet: {verdict.get('result')}; {len(verdict.get('new', []))} finding(s) not in the baseline"
+            f"\n{show(verdict.get('new', []))}"]
+
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "vulnerabilities", "quality", "lock"])
+    ap.add_argument("check", choices=["workflows", "secrets", "zizmor", "vulnerabilities", "quality", "profiles", "lock"])
     ap.add_argument("source")
     ap.add_argument("--base", default="")
     ap.add_argument("--gitleaks", default="")
     ap.add_argument("--zizmor", default="")
     ap.add_argument("--osv-scanner", default="")
+    ap.add_argument("--policy-root", default="")
+    ap.add_argument("--image", default="")
+    ap.add_argument("--docker", default="docker")
+    ap.add_argument("--scratch", default="")
     a = ap.parse_args(argv)
     try:
         if a.check == "lock":
@@ -834,8 +1059,9 @@ def main(argv=None) -> int:
                    "secrets": lambda: scan_secrets(a.source, a.base, a.gitleaks),
                    "zizmor": lambda: scan_zizmor(a.source, a.zizmor),
                    "vulnerabilities": lambda: scan_vulnerabilities(a.source, a.base, a.osv_scanner),
-                   "quality": lambda: quality(a.source, a.base)}[a.check]()
-    except (Unverifiable, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as e:
+                   "quality": lambda: quality(a.source, a.base),
+                   "profiles": lambda: profiles(a.source, a.base, a.policy_root, a.image, a.docker, a.scratch)}[a.check]()
+    except (Unverifiable, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError, ValueError) as e:
         print(f"::error::policy {a.check}: could not check: {e}")
         return 2
     for r in refused:
