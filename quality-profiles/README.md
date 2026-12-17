@@ -182,8 +182,9 @@ toolchain/               the pinned image every tool is qualified in
     `it.skip(name(a(b)), fn)`, a generic `t<A, B>(…)`, `` prefix + `a, b` `` and `[a, b].join()` titles, and a
     body that is itself a call (`makeTest()`) are not seen; neither are `describe.todo`, `test.skip.failing`
     or `context.only`. A condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition,
-    `fit(x, y => y)` reads as a focused test, and `test.skip()` written in prose inside a comment is reported
-    (2 in the estate).
+    `fit(x, y => y)` reads as a focused test, `fit(title, fn)` (a name for both title and body) does not, a
+    call left open after its first argument (`fit(bounds,` or `test.skip(isMobile,` continued on the next line)
+    is reported, and `test.skip()` written in prose inside a comment is reported (2 in the estate).
   - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
     `--ignore-noqa`), `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured by
     running the module), and Go's `//line` in a file with a generated header (the header is free text: with
