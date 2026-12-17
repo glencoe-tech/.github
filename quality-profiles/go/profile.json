@@ -1,6 +1,6 @@
 {
   "name": "go",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "not_analysed": ["golangci-lint:typecheck"],
   "coverage_gaps": ["go:file-not-linted"],
   "applies": [
@@ -106,6 +106,31 @@
           "rule": "suppression-nolint",
           "pattern": "//\\s*nolint\\b",
           "message": "a nolint directive is a finding; relief is a dated exception"
+        },
+        {
+          "rule": "suppression-nosec",
+          "pattern": "#nosec\\b",
+          "message": "a #nosec directive silences gosec; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gosec-disable",
+          "pattern": "gosec:disable\\b",
+          "message": "a gosec:disable directive silences gosec; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-bodyclose-handled",
+          "pattern": "bodyclose:handled\\b",
+          "message": "a bodyclose:handled directive silences bodyclose at every call of the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-revive-disable",
+          "pattern": "revive:disable",
+          "message": "a revive:disable directive silences revive; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-exhaustive-ignore",
+          "pattern": "exhaustive:ignore\\b",
+          "message": "an exhaustive:ignore directive silences exhaustive; it is a finding, and relief is a dated exception"
         }
       ]
     }
@@ -163,6 +188,26 @@
     {
       "rule": "gecq:suppression-nolint",
       "fixture": "suppressed"
+    },
+    {
+      "rule": "gecq:suppression-nosec",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gosec-disable",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-bodyclose-handled",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-revive-disable",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-exhaustive-ignore",
+      "fixture": "suppressed-directives"
     },
     {
       "rule": "go:file-not-linted",

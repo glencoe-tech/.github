@@ -66,18 +66,43 @@
           "message": "a nolint directive is a finding; relief is a dated exception",
           "pattern": "//\\s*nolint\\b",
           "rule": "suppression-nolint"
+        },
+        {
+          "message": "a #nosec directive silences gosec; it is a finding, and relief is a dated exception",
+          "pattern": "#nosec\\b",
+          "rule": "suppression-nosec"
+        },
+        {
+          "message": "a gosec:disable directive silences gosec; it is a finding, and relief is a dated exception",
+          "pattern": "gosec:disable\\b",
+          "rule": "suppression-gosec-disable"
+        },
+        {
+          "message": "a bodyclose:handled directive silences bodyclose at every call of the function; it is a finding, and relief is a dated exception",
+          "pattern": "bodyclose:handled\\b",
+          "rule": "suppression-bodyclose-handled"
+        },
+        {
+          "message": "a revive:disable directive silences revive; it is a finding, and relief is a dated exception",
+          "pattern": "revive:disable",
+          "rule": "suppression-revive-disable"
+        },
+        {
+          "message": "an exhaustive:ignore directive silences exhaustive; it is a finding, and relief is a dated exception",
+          "pattern": "exhaustive:ignore\\b",
+          "rule": "suppression-exhaustive-ignore"
         }
       ]
     }
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "831f99d414bc417c0f0c462934bb00f54fb767dfef9e8b79f91cfa2d8c57eeb6"
+    "profile.json": "288ec064af84ca760dbc6be709784a9e244f505d67fc1bf339749b02afaeebe6"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "af3e1841044342adc61fbaa1385daa64076d507e01b87e8afb7b6b40f3e9ce8b",
+  "digest": "cf2d9a2315c7ceae350bbb1c9714cd9a814a18c84384112edc7f3532d8a3874b",
   "effective_sources": [
     {
       "argv": [
@@ -98,7 +123,12 @@
     "golangci-lint:gosec in *_test.go: tests start processes and write temporary files on purpose"
   ],
   "material_rules": [
+    "gecq:suppression-bodyclose-handled",
+    "gecq:suppression-exhaustive-ignore",
+    "gecq:suppression-gosec-disable",
     "gecq:suppression-nolint",
+    "gecq:suppression-nosec",
+    "gecq:suppression-revive-disable",
     "go:file-not-linted",
     "go:file-not-linted",
     "go:file-not-linted",
@@ -287,5 +317,5 @@
     "gofmt": "go1.27.5",
     "golangci-lint": "2.16.0"
   },
-  "version": "2.2.0"
+  "version": "3.0.0"
 }
