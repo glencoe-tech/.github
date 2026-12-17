@@ -127,17 +127,22 @@ NOT_CODE_NAMES = {".terraform.lock.hcl"}
 # them is listed: an inline script that a browser runs as JavaScript (no `src`, a JavaScript type or none,
 # a body that is not empty), an event-handler attribute (`onclick=`, Alpine `x-on:`/`@click`, htmx
 # `hx-on`), or a `javascript:` URL. A false positive errs towards listing.
-_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)(?:</script\s*>|\Z)", re.IGNORECASE | re.DOTALL)
+# Every pattern stops at the next "<" or ">": a file of unclosed tags costs linear time, never quadratic.
+_SCRIPT = re.compile(r"<script\b([^<>]*?)(/?)>(.*?)(?:</script\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _SCRIPT_TYPE = re.compile(r"(?:^|\s)type\s*=\s*[\"']?([^\"'\s>]*)", re.IGNORECASE)
 _JAVASCRIPT_TYPES = {"", "module", "text/javascript", "application/javascript", "text/ecmascript",
-                     "application/ecmascript", "text/babel", "text/jsx", "text/typescript", "application/x-javascript"}
-_MARKUP_CODE = re.compile(r"<[a-z][^>]*\s(?:on[a-z]+|x-on:[\w.:-]+|@[\w.:-]+|hx-on(?::[\w.:-]*)?)\s*=|"
-                          r"\b(?:href|src|action|formaction|xlink:href)\s*=\s*[\"']?\s*javascript:|"
-                          r"http-equiv\s*=\s*[\"']?refresh[^>]*javascript:", re.IGNORECASE)
+                     "application/ecmascript", "text/babel", "text/jsx", "text/typescript", "application/x-javascript",
+                     "text/x-javascript", "text/jscript", "application/x-ecmascript", "text/x-ecmascript",
+                     "text/livescript", "text/javascript1.0", "text/javascript1.5"}
+_MARKUP_CODE = re.compile(r"<[a-z][^<>]*[\s/\"'](?:on[a-z]+|x-on:[\w.:-]+|@[\w.:-]+|v-on:[\w.:-]+|hx-on(?:[:-][\w.:-]*)?)\s*=|"
+                          r"<[a-z][^<>]*[\s/\"'](?:href|src|action|formaction|xlink:href)\s*=\s*[\"']?\s*javascript:|"
+                          r"<meta[^<>]*http-equiv\s*=\s*[\"']?refresh[^<>]*javascript:", re.IGNORECASE)
 
 
 def _markup_has_code(text: str) -> bool:
-    for attributes, body in _SCRIPT.findall(text):
+    for attributes, closed, body in _SCRIPT.findall(text):
+        if closed:
+            continue  # `<script href="a.js"/>`: an empty element, with no body
         kind = _SCRIPT_TYPE.search(attributes)
         if re.search(r"(?:^|\s)src\s*=", attributes, re.IGNORECASE) and not body.strip():
             continue
@@ -170,15 +175,19 @@ def unchecked_code(directory: Path, root: Path = ROOT) -> list[dict[str, str]]:
         kind = kind or UNPROFILED_NAMES.get(name) or UNPROFILED_SUFFIXES.get(Path(path).suffix.lower())
         kind = kind or next((value for part, value in UNPROFILED_DIRECTORIES.items() if part in Path(path).parts[:-1]), None)
         suffix = Path(path).suffix.lower()
-        if suffix in TEMPLATE_SUFFIXES:
-            rendered = path[: -len(suffix)]
+        rendered = path[: -len(suffix)] if suffix in TEMPLATE_SUFFIXES else None
+        if rendered is not None:
             code = any(fnmatch(rendered.lower(), pattern.lower()) for profile, pattern in claims if profile in CODE_PROFILES)
-            inner = UNPROFILED_SUFFIXES.get(Path(rendered).suffix.lower())
+            inner = UNPROFILED_NAMES.get(Path(rendered).name) or UNPROFILED_SUFFIXES.get(Path(rendered).suffix.lower())
             kind = f"template ({inner or 'code a profile checks'})" if (code or inner) else None
         try:
-            if suffix in (".html", ".htm", ".xhtml", ".svg"):
+            markup_suffix = Path(rendered).suffix.lower() if rendered is not None else suffix
+            if markup_suffix in (".html", ".htm", ".xhtml", ".svg"):
                 markup = (directory / path).read_bytes().decode("utf-8", errors="replace")  # all of it: a script ends a page
-                kind = f"{suffix[1:]} (inline code)" if _markup_has_code(markup) else None
+                if _markup_has_code(markup):
+                    kind = f"{markup_suffix[1:]} (inline code)" if rendered is None else f"template ({markup_suffix[1:]} with inline code)"
+                elif rendered is None:
+                    kind = None
                 head = b""
             else:
                 with open(directory / path, "rb") as handle:

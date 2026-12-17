@@ -954,14 +954,17 @@ class Census(unittest.TestCase):
             "short.html": '<button @click="open = true">x</button>\n',
             "htmx.html": '<div hx-on:click="run()"></div>\n',
             "late.html": "<p>" + "x" * 70000 + "</p><script>run()</script>\n",
-            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" onload="run()"></svg>\n'}
+            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" onload="run()"></svg>\n',
+            "slash.svg": "<svg/onload=run()></svg>\n", "vue.html": '<a v-on:click="go">x</a>\n',
+            "htmx-dash.html": '<div hx-on-click="run()"></div>\n', "legacy.html": '<script type="text/jscript">run()</script>\n'}
         quiet = {
             "vite.html": '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
             "email.html": "<p>Your code is {{ .Token }}</p>\n",
             "seo.html": '<script type="application/ld+json">{"@type": "Organization"}</script>\n',
             "shader.html": '<script type="x-shader/x-vertex">void main() {}</script>\n',
             "empty.html": "<script></script>\n",
-            "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n'}
+            "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n',
+            "closed.svg": '<svg><script href="a.js"/><text>prose that is not code</text></svg>\n'}
         with tempfile.TemporaryDirectory() as directory:
             found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, {**listed, **quiet}))}
         self.assertEqual(found, {name: Path(name).suffix.lower()[1:] + " (inline code)" for name in listed})
@@ -970,10 +973,23 @@ class Census(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
                                           "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n",
-                                          ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n"})
+                                          ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n",
+                                          "Makefile.j2": "all:\n\ttrue\n", "page.html.j2": "<script>run()</script>\n",
+                                          "page2.html.j2": "<p>{{ x }}</p>\n"})
             found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
         self.assertEqual(found, {"run.py.j2": "template (code a profile checks)", "app.rb.tpl": "template (ruby)",
-                                 ".githooks/pre-push": "shell", ".zshenv": "zsh"})
+                                 ".githooks/pre-push": "shell", ".zshenv": "zsh", "Makefile.j2": "template (make)",
+                                 "page.html.j2": "template (html with inline code)"})
+
+    def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
+        """A file of unclosed tags made the first patterns quadratic: 100 KB took 56 s (independent review)."""
+        import time
+        for unit in ("<a ", "<script ", "<meta http-equiv=refresh ", "<b onclick", "<a href=javascript"):
+            text = unit * (2_000_000 // len(unit))
+            started = time.monotonic()
+            qp._markup_has_code(text)
+            with self.subTest(unit=unit):
+                self.assertLess(time.monotonic() - started, 5.0)
 
     def test_a_path_nothing_can_check_is_listed(self) -> None:
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
