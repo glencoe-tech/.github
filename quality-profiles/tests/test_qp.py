@@ -180,7 +180,7 @@ class Tree(unittest.TestCase):
     def test_the_run_command_reports_every_kind_of_unchecked_path_and_fails(self) -> None:
         """Through the command line: a submodule and a dangling link whose name the profile does not
         match are both reported, each once, and `run` exits 1."""
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
             repo = self.repo(directory)
             inner = repo / "lib"
             subprocess.run(["git", "init", "-q", str(inner)], check=True)
@@ -193,7 +193,7 @@ class Tree(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]), \
                     contextlib.redirect_stdout(out):
-                status = qp.main(["run", "python", str(repo), "--target-python", str(make_venv(Path(directory) / "env"))])
+                status = qp.main(["run", "python", str(repo), "--target-python", str(make_venv(Path(outside) / "env"))])  # outside the checkout, as in CI
             found = json.loads(out.getvalue())
             self.assertEqual(status, 1)
             self.assertEqual(sorted((f["rule"], f["path"]) for f in found),
