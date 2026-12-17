@@ -984,8 +984,9 @@ class Census(unittest.TestCase):
     def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
         """A file of unclosed tags made the first patterns quadratic: 100 KB took 56 s (independent review)."""
         import time
-        for unit in ("<a ", "<script ", "<meta http-equiv=refresh ", "<b onclick", "<a href=javascript"):
-            text = unit * (2_000_000 // len(unit))
+        for prefix, unit in (("", "<a "), ("", "<script "), ("", "<meta http-equiv=refresh "), ("", "<b onclick"),
+                             ("", "<a href=javascript"), ("<meta ", "http-equiv=refresh ")):
+            text = prefix + unit * (2_000_000 // len(unit))
             started = time.monotonic()
             qp._markup_has_code(text)
             with self.subTest(unit=unit):

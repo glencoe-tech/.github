@@ -136,7 +136,7 @@ _JAVASCRIPT_TYPES = {"", "module", "text/javascript", "application/javascript", 
                      "text/livescript", "text/javascript1.0", "text/javascript1.5"}
 _MARKUP_CODE = re.compile(r"<[a-z][^<>]*[\s/\"'](?:on[a-z]+|x-on:[\w.:-]+|@[\w.:-]+|v-on:[\w.:-]+|hx-on(?:[:-][\w.:-]*)?)\s*=|"
                           r"<[a-z][^<>]*[\s/\"'](?:href|src|action|formaction|xlink:href)\s*=\s*[\"']?\s*javascript:|"
-                          r"<meta[^<>]*http-equiv\s*=\s*[\"']?refresh[^<>]*javascript:", re.IGNORECASE)
+                          r"<meta(?=[^<>]*http-equiv\s*=\s*[\"']?refresh)[^<>]*javascript:", re.IGNORECASE)
 
 
 def _markup_has_code(text: str) -> bool:
