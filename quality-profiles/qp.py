@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ast
 import bisect
+import collections
 import configparser
 import datetime as dt
 from fnmatch import fnmatch, fnmatchcase
@@ -513,15 +514,18 @@ def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], direc
             unloaded = {item["path"] for item in _run_tool({**profile, "build_tags": (), "_tag_set": tag_set}, lister,
                                                            directory, selected, dict(env if env is not None else os.environ))}
             loaded.append({path for path in selected if path not in unloaded})
-    reported = [{key(item) for item in run} for run in runs]
-    seen: set[str] = set()
+    # A finding is kept as many times as the one run that reports it most: two identical findings on one line
+    # (two unchecked calls) stay two, as they are without tags, so no fingerprint changes when tags are added.
+    counts = [collections.Counter(key(item) for item in run) for run in runs]
+    seen: collections.Counter[str] = collections.Counter()
     out: list[dict[str, Any]] = []
     for run in runs:
         for item in run:
-            if key(item) in seen:
+            name = key(item)
+            if seen[name] >= max(count[name] for count in counts):
                 continue
-            seen.add(key(item))
-            if item["rule"] in rules and not all(key(item) in reported[index]
+            seen[name] += 1
+            if item["rule"] in rules and not all(counts[index][name]
                                                  for index in range(len(sets)) if item["path"] in loaded[index]):
                 continue  # used by a build the repository names
             out.append(item)
