@@ -330,19 +330,24 @@ not check: a missing or empty directory, or not exactly one directory. Code is:
   notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
   linted), templates that render code such as `.erb` and `.mako`, and others);
 - a build or start-up file whose content is code (`Makefile`, `BUILD.bazel`, `.envrc`, `.bashrc`, a hook
-  under `.husky/`);
+  under `.husky/` or `.githooks/`);
+- a template, by what it renders: `run.py.j2` is code, `cloud-init.yaml.tftpl` is configuration;
 - a file whose first line, after any byte-order mark and blank lines, is `#!` (a script without a suffix,
   such as `bin/deploy`);
 - a file a profile would claim but for the case of its suffix (`deploy.SH`), listed under that profile;
-- HTML only for the code in it: a non-empty inline `<script>` that is JavaScript (not loaded by `src`, not
-  JSON data) or an event-handler attribute. Markup alone is not code.
+- HTML and SVG only for the code in them, read whole: a non-empty inline `<script>` a browser runs as
+  JavaScript (no type, or a JavaScript type such as `module` or `text/babel`; not JSON data, not a shader),
+  an event-handler attribute (`onclick=`, Alpine `x-on:` and `@click`, htmx `hx-on`), or a `javascript:`
+  URL. Markup alone is not code. It errs towards listing: any `on…=` attribute counts, and so does a
+  script inside an HTML comment.
 
 Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
-`.tftpl`) are not listed. Limits: a suffix missing from the list is not seen; a profile claims a file
+`.tftpl`) are not listed. Limits: a text scan cannot see JavaScript built at run time, such as
+`setAttribute("onclick", …)`; a suffix missing from the list is not seen; a profile claims a file
 by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
 skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
 `dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
-5, HTML with inline script 6, MDX 6, HCL 6, Mako 2, jq 1, two `#!` scripts without a suffix). The two scripts are test
+5, HTML with inline code 6, MDX 6, HCL 6, Mako 2, jq 1, two `#!` scripts without a suffix). The two scripts are test
 stubs that must be named `aws`; the shell profile claims scripts by their `#!` line in its 1.0.0 release.
 
 **Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
@@ -355,8 +360,12 @@ build, so its finding stands only when every run that loads the file reports it:
 tagged code calls is used, not dead. A set is only letters,
 digits, `_` and `.` joined by commas; anything else is refused before a tool runs, so a value cannot
 become another flag. `--build-tags` with no profile that builds with tags (no Go in the tree) is an
-error. The caller takes the sets from the default branch, so a pull request cannot change which code
-its own check sees.
+error. A caller must take the sets from the default branch, so that a pull request cannot change which
+code its own check sees (dropping a set only turns its files into coverage gaps, which fail). Identical
+findings on one line are kept as many times as one run reports them. A set that breaks the build is
+reported as `golangci-lint:typecheck` (not analysed, so it fails), and while it stands the linter's other
+findings in that package, `unused` among them, are not seen. A file for another platform
+(`x_windows.go`) is a platform, not a tag: tags do not cover it (see Known limits).
 
 ## Known limits
 
