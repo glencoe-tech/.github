@@ -57,9 +57,11 @@ binaries found them:
 | `//lint:ignore U1000`, `//lint:file-ignore U1000` (staticcheck's own checks ignore them; unused obeys them) | unused | `suppression-lint-ignore` |
 | `//line` or `/*line*/` (pointing at a file that is not Go, it drops a finding) | every linter | `suppression-line-directive` |
 
-The scan reads lines as Go does (a line ends only at a newline, and a carriage return inside a comment is
-deleted), so a directive cannot be split by a character a linter reads as a space. Except
-`bodyclose:handled`, golangci-lint 2.12.2 obeyed all of these too: the 2.x profiles did not report
+The suppression scan (every profile's) reads each file two ways and reports a match of either: lines as
+Python, JavaScript and YAML end them (at a carriage return too), and lines as Go ends them (at a newline
+only, with carriage returns deleted). So neither a directive split by a character a Go linter reads as a
+space nor one placed after a lone carriage return escapes it. Except `bodyclose:handled`, golangci-lint
+2.12.2 obeyed all of these too: the 2.x profiles did not report
 them. Probed and not obeyed: a block-comment `nolint`, `#NOSEC`, staticcheck checks under `lint:ignore`, and
 contextcheck's `@contextcheck` annotation. The suppressions check changed, which the release rule treats as
 a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the

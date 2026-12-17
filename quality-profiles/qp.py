@@ -601,22 +601,28 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
     out = []
     for path in files:
         try:
-            # Lines as Go reads them (and no language reads fewer): split at "\n" only, with every "\r" removed,
-            # since Go deletes "\r" inside a comment. `splitlines` also splits at \f, \v, U+0085, U+2028 and
-            # U+2029, which a linter may read as spaces inside one directive (an independent review showed
-            # `//gocyclo:<form feed>ignore` obeyed and unseen). Joining more text never hides a match.
-            # (Bytes, decoded here: `read_text` would turn each "\r" into a line end first.)
-            lines = (directory / path).read_bytes().decode("utf-8", errors="replace").replace("\r", "").split("\n")
+            # Bytes, decoded here: `read_text` would turn each "\r" into a line end before anything else.
+            text = (directory / path).read_bytes().decode("utf-8", errors="replace")
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
         for item in check["rules"]:
             # A file the profile's tools cannot check at all is reported once, whatever it contains.
             if item.get("every_file") and any(fnmatch(path, pattern) for pattern in item["every_file"]):
                 out.append({**_finding(item["rule"], path, 1, None, item["message"]), "rule": f"gecq:{item['rule']}", "check": check["id"]})
-        for number, line in enumerate(lines, start=1):
-            for rule, pattern, message in rules:
-                if pattern.search(line):
-                    out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
+        # Each file is read two ways and every match of either is reported. Python, JavaScript and YAML end a
+        # line at "\r" and the other `splitlines` breaks, so a pattern anchored at a line start or a word
+        # boundary needs those lines. Go ends a line only at "\n" and deletes "\r" in a comment, and a Go
+        # linter reads \f, \v, U+0085, U+2028 and U+2029 as spaces inside one directive
+        # (`//gocyclo:<form feed>ignore` is obeyed), so its directives need lines split at "\n" alone. Two
+        # independent reviews found a directive each single reading hid. A hit is reported at the line of the
+        # reading that found it; on a file with only "\n" or "\r\n" line ends both readings agree.
+        seen: set[tuple[str, int]] = set()
+        for lines in (text.splitlines(), text.replace("\r", "").split("\n")):
+            for number, line in enumerate(lines, start=1):
+                for rule, pattern, message in rules:
+                    if (rule, number) not in seen and pattern.search(line):
+                        seen.add((rule, number))
+                        out.append({**_finding(rule, path, number, None, message), "rule": f"gecq:{rule}", "check": check["id"]})
     return out
 
 

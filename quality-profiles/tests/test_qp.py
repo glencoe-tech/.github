@@ -246,6 +246,26 @@ class Tree(unittest.TestCase):
         self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 2 * n) for n in range(len(separators))]
                          + [("gecq:suppression-nosec", 14), ("gecq:suppression-nolint", 15), ("gecq:suppression-lint-ignore", 16)])
 
+    def test_a_directive_after_a_lone_carriage_return_is_still_found(self) -> None:
+        """Python, JavaScript and YAML end a line at a lone "\r" (or at \f for Python's indentation), so the
+        scan's Go-style reading must not be the only one: each of these was hidden by it in a review."""
+        cases = [("python", "t.py", 'import pytest\rpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "u.py", 'import pytest\n\fpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "v.py", "import typing\r\r\r@typing.no_type_check\rdef f(x: int) -> int:\n    return x\n", None),
+                 ("typescript", "w.test.ts", "const x = 1;\rit.only('a', () => {});\n", None)]
+        for profile, name, source, expected in cases:
+            checks = [c for c in qp.load_profile(profile, ROOT)["checks"] if c.get("parser") == "scan"]
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / name).write_text(source, encoding="utf-8", newline="")
+                now = {f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name])}
+                joined = (Path(directory) / name)
+                joined.write_text(source.replace("\r", "\n").replace("\n\f", "\n"), encoding="utf-8")
+                plain = {f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name])}
+            self.assertTrue(plain, f"{name}: the control finds nothing; the case tests nothing")
+            self.assertEqual(now, plain, name)
+            if expected:
+                self.assertIn(expected, now)
+
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
                                                  {"rule": "r", "pattern": "tflint-ignore", "message": "m"}]}
