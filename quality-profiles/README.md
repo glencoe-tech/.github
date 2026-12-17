@@ -58,7 +58,11 @@ environment, 117 real errors and no import failure with it.
   `--python-executable` gets a shim: the toolchain's own Python (`-I -S`), which prints that list as
   mypy's answer and runs nothing else. It never puts an environment directory on its own path: a second
   review showed that running mypy's `pyinfo.py` with those directories first imports `sysconfig` from
-  them, which is environment code.
+  them, which is environment code. The answer is the one the environment's own interpreter would give
+  (site-packages, then the `.pth` directories), so a module found in both resolves as Python would.
+- **No tool inherits a `PYTHON*` variable** from the gate's process. `PYTHONUSERBASE` pointed at the
+  environment made the toolchain's own mypy run the environment's `.pth` code (a third review). Every
+  tool starts without them, with user site-packages off.
 - An import mypy cannot resolve (`mypy:import-not-found`) is a coverage gap: a missing or incomplete
   environment cannot pass by being inventoried, and an optional import a repository really lacks needs a
   dated exception.

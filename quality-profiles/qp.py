@@ -209,7 +209,9 @@ def _search_shim(directory: Path, dirs: Sequence[str]) -> str:
     from nor puts on its path any directory of the repository's environment. (Running mypy's `pyinfo.py`
     with those directories on the path would import `sysconfig` from them, which is code the environment
     supplies.) Any other request is refused, so a change in how mypy asks fails loudly."""
-    answer = ascii((list(dirs[1:]), list(dirs[:1])))  # ASCII escapes: no output encoding can change it
+    # What mypy's pyinfo reports for the environment's own interpreter: its path (site-packages, then the
+    # `.pth` directories) and its site-packages. ASCII escapes, so no output encoding can change it.
+    answer = ascii((list(dirs), list(dirs[:1])))
     shim = directory / "python"
     shim.write_text(f"#!{sys.executable} -IS\n"
                     "import sys\n"
@@ -231,9 +233,21 @@ def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, s
     return env
 
 
+def tool_environment(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment a tool starts with: the given one (or the process's) without any `PYTHON*` variable.
+    Those change what a Python tool imports at start (`PYTHONUSERBASE` pointed at the repository's
+    environment made the toolchain's mypy run that environment's `.pth` code, in an independent review),
+    and nothing a tool needs comes from them. User site-packages are off and no bytecode is written."""
+    clean = {key: value for key, value in (os.environ if env is None else env).items() if not key.startswith("PYTHON")}
+    clean.update(PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
+    return clean
+
+
 def _run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[str]:
     """Run a tool. A tool that cannot be started (missing, or an argument or environment too large for the
-    system) is an error exit (2), never a traceback that reads as findings (1)."""
+    system) is an error exit (2), never a traceback that reads as findings (1). Every tool starts with
+    `tool_environment`."""
+    options["env"] = tool_environment(options.get("env"))
     try:
         return subprocess.run(list(argv), capture_output=True, text=True, check=False, **options)
     except OSError as error:

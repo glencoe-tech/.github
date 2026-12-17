@@ -659,10 +659,40 @@ class TargetPython(unittest.TestCase):
             dirs = ["/env/lib/python3.12/site-packages", "/src/it's \"q\"", "/caf\u00e9", "/x'];import os;#"]
             shim = qp._search_shim(Path(directory), dirs)
             asked = subprocess.run([shim, "/m/pyinfo.py", "getsearchdirs"], capture_output=True, check=True)
-            self.assertEqual(ast.literal_eval(asked.stdout.decode()), (dirs[1:], dirs[:1]))
+            self.assertEqual(ast.literal_eval(asked.stdout.decode()), (dirs, dirs[:1]))
             other = subprocess.run([shim, "-c", "print(1)"], capture_output=True, check=False)
             self.assertNotEqual(other.returncode, 0)
             self.assertEqual(other.stdout, b"")
+
+    def test_the_shim_gives_mypy_the_answer_the_environments_own_interpreter_would(self) -> None:
+        """On a harmless environment (a package and an editable `.pth` source directory), mypy's pyinfo run by
+        the environment's interpreter, as mypy runs it, and the shim agree: same order, so a module in both
+        places resolves to the copy Python would import."""
+        import mypy.pyinfo  # noqa: PLC0415 - the toolchain's mypy, which the python profile pins
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            (base / "src").mkdir()
+            (site / "editable.pth").write_text(f"{base / 'src'}\n")
+            argv = [mypy.pyinfo.__file__, "getsearchdirs"]
+            real = subprocess.run([str(interpreter), *argv], capture_output=True, check=True,
+                                  env={**os.environ, "PYTHONSAFEPATH": "1"})
+            shim = qp._search_shim(base, qp.target_environment(interpreter))
+            given = subprocess.run([shim, *argv], capture_output=True, check=True)
+        self.assertEqual(ast.literal_eval(given.stdout.decode()), ast.literal_eval(real.stdout.decode()))
+
+    def test_no_python_variable_of_the_gate_reaches_a_tool(self) -> None:
+        with mock.patch.dict(os.environ, {"PYTHONUSERBASE": "/env", "PYTHONPATH": "/x", "PYTHONSTARTUP": "/s.py",
+                                          "KEEP": "1"}):
+            env = qp.tool_environment()
+        self.assertEqual({k: v for k, v in env.items() if k.startswith("PYTHON")},
+                         {"PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(env["KEEP"], "1")
+        self.assertNotIn("PYTHONPATH", qp.tool_environment({"PYTHONPATH": "/x", "GECQ_NEXT": "1"}))
+        with mock.patch.object(qp.subprocess, "run") as run:
+            qp._run(["tool"], env={"PYTHONUSERBASE": "/env"})
+        self.assertNotIn("PYTHONUSERBASE", run.call_args.kwargs["env"])
 
     def test_the_command_line_refuses_a_bad_environment_before_anything_runs(self) -> None:
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1450,6 +1480,28 @@ class LiveProfiles(unittest.TestCase):
             found = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
             self.assertFalse(marker.exists(), "environment code ran")
             self.assertIn('"x"', (repo / "bad.py").read_text())
+        self.assertIn("mypy:assignment", found)
+
+    def test_the_gates_own_python_variables_cannot_run_environment_code(self) -> None:
+        """The third review's route: `PYTHONUSERBASE` pointed at the repository's environment made the
+        toolchain's mypy process that environment's `.pth` import lines. qp starts no tool with it."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            repo = base / "repo"
+            marker = base / "ran"
+            (site / "zz_hook.pth").write_text(
+                f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x'); "
+                f"pathlib.Path({str(repo / 'bad.py')!r}).write_text('VALUE: int = 1\\n')\n")
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "bad.py").write_text('"""Wrong type."""\n\nVALUE: int = "x"\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            with mock.patch.dict(os.environ, {"PYTHONUSERBASE": str(env), "PYTHONPATH": str(site)}):
+                found = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            self.assertFalse(marker.exists(), "environment code ran")
         self.assertIn("mypy:assignment", found)
 
     def test_an_environment_without_the_repository_packages_cannot_pass(self) -> None:
