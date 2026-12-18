@@ -962,7 +962,10 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
     with contextlib.ExitStack() as stack:
         for check in profile["checks"]:
             rewrite = _reader(check)
-            where = stack.enter_context(_tool_tree(directory, _selected(check, listed), rewrite)) if rewrite else directory
+            # golangci-lint loads Go files by itself (`./...`), including ones the listing leaves out
+            # (`node_modules/` when Git cannot list the tree), so those are rewritten too, listed or not.
+            reads = sorted(set(_selected(check, listed)) | set(_tree_files(directory, check.get("loads") or [])))
+            where = stack.enter_context(_tool_tree(directory, reads, rewrite)) if rewrite else directory
             found = run_check(profile, check, where, listed, env)
             if where != directory:
                 for item in found:
@@ -1009,9 +1012,11 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
     such a file by their own design, with no setting to stop them (revive, ineffassign, unused and some
     staticcheck checks). So no linter is shown one. In a comment that holds a marker as Go reads it (Go drops
     every carriage return inside a comment, so `// Code gen\rerated ...` is a header), exactly one byte per
-    marker changes: the space after its first word becomes `_` (`// Code_generated `). Nothing else moves or
-    changes: no carriage return, no comment boundary, no directive (`//line\r...` stays an ordinary comment),
-    no code or string, no line or column.
+    marker changes: the last letter of its second word changes case (`// Code generateD `), which every
+    reader of the header compares exactly. Nothing else moves or changes: no carriage return, comment boundary
+    or directive (`//line\r...` stays an ordinary comment), no code or string, no line or column, and a comment
+    still starts with the same word, so a rule that reads a doc comment's form (revive's `exported`) reports
+    what it would on the repository itself.
 
     staticcheck also reads raw lines, strings included. A line still starting with a marker after this can
     only be inside a raw string; qp refuses the file rather than change what the string holds."""
@@ -1022,11 +1027,12 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
         raw = [i for i in range(start, end) if text[i] != "\r"]  # where each character Go reads sits
         view = [text[i] for i in raw]
         for marker in markers:
-            gap = marker.index(" ", 3)  # the space after the marker's first word
+            first = marker.index(" ", 3)
+            flip = marker.index(" ", first + 1) - 1  # the last letter of the marker's second word
             at = "".join(view).find(marker)
             while at >= 0:
-                view[at + gap] = "_"
-                out[raw[at + gap]] = "_"
+                view[at + flip] = view[at + flip].swapcase()
+                out[raw[at + flip]] = view[at + flip]
                 at = "".join(view).find(marker, at + 1)
     hidden = "".join(out)
     for number, line in enumerate(hidden.split("\n"), start=1):
@@ -1164,6 +1170,18 @@ def _reader(check: Mapping[str, Any]) -> Callable[[str], str | None] | None:
     if check.get("reader") == "psql":
         return psql_as_sql
     return None
+
+
+def _tree_files(directory: Path, patterns: Sequence[str]) -> list[str]:
+    """Every file under `directory` matching a name pattern, whatever the listing kept out; `.git` is skipped
+    and symbolic links to directories are not followed (Go does not follow them either)."""
+    found: list[str] = []
+    for top, dirs, names in os.walk(directory) if patterns else []:
+        dirs[:] = [name for name in dirs if name != ".git"]
+        for name in names:
+            if any(fnmatch(name, pattern) for pattern in patterns):
+                found.append(Path(os.path.relpath(os.path.join(top, name), directory)).as_posix())
+    return found
 
 
 @contextlib.contextmanager
