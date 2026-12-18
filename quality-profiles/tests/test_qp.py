@@ -1265,7 +1265,6 @@ class PsqlScripts(unittest.TestCase):
             "SELECT count(*) FROM stdin;\n" + index + "\n": index,  # a table named stdin is not COPY
             "\\copy t from pstdin\n" + index + "\n": index,  # pstdin: psql's own input, not the script
             "SELECT 1 \\; " + index + "\n": index,  # `\\;` is a semicolon psql sends
-            "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n": "WHERE true; " + index[:-1] + ";",
             "\\\\ " + index + "\n": index,  # no command: only the backslashes go
         }
         for text, sent in cases.items():
@@ -1273,6 +1272,9 @@ class PsqlScripts(unittest.TestCase):
                 sql = qp.psql_as_sql(text) or text  # None: already plain SQL
                 self.assertIn(sent, sql)
                 self.assertEqual(sql.count("\n"), text.count("\n"))
+        # A value of more than one token is not read in place (psql reads it apart from its neighbours): it stops.
+        with self.assertRaisesRegex(qp.QualityError, ":extra is sent as SQL, and psql reads its value apart"):
+            qp.psql_as_sql("\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n")
 
     def test_what_psql_runs_and_no_profile_reads_is_refused(self) -> None:
         for text in ("SELECT 1;\n\\! rm -rf $HOME\n", "\\set x `date`\n", "SELECT 'DROP TABLE t' \\gexec\n",
@@ -1286,8 +1288,10 @@ class PsqlScripts(unittest.TestCase):
         """The second review's escapes, as psql 17 ran them: psql ends a meta-command's arguments at any backslash
         outside quotes, so the next command is read, and refused when it is one qp does not read."""
         index = "CREATE INDEX i ON t (c)"
-        sql = qp.psql_as_sql("\\echo hi \\set extra 'true; " + index + "'\nSELECT 1 WHERE :extra;\n")
-        self.assertIn("WHERE true; " + index + ";", sql)
+        # The \set after \echo is read: :extra is known (so its multi-token value stops the run, rather than
+        # "not one a \set gives").
+        with self.assertRaisesRegex(qp.QualityError, ":extra is sent as SQL, and psql reads its value apart"):
+            qp.psql_as_sql("\\echo hi \\set extra 'true; " + index + "'\nSELECT 1 WHERE :extra;\n")
         for text in ("\\echo hi \\! echo ran\nSELECT 1;\n", "SELECT '" + index + "' \\echo x \\gexec\n",
                      "SELECT 1 \\g (format=csv) |echo ran\n", "\\set target '|echo ran'\n\\o :target\nSELECT 1;\n",
                      "\\echo x \\o |cat\n", "\\i :file\n", "\\d t\n", "\\setenv A b\n"):
@@ -1300,7 +1304,8 @@ class PsqlScripts(unittest.TestCase):
         when the query fails or returns no row) and by itself (LAST_ERROR_MESSAGE holds the script's own error
         text), and a function named quote_literal may be the script's own (the fifth review's cases, run under
         psql 14 and 17). A `\\set` value is known only until psql may change it: an included file,
-        psql's own variables, or a `\\gset` whose column names the server derives (the sixth review's cases). Quoted
+        psql's own variables, or a `\\gset` whose column names the server derives (the sixth review's cases). And
+        its value must be one token set apart from its neighbours (the seventh review's cases). Quoted
         (`:'v'`, `:"v"`) and tested (`:{?v}`) uses are always safe."""
         for text in ("\\set a '2]; CREATE INDEX i ON t (c); SELECT ARRAY[1'\n\\set b 'ARRAY[1,2][1:a]'\nSELECT :b;\n",
                      "SELECT 'true; CREATE INDEX i ON t (c)' AS extra \\gset\nSELECT 1 WHERE :extra;\n",
@@ -1318,7 +1323,16 @@ class PsqlScripts(unittest.TestCase):
                      "\\set int4 1\nSELECT CAST('2' AS int) \\gset\nSELECT :int4;\n",  # the server names the column
                      "\\set x true\nSELECT ALL* FROM (SELECT 'true; CREATE INDEX i ON t (c); SELECT 1' AS x) s \\gset\n"
                      "SELECT 1 WHERE :x;\n",
-                     "\\set x true\nSELECT 1 AS a, 'true; CREATE INDEX i ON t (c)' x FROM s \\gset\nSELECT 1 WHERE :x;\n"):
+                     "\\set x true\nSELECT 1 AS a, 'true; CREATE INDEX i ON t (c)' x FROM s \\gset\nSELECT 1 WHERE :x;\n",
+                     # The seventh review's cases (psql 15): psql reads a value apart from its neighbours and the
+                     # server reads them joined; `\;` keeps the last query's result; a variable in a column name.
+                     "\\set m -\nSELECT 1 :m- ; CREATE INDEX i ON t (c);\n",
+                     "\\set q '''x'''\nSELECT E:q;\n",
+                     "\\set m 1\nSELECT 2:m;\n",
+                     "\\set x true\nSELECT 1 AS a FROM (SELECT 1) s0 \\; SELECT * FROM (SELECT "
+                     "'true; CREATE INDEX i ON t (c); SELECT 1' AS x) s \\gset\nSELECT 1 WHERE :x;\n",
+                     "\\set xfalse true\nSELECT 'true; CREATE INDEX i ON t (c); SELECT 1' AS x:{?nope} \\gset\n"
+                     "SELECT 1 WHERE :xfalse;\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "is sent as SQL|cannot be read in place"):
                 qp.psql_as_sql(text)
         sql = qp.psql_as_sql("\\set n 3\nSELECT id AS lead FROM p \\gset\n"
@@ -1332,6 +1346,12 @@ class PsqlScripts(unittest.TestCase):
             qp.psql_as_sql("\\set n 3\nSELECT TRIM(a) AS a, b::int AS n FROM p \\gset\nSELECT 1 LIMIT :n;\n")
         with self.assertRaisesRegex(qp.QualityError, ":n is sent as SQL"):
             qp.psql_as_sql("\\set n 3\nSELECT * FROM p \\gset\nSELECT 1 LIMIT :n;\n")
+        # One token set apart by spaces or punctuation reads as psql sends it; a variable in a \gset's WHERE clause
+        # does not hide its column names.
+        sql = qp.psql_as_sql("\\set s '''a'''\n\\set n 3\nSELECT * FROM t WHERE id=:s AND (k=:n) LIMIT :n;\n")
+        self.assertEqual(sql.splitlines()[2], "SELECT * FROM t WHERE id='a' AND (k=3) LIMIT 3;")
+        self.assertIn("LIMIT 3", qp.psql_as_sql("\\set n 3\n\\set s '''a'''\nSELECT id AS lead FROM p WHERE k = :s "
+                                                "\\gset\nSELECT 1 LIMIT :n;\n"))
 
     def test_a_dollar_continues_a_word_before_a_string(self) -> None:
         """`a$E'...'` is the identifier `a$E` and a standard string, as the server reads it (fifth review)."""

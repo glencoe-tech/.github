@@ -1088,6 +1088,11 @@ _ANY_VARIABLE = re.compile(r":(\w+)")  # psql's names also start with a digit or
 # A variable inside a value: psql expands it when the value is sent as SQL (`::` is a cast).
 _HOLDS_VARIABLE = re.compile(r"(?<!:):(?!:)(?:['\"]?[A-Za-z_]|\{\?)")
 _SQL_FILES = (".sql", ".psql", ".pgsql")
+# psql reads a variable's value as a buffer of its own: no token crosses its edge, while the server reads the joined
+# text. A bare `:v` is read only when its value is one token (a word, a number or a plain string) and the characters
+# on each side cannot join it (`:m-` with m `-` is `--` to the server, `E:q` with q `'x'` an escape string).
+_ONE_TOKEN = re.compile(r"[A-Za-z0-9_]+|'(?:[^'\\]|'')*'")
+_APART = set(" \t\n\r\f,;()[]=<>+-*/%^|~!:")
 # The variables psql sets itself while a script runs, so a `\\set` of one says nothing about its later value
 # (psql's documentation, "Variables", devel as of 2026-12-18; a later psql may add more).
 _PSQL_SETS = {"DBNAME", "ENCODING", "ERROR", "HOST", "LASTOID", "LAST_ERROR_MESSAGE", "LAST_ERROR_SQLSTATE",
@@ -1257,13 +1262,16 @@ def psql_as_sql(text: str) -> str | None:
     meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL,
     COPY data in the script (psql reads it as data only if the server accepts the COPY), a `\\set` value holding
     a variable, a bare `:v` whose value qp does not know (psql -v, a `\\gset`, psql itself, or an `\\if`
-    branch), and a string whose end depends on standard_conforming_strings."""
+    branch), a bare `:v` whose value is more than one token or touches what is next to it (psql reads a value
+    apart from its neighbours, the server joined: `:m-` with m `-` is a comment to the server only), a `\\gset`
+    after `\\;` (psql keeps the last query's result), and a string whose end depends on
+    standard_conforming_strings."""
     _strings_read_one_way(text)
     original, out, branches = text, [], 0
     undecided: set[str] = set()  # variables set inside a `\\if` branch
     queried = False  # a `\\gset` ran: psql may have set a variable of any name, digits first included
     i, n, state, dollar, depth = 0, len(text), "", "", 0
-    statement = ""  # the statement so far, outside quotes
+    statement = ""  # the statement so far, outside quotes; NUL marks where a variable was sent
     variables: dict[str, str] = {}
     plain_until = 0  # psql does not expand a variable inside its own value; values holding one are refused
     counted = [0, 1]  # a position and its line: a substituted value holds no line break, so lines never move
@@ -1361,7 +1369,9 @@ def psql_as_sql(text: str) -> str | None:
                 if name == "gset":
                     # The query may set any of these (and sets none when it fails or returns no row), so none of
                     # them holds a value qp knows any more.
-                    prefix, names, queried = (words[0] if words else ""), _gset_names(statement), True
+                    # `\\;` sends several queries and psql keeps the last result; a variable may build a column's name.
+                    names = None if ";" in statement else _gset_names(statement)
+                    prefix, queried = (words[0] if words else ""), True
                     for known in [known for known in variables if known.startswith(prefix)
                                   and (names is None or known[len(prefix):].lower() in names)]:
                         del variables[known]
@@ -1389,8 +1399,15 @@ def psql_as_sql(text: str) -> str | None:
                 if bare in undecided:
                     raise QualityError(f"line {line}: :{bare} is sent as SQL, and its value depends on an \\if "
                                        "branch qp cannot tell; the script cannot be checked")
+                if found:
+                    statement += "\0"  # a variable inside a column name makes the name one qp cannot tell
                 if bare in variables:
                     value = variables[bare]
+                    before, after = text[i - 1] if i else " ", text[found.end()] if found.end() < n else " "
+                    if not (_ONE_TOKEN.fullmatch(value) and before in _APART and after in _APART):
+                        raise QualityError(f"line {line}: :{bare} is sent as SQL, and psql reads its value apart from "
+                                           "what is next to it while the server reads them joined; send one word, "
+                                           "number or plain string, set off by spaces or punctuation")
                     text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
                     n, plain_until = len(text), i + len(value)
                     continue
