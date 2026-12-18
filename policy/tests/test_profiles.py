@@ -41,6 +41,8 @@ if command[:3] == ["python3", "-I", "-S"]:
     if qp[0] == "run":
         answer(*b["run"].get(qp[1], [0, []]))
     if qp[0] == "ratchet":
+        held = next(v.split(":")[0] for v in argv if v.endswith(":/baseline:ro"))
+        open(os.path.join(here, "ratchet-baseline.json"), "w").write(open(os.path.join(held, "baseline.json")).read())
         answer(*b["ratchet"])
 if command[0] == "modify-tracked":
     open(os.path.join(src, "code.py"), "a").write("# changed\n")
@@ -197,9 +199,15 @@ class Profiles(Repository):
         self.profiles_contract({"mode": "no-regressions", "baseline": {
             "inventory": "baseline.json", "owner": owner, "deadline": (deadline or date.today() + timedelta(days=30)).isoformat()}})
 
+    @staticmethod
+    def verdict(result="PASS", new=(), resolved=(), remaining=0):
+        """qp ratchet's real verdict shape: remaining is a count, resolved a list of fingerprints."""
+        return {"result": result, "new": list(new), "resolved": list(resolved), "remaining": remaining,
+                "excepted": 0, "exceptions_used": [], "expired_exceptions_in_use": []}
+
     def test_no_regressions_passes_on_a_pass_verdict_and_passes_no_exceptions(self):
         self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "code.py"}])
-        self.behave(census=["python"], run={}, ratchet=[0, {"result": "PASS", "new": [], "resolved": [], "remaining": ["f1"]}])
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict(remaining=1)])
         code, out = self.run_profiles()
         self.assertEqual(code, 0, out)
         self.assertIn("1 baseline finding(s) remain", out)
@@ -208,15 +216,42 @@ class Profiles(Repository):
         self.assertNotIn("--exceptions", ratchet)
         self.assertNotIn("--write", ratchet)
 
+    def test_a_verdict_of_another_shape_cannot_be_checked(self):
+        self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "code.py"}])
+        for bad in ({"result": "PASS", "new": [], "resolved": [], "remaining": ["f1"]},
+                    {"result": "PASS", "new": [], "remaining": 1},
+                    {"result": "PASS", "new": [], "resolved": [], "remaining": True},
+                    ["PASS"]):
+            self.behave(census=["python"], run={}, ratchet=[0, bad])
+            code, out = self.run_profiles()
+            self.assertEqual(code, 2, (bad, out))
+
     def test_no_regressions_refuses_new_findings(self):
         self.regressions([])
-        self.behave(census=["python"], run={}, ratchet=[1, {"result": "FAIL", "new": [{"path": "code.py", "rule": "E2"}]}])
+        self.behave(census=["python"], run={}, ratchet=[1, self.verdict("FAIL", new=[{"path": "code.py", "rule": "E2"}])])
         self.refuses(self.run_profiles(), "1 finding(s) not in the baseline", "code.py: E2")
 
     def test_pass_with_exceptions_is_not_a_pass(self):
         self.regressions([])
-        self.behave(census=["python"], run={}, ratchet=[0, {"result": "PASS WITH EXCEPTIONS", "new": []}])
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict("PASS WITH EXCEPTIONS")])
         self.assertEqual(self.run_profiles()[0], 1)
+
+    def test_fixed_findings_must_leave_the_baseline_in_the_same_pull_request(self):
+        self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "a"}, {"fingerprint": "f2", "rule": "E1", "path": "b"}])
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict(resolved=["f2"], remaining=1)])
+        self.refuses(self.run_profiles(), "1 baseline finding(s) are fixed", "remove them from", "f2")
+
+    def test_the_ratchet_reads_the_pull_requests_own_baseline(self):
+        self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "a"}, {"fingerprint": "f2", "rule": "E1", "path": "b"}])
+        # The fix and the shrunk inventory arrive together: allowed, and the shrunk one is what qp compares with.
+        self.write("code.py", "print(3)\n")
+        self.write(".github/policy/baseline.json", json.dumps({"findings": [{"fingerprint": "f1", "rule": "E1", "path": "a"}]}))
+        self.commit()
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict(remaining=1)])
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.fake, "ratchet-baseline.json")) as f:
+            self.assertEqual([x["fingerprint"] for x in json.load(f)["findings"]], ["f1"])
 
     def test_past_deadline_refuses(self):
         self.regressions([], deadline=date.today() - timedelta(days=1))
@@ -224,13 +259,35 @@ class Profiles(Repository):
 
     def test_baseline_may_only_shrink(self):
         self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "a"}, {"fingerprint": "f2", "rule": "E1", "path": "b"}])
-        self.behave(census=["python"], run={}, ratchet=[0, {"result": "PASS", "new": []}])
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict(remaining=1)])
         self.write(".github/policy/baseline.json", json.dumps({"findings": [{"fingerprint": "f1", "rule": "E1", "path": "a"}]}))
         self.commit()
         self.assertEqual(self.run_profiles()[0], 0)
         self.write(".github/policy/baseline.json", json.dumps({"findings": [{"fingerprint": "f9", "rule": "E1", "path": "a"}]}))
         self.commit()
         self.refuses(self.run_profiles(), "may only shrink")
+
+    def test_build_tags_reach_the_ratchet_too(self):
+        self.profiles_contract({"mode": "no-regressions", "build_tags": [["lifecycletest"]], "baseline": {
+            "inventory": "baseline.json", "owner": "o", "deadline": (date.today() + timedelta(days=30)).isoformat()}})
+        self.write(".github/policy/baseline.json", json.dumps({"findings": []}))
+        self.commit()
+        test_policy.git(self.dir, "branch", "-f", "base")
+        self.behave(census=["go"], run={}, ratchet=[0, self.verdict()])
+        self.assertEqual(self.run_profiles()[0], 0)
+        self.assertIn("--build-tags=lifecycletest", self.qp("ratchet"))
+
+    def test_a_contract_change_must_also_pass_under_what_it_proposes(self):
+        self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "code.py"}])
+        graduate = {**test_policy.CONTRACT, "profiles": {"mode": "clean"}}
+        self.write(".github/policy/contract.json", json.dumps(graduate))
+        self.commit()
+        # Passes under the current no-regressions contract, but the proposed clean-only one still finds f1.
+        self.behave(census=["python"], run={"python": [1, [{"path": "code.py", "rule": "E1"}]]}, ratchet=[0, self.verdict(remaining=1)])
+        self.refuses(self.run_profiles(), "under the proposed contract:", "code.py")
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict()])
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
 
     def test_clean_repository_cannot_return_to_no_regressions(self):
         c = {**test_policy.CONTRACT, "profiles": {"mode": "no-regressions", "baseline": {

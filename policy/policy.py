@@ -149,6 +149,10 @@ def contract(source: str, base: str) -> tuple[dict, dict | None, list[str]]:
     """
     declared = load(source, base)
     _, changed = changed_paths(source, base)
+    # The no-regressions baseline is not a rule but a list of findings: a pull request that fixes some removes
+    # them in the same change. `policy profiles` refuses any change to it but a shrink.
+    inventory = declared["profiles"].get("baseline", {}).get("inventory")
+    changed = [p for p in changed if p != inventory]
     own = [p for p in changed if p.startswith(POLICY_DIR + "/")]
     if not own:
         return declared, None, []
@@ -956,7 +960,25 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
         out = baseline_change(source, base, declared, proposed)
         if out:
             return out
-    spec = declared["profiles"]
+    elif declared["profiles"]["mode"] == NO_REGRESSIONS:
+        out = baseline_shrinks(source, base, declared["profiles"]["baseline"]["inventory"])
+        if out:
+            return out
+    out = profiles_under(source, base, declared["profiles"], policy_root, image, docker, scratch)
+    if proposed is not None and not out:
+        # A contract change must also pass under the configuration it proposes.
+        out = [f"under the proposed contract: {m}" for m in profiles_under(source, base, proposed["profiles"], policy_root, image, docker, scratch)]
+    return out
+
+
+def baseline_shrinks(source: str, base: str, path: str) -> list[str]:
+    grown = baseline_fingerprints(source, "HEAD", path) - baseline_fingerprints(source, base, path)
+    return [f"the no-regressions baseline may only shrink; this adds {len(grown)} finding(s)"] if grown else []
+
+
+def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: str, docker: str, scratch: str) -> list[str]:
+    """Runs the profiles under one `profiles` configuration."""
+    out: list[str] = []
     with tempfile.TemporaryDirectory(dir=scratch or None) as work:
         venv = os.path.join(work, "qp-env")
         os.mkdir(venv)
@@ -1000,8 +1022,9 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
             return out + ["profiles setup changed tracked files; it may only install dependencies"]
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
+        tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]]
         if spec["mode"] == NO_REGRESSIONS:
-            return out + regressions(tools, source, base, spec, target)
+            return out + regressions(tools, source, spec, target + tags)
         for name in census:
             version, mandatory = maturity(policy_root, name)
             tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]] if name == "go" else []
@@ -1023,29 +1046,38 @@ def profiles(source: str, base: str, policy_root: str, image: str, docker: str =
     return out
 
 
-def regressions(tools: Toolchain, source: str, base: str, spec: dict, target: list[str]) -> list[str]:
-    """Transitional mode: no finding beyond the base's baseline. No exception file is ever passed."""
+def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str]) -> list[str]:
+    """Transitional mode: nothing beyond the baseline, and the baseline only shrinks. The baseline read is the
+    pull request's own, already checked to be a subset of the base's. No exception file is ever passed."""
     baseline = spec["baseline"]
     if date.today() > baseline["deadline"]:
         return [f"the cleanup deadline {baseline['deadline']} (owner: {baseline['owner']}) has passed: "
                 "finish the cleanup and move the contract to clean-only"]
     with tempfile.TemporaryDirectory(dir=os.path.dirname(tools.venv)) as held:
-        inventory = os.path.join(held, "baseline.json")
-        with open(inventory, "w", encoding="utf-8") as f:
-            f.write(git(source, "show", f"{base}:{baseline['inventory']}"))
-        result = tools.qp("ratchet", "/src", "--inventory", "/baseline/baseline.json", *target, mounts=((held, "/baseline"),))
+        with open(os.path.join(held, "baseline.json"), "w", encoding="utf-8") as f:
+            f.write(git(source, "show", f"HEAD:{baseline['inventory']}"))
+        result = tools.qp("ratchet", "/src", "--inventory", "/baseline/baseline.json", *extra, mounts=((held, "/baseline"),))
     if result.returncode not in (0, 1):
         raise Unverifiable(f"qp ratchet exited {result.returncode}")
     try:
         verdict = json.loads(result.stdout)
     except json.JSONDecodeError as e:
         raise Unverifiable(f"qp ratchet printed no verdict: {e}") from e
+    # qp's verdict: result (str), new (list of findings), resolved (list of fingerprints), remaining (int).
+    if not (isinstance(verdict, dict) and isinstance(verdict.get("result"), str) and isinstance(verdict.get("new"), list)
+            and isinstance(verdict.get("resolved"), list) and type(verdict.get("remaining")) is int):
+        raise Unverifiable("qp ratchet's verdict does not have the expected fields")
+    new, resolved = verdict["new"], verdict["resolved"]
     print(f"no-regressions (owner {baseline['owner']}, clean by {baseline['deadline']}): "
-          f"{len(verdict.get('remaining', []))} baseline finding(s) remain, {len(verdict.get('resolved', []))} resolved")
-    if verdict.get("result") == "PASS":
-        return []
-    return [f"qp ratchet: {verdict.get('result')}; {len(verdict.get('new', []))} finding(s) not in the baseline"
-            f"\n{show(verdict.get('new', []))}"]
+          f"{verdict['remaining']} baseline finding(s) remain, {len(resolved)} resolved")
+    out = []
+    if verdict["result"] != "PASS" or new:
+        out.append(f"qp ratchet: {verdict['result']}; {len(new)} finding(s) not in the baseline\n{show(new)}")
+    if resolved:
+        # A fixed finding left in the baseline could come back unnoticed: the same pull request removes it.
+        out.append(f"{len(resolved)} baseline finding(s) are fixed: remove them from {baseline['inventory']} "
+                   f"in this pull request: {', '.join(map(str, resolved[:5]))}{' …' if len(resolved) > 5 else ''}")
+    return out
 
 
 
