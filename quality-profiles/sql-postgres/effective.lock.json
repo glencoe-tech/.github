@@ -3,8 +3,7 @@
     "squawk"
   ],
   "applies": [
-    "migrations/*.sql",
-    "*/migrations/*.sql"
+    "*.sql"
   ],
   "checks": {
     "migrations": {
@@ -15,7 +14,30 @@
         "json",
         "{files}"
       ],
+      "files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
       "parser": "squawk-json",
+      "tool": "squawk"
+    },
+    "sql": {
+      "argv": [
+        "--config",
+        "{profile}/squawk-sql.toml",
+        "--reporter",
+        "json",
+        "{files}"
+      ],
+      "files": [
+        "*.sql"
+      ],
+      "not_files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
+      "parser": "squawk-json",
+      "reader": "psql",
       "tool": "squawk"
     },
     "suppressions": {
@@ -30,13 +52,18 @@
     }
   },
   "configuration": {
-    "profile.json": "917aa55b2e009e3673f6dde03000f84cd127274c6751b90ff2aa26cdbb817a19",
+    "profile.json": "1de00f76c6dd3d1b9aab83f2e7cfbdbbc9abd3150bf2ca1f78a9885574e87874",
+    "squawk-sql.toml": "6392ca138d38ae2a15f432051d3323784474f77446ac586e42647cc5577ec7ea",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "54d8c46d3cf39caf6a7d58500001502ac235e6018d9f298f29fba5ec374c1a73",
+  "digest": "8bcbf6dfbf65753fdd6849159557272c8e77b6988b27334d04236061f3ed3802",
   "effective_sources": [
     {
       "file": "squawk.toml",
+      "kind": "toml"
+    },
+    {
+      "file": "squawk-sql.toml",
       "kind": "toml"
     }
   ],
@@ -45,6 +72,7 @@
     "gecq:suppression-squawk-ignore",
     "squawk:adding-required-field",
     "squawk:ban-drop-column",
+    "squawk:prefer-robust-stmts",
     "squawk:require-concurrent-index-creation",
     "squawk:require-timeout-settings"
   ],
@@ -55,6 +83,15 @@
   "profile": "sql-postgres",
   "rules": {},
   "settings": {
+    "squawk-sql.toml": {
+      "assume_in_transaction": false,
+      "excluded_rules": [
+        "require-timeout-settings",
+        "transaction-nesting",
+        "ban-uncommitted-transaction"
+      ],
+      "pg_version": "15.0"
+    },
     "squawk.toml": {
       "assume_in_transaction": true,
       "pg_version": "15.0"
@@ -75,5 +112,5 @@
   "tools": {
     "squawk": "2.43.0"
   },
-  "version": "0.3.0"
+  "version": "1.0.0"
 }

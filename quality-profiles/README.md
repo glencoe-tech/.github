@@ -20,7 +20,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
-| PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
+| PostgreSQL (`*.sql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -89,6 +89,23 @@ cgo form); each file's unused helper and ineffectual assignment is reported, and
 at least one of them when the linter reads the repository itself. Another test keeps a division written `a /\r*p`
 a division, so the errors after it are still reported. The toolchain image has no C compiler (`CGO_ENABLED=0`),
 so a cgo file is `go:file-not-linted`, never read through its generated output.
+
+**sql-postgres 1.0.0: every `*.sql` file, in the right dialect** (CTO, 2026-12-17: extend SQL coverage using
+the appropriate dialect). Every SQL file in the estate is PostgreSQL (Supabase, and sqlc with `engine: postgresql`).
+Migrations (`migrations/*.sql`, `*/migrations/*.sql`) keep the `migrations` check, every squawk rule on. Every
+other `*.sql` file (pgTAP tests, seeds, sqlc queries, operator scripts) gets the `sql` check: squawk with
+`squawk-sql.toml`, which leaves out three rules that assume a migration runner wrapping DDL in its own transaction
+(`require-timeout-settings`, `transaction-nesting`, `ban-uncommitted-transaction`; a test runs its own `BEGIN ...
+ROLLBACK`). They fired 176 times in the estate's tests and scripts. Stated limit: an operational script's DDL is
+not held to lock timeouts. Most of these files are psql scripts, so the check reads each as psql runs it
+(`psql_as_sql`): a meta-command (`\set`, `\if`, `\i`) sends the server nothing and becomes spaces, the `\g`
+family ends the statement before it, `COPY ... FROM STDIN` data is skipped to its `\.`, and a variable becomes a
+value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL; `::type` is a cast). Nothing
+inside quotes, comments or dollar-quoted bodies changes, and lines never move. squawk runs on a copy holding the
+rewritten files; the repository is never written. A file squawk still cannot parse is `squawk:syntax-error`,
+which cannot be inventoried. Measured on the estate's 7 SQL repositories, 2026-12-17: without the psql reading,
+about 5,000 syntax errors; with it, none, and 7 real findings in one repository's test tables. Code inside a false
+`\if` branch is still checked (psql would skip it), which errs towards checking more.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
@@ -323,7 +340,7 @@ submodule, a link out of the repository). It exits 1 when it lists any, 0 when n
 not check: a missing or empty directory, or not exactly one directory. Code is:
 
 - source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
-  notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
+  notebooks, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
   linted), templates that render code such as `.erb` and `.mako`, and others);
 - a build or start-up file whose content is code (`BUILD.bazel`, `CMakeLists.txt`, `.envrc`, `.bashrc`, a hook
   under `.husky/` or `.githooks/`). A Makefile (`Makefile`, `GNUmakefile`, `*.mk`) is build configuration

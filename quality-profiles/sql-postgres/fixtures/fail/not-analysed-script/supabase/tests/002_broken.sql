@@ -1,0 +1,4 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT plan(1) FROM;
+ROLLBACK;

@@ -40,7 +40,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parent
 SEVERITY_ORDER = {"off": 0, "info": 1, "warn": 2, "warning": 2, "error": 3}
@@ -435,10 +435,9 @@ def tool_version(profile: Mapping[str, Any], tool: str) -> str:
 
 
 def _selected(check: Mapping[str, Any], files: Sequence[str]) -> list[str]:
-    patterns = check.get("files")
-    if not patterns:
-        return list(files)
-    return [path for path in files if any(fnmatch(path, pattern) for pattern in patterns)]
+    patterns, excluded = check.get("files"), check.get("not_files") or []
+    chosen = list(files) if not patterns else [path for path in files if any(fnmatch(path, pattern) for pattern in patterns)]
+    return [path for path in chosen if not any(fnmatch(path, pattern) for pattern in excluded)]
 
 
 def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
@@ -960,10 +959,10 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
         tool_version(profile, tool)
     findings: list[dict[str, Any]] = list(unchecked)
     env = overlay_env(profile, files if files is not None else listed)
-    markers = sorted({marker for check in profile["checks"] for marker in check.get("generated_header_markers", [])})
-    with _tool_tree(directory, listed, markers) as tool_dir:
+    with contextlib.ExitStack() as stack:
         for check in profile["checks"]:
-            where = tool_dir if check.get("generated_header_markers") else directory
+            rewrite = _reader(check)
+            where = stack.enter_context(_tool_tree(directory, _selected(check, listed), rewrite)) if rewrite else directory
             found = run_check(profile, check, where, listed, env)
             if where != directory:
                 for item in found:
@@ -1032,13 +1031,143 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
     return out if out != text else None
 
 
+# psql runs a script's meta-commands itself and sends the server only SQL, with its variables already
+# substituted. The `\g` family ends the statement before it; every other meta-command sends nothing.
+_PSQL_ENDS_STATEMENT = {"g", "gx", "gset", "gexec", "gdesc", "crosstabview", "watch"}
+_PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
+
+
+def psql_as_sql(text: str) -> str | None:
+    """A psql script as the SQL the server receives, or None when it is already plain SQL.
+
+    Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command that runs to the end
+    of the line: it becomes spaces, or `;` for the `\\g` family, which ends the statement before it. A
+    `\\copy ... from stdin` and a `COPY ... FROM STDIN;` are followed by data up to a line `\\.`, which becomes
+    spaces. A variable becomes a value of its kind: `:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean,
+    `:v` NULL (`::type` is a cast, not a variable). Every line stays where it was, so findings keep their lines."""
+    out: list[str] = []
+    i, n, state, dollar, depth, in_data = 0, len(text), "", "", 0, False
+    statement = ""  # the current line's SQL so far, to see a `COPY ... FROM STDIN;`
+    while i < n:
+        c = text[i]
+        if in_data:  # one line of data, with its line break
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            in_data = text[i:end].rstrip("\r") != "\\."
+            out.append(" " * (end - i) + text[end:end + 1])
+            i = end + 1
+            continue
+        if state == "":
+            if c == "\n":
+                in_data = bool(re.search(r"\bfrom\s+stdin\s*;\s*$", statement, re.IGNORECASE))
+                statement = ""
+                out.append(c)
+                i += 1
+                continue
+            if text.startswith("--", i):
+                end = text.find("\n", i)
+                end = n if end < 0 else end
+                out.append(text[i:end])
+                i = end
+                continue
+            if text.startswith("/*", i):
+                state, depth = "block", 1
+                out.append("/*")
+                i += 2
+                continue
+            if c == "'":
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
+                state = "escape" if escaped else "single"
+            elif c == '"':
+                state = "double"
+            elif c == "$" and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+                found = _DOLLAR_QUOTE.match(text, i)
+                if found:
+                    state, dollar = "dollar", found.group(0)
+                    out.append(dollar)
+                    statement += dollar
+                    i = found.end()
+                    continue
+            elif c == "\\":
+                end = text.find("\n", i)
+                end = n if end < 0 else end
+                command = re.match(r"\\([A-Za-z]+)", text[i:end])
+                name = command.group(1) if command else ""
+                out.append((";" if name in _PSQL_ENDS_STATEMENT else " ") + " " * (end - i - 1))
+                # The rest of this line is then read as data (it is empty), so the data starts on the next line.
+                in_data = name == "copy" and bool(re.search(r"\bfrom\s+p?stdin\b", text[i:end], re.IGNORECASE))
+                i = end
+                continue
+            elif c == ":" and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
+                found = _PSQL_VARIABLE.match(text, i)
+                if found:
+                    value = "'x'" if found.group(1) else '"x"' if found.group(2) else "true" if found.group(3) else "NULL"
+                    out.append(value)
+                    statement += value
+                    i = found.end()
+                    continue
+            out.append(c)
+            statement += c
+            i += 1
+            continue
+        if state == "block":
+            if text.startswith("/*", i):
+                depth += 1
+            elif text.startswith("*/", i):
+                depth -= 1
+                state = "block" if depth else ""
+            else:
+                out.append(c)
+                i += 1
+                continue
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if state == "dollar":
+            if text.startswith(dollar, i):
+                out.append(dollar)
+                i += len(dollar)
+                state = ""
+                continue
+        elif state == "escape" and c == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif state in ("single", "escape", "double"):
+            quote = '"' if state == "double" else "'"
+            if text.startswith(quote * 2, i):
+                out.append(quote * 2)
+                i += 2
+                continue
+            if c == quote:
+                state = ""
+        out.append(c)
+        statement += c if state else ""
+        i += 1
+    result = "".join(out)
+    if result.count("\n") != text.count("\n"):
+        raise QualityError("reading the psql script moved its lines")  # a defect in this reader, never a pass
+    return None if result == text else result
+
+
+def _reader(check: Mapping[str, Any]) -> Callable[[str], str | None] | None:
+    """How a check's tool must read its files when it cannot read them as they are."""
+    markers = check.get("generated_header_markers")
+    if markers:
+        return lambda text: hide_generated_header(text, markers)
+    if check.get("reader") == "psql":
+        return psql_as_sql
+    return None
+
+
 @contextlib.contextmanager
-def _tool_tree(directory: Path, files: Sequence[str], markers: Sequence[str]) -> Iterator[Path]:
-    """The tree a header-reading tool runs in: the repository itself when no checked file carries a
-    generated-code header, otherwise a copy (without `.git`) where `hide_generated_header` rewrote those files.
+def _tool_tree(directory: Path, files: Sequence[str], rewrite: Callable[[str], str | None]) -> Iterator[Path]:
+    """The tree a check's tool runs in: the repository itself when `rewrite` changes none of the check's files,
+    otherwise a copy (without `.git`) holding the rewritten files. A rewrite keeps every line where it was.
     Paths in the copy are the repository's, so findings need no translation; the repository is never written."""
     hidden: dict[str, str] = {}
-    for path in files if markers else []:
+    for path in files:
         try:
             # Bytes, never `read_text`: its newline translation turns a lone carriage return into a line break,
             # which moves every line after it and breaks a marker Go would still read.
@@ -1046,7 +1175,7 @@ def _tool_tree(directory: Path, files: Sequence[str], markers: Sequence[str]) ->
         except OSError:
             continue  # a file that cannot be read is the tools' own error to report
         try:
-            rewritten = hide_generated_header(text, markers)
+            rewritten = rewrite(text)
         except QualityError as error:
             raise QualityError(f"{path}: {error}") from error
         if rewritten is not None:
