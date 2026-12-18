@@ -1057,24 +1057,88 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
 
 # psql runs a script's meta-commands itself and sends the server only SQL, with its variables already
 # substituted. The `\g` family ends the statement before it; every other meta-command sends nothing.
-_PSQL_ENDS_STATEMENT = {"g", "gx", "gset", "gexec", "gdesc", "crosstabview", "watch"}
+_PSQL_ENDS_STATEMENT = {"g", "gx", "gset", "gdesc", "crosstabview", "watch"}
+# Meta-commands whose argument is the rest of the line, never ended by `\\`.
+_PSQL_WHOLE_LINE = {"!", "copy"}
+# What psql runs that no profile can read: a shell command, or SQL built from a query's result.
+_PSQL_PIPES = {"g", "gx", "o", "out", "w", "write"}
+_PSQL_INCLUDES = {"i", "include", "ir", "include_relative"}
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
+_PSQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[+S]*|[^A-Za-z_\s]")
+_RELATION = r"(?:only\s+)?[\w$\"]+(?:\s*\.\s*[\w$\"]+)*(?:\s*\([^()]*\))?"
+_COPY_FROM_STDIN = re.compile(rf"(?:^|;)\s*copy\s+{_RELATION}\s+from\s+stdin\b", re.IGNORECASE)
+_COPY_META_FROM_STDIN = re.compile(rf"^\s*{_RELATION}\s+from\s+stdin\b", re.IGNORECASE)
+_SQL_FILES = (".sql", ".psql", ".pgsql")
+_PSQL_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "r": "\r", "f": "\f"}
+
+
+def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[str], int]:
+    """A meta-command's arguments as psql reads them, and where they end: at `\\` outside quotes (SQL
+    resumes after it) or at the end of the line. Single quotes are removed (`''` is a quote, `\n` and the like
+    are escapes); double quotes are kept, as psql keeps them. A backtick runs a shell command: refused."""
+    words: list[str] = []
+    word, quote, i = None, "", start
+    while i < end:
+        c = text[i]
+        if quote == "'":
+            if c == "'" and text.startswith("''", i):
+                word += "'"
+                i += 2
+                continue
+            if c == "'":
+                quote = ""
+            elif c == "\\" and i + 1 < end:
+                word += _PSQL_ESCAPES.get(text[i + 1], text[i + 1])
+                i += 1
+            else:
+                word += c
+        elif quote == '"':
+            word += c
+            quote = "" if c == '"' else quote
+        elif c == "`":
+            raise QualityError(f"line {line}: a backtick runs a shell command from psql, which no profile checks")
+        elif c == "\\" and text.startswith("\\\\", i):
+            break
+        elif c.isspace():
+            if word is not None:
+                words.append(word)
+            word = None
+        else:
+            word = (word or "") + ("" if c == "'" else c)
+            quote = c if c in "'\"" else ""
+        i += 1
+    if word is not None:
+        words.append(word)
+    return words, i
 
 
 def psql_as_sql(text: str) -> str | None:
     """A psql script as the SQL the server receives, or None when it is already plain SQL.
 
-    Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command that runs to the end
-    of the line: it becomes spaces, or `;` for the `\\g` family, which ends the statement before it. A
-    `\\copy ... from stdin` and a `COPY ... FROM STDIN;` are followed by data up to a line `\\.`, which becomes
-    spaces. A variable becomes a value of its kind: `:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean,
-    `:v` NULL (`::type` is a cast, not a variable). Every line stays where it was, so findings keep their lines."""
-    out: list[str] = []
+    Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command. It and its arguments
+    become spaces up to a `\\` (after which SQL resumes) or the end of the line; the `\\g` family becomes `;`,
+    which ends the statement before it. `\\;` and `\\:` are SQL. After a `COPY <table> ... FROM STDIN`
+    statement or a `\\copy <table> ... from stdin`, the script's lines up to `\\.` are data and become spaces.
+    A variable becomes what psql sends: `\\set`'s value where the script sets one (psql reads the substituted
+    text as SQL), otherwise a value of its kind: `:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean,
+    `:v` NULL (`::type` is a cast). Every line stays where it was, so findings keep their lines.
+
+    What psql runs that no profile reads is refused (QualityError): a shell command (`\\!`, a backtick, a
+    `|command` output, `\\copy ... program`), `\\gexec` (SQL built from a query's rows) and an included file
+    that is not SQL. Stated limit: a variable set outside the script (`-v`) or from a query (`\\gset`) is
+    read as NULL, so SQL built through one is not seen."""
+    original, out = text, []
     i, n, state, dollar, depth, in_data = 0, len(text), "", "", 0, False
-    statement = ""  # the current line's SQL so far, to see a `COPY ... FROM STDIN;`
+    statement, copy_next = "", False  # the statement so far outside quotes; data follows this line
+    variables: dict[str, str] = {}
+    plain_until = 0  # a substituted value is not substituted again (psql does not recurse)
+    counted = [0, 1]  # a position and its line: a substituted value holds no line break, so lines never move
     while i < n:
         c = text[i]
+        if c == "\\":
+            counted[:] = [i, counted[1] + text.count("\n", counted[0], i)]
+        line = counted[1]
         if in_data:  # one line of data, with its line break
             end = text.find("\n", i)
             end = n if end < 0 else end
@@ -1084,8 +1148,7 @@ def psql_as_sql(text: str) -> str | None:
             continue
         if state == "":
             if c == "\n":
-                in_data = bool(re.search(r"\bfrom\s+stdin\s*;\s*$", statement, re.IGNORECASE))
-                statement = ""
+                in_data, copy_next = copy_next, False
                 out.append(c)
                 i += 1
                 continue
@@ -1100,31 +1163,77 @@ def psql_as_sql(text: str) -> str | None:
                 out.append("/*")
                 i += 2
                 continue
-            if c == "'":
+            if c == ";":
+                copy_next = copy_next or bool(_COPY_FROM_STDIN.search(statement))
+                statement = ""
+            elif c == "'":
                 escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
                 state = "escape" if escaped else "single"
+                statement += "''"
             elif c == '"':
                 state = "double"
+                statement += '"q"'
             elif c == "$" and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
                 found = _DOLLAR_QUOTE.match(text, i)
                 if found:
                     state, dollar = "dollar", found.group(0)
                     out.append(dollar)
-                    statement += dollar
+                    statement += "''"
                     i = found.end()
                     continue
+            elif c == "\\" and i + 1 < n and text[i + 1] in ";:":  # SQL: psql sends the character itself
+                out.append(text[i + 1] + " ")
+                statement += ";" if text[i + 1] == ";" else ":"
+                i += 2
+                continue
             elif c == "\\":
                 end = text.find("\n", i)
                 end = n if end < 0 else end
-                command = re.match(r"\\([A-Za-z]+)", text[i:end])
-                name = command.group(1) if command else ""
-                out.append((";" if name in _PSQL_ENDS_STATEMENT else " ") + " " * (end - i - 1))
-                # The rest of this line is then read as data (it is empty), so the data starts on the next line.
-                in_data = name == "copy" and bool(re.search(r"\bfrom\s+p?stdin\b", text[i:end], re.IGNORECASE))
-                i = end
+                named = _PSQL_NAME.match(text, i + 1, end)
+                name = named.group(0) if named else ""
+                after = named.end() if named else i + 1
+                if name in ("", "\\"):  # no command: only the backslashes go, and what follows is read as SQL
+                    out.append(" " * (after - i))
+                    i = after
+                    continue
+                if name in _PSQL_WHOLE_LINE:
+                    words, stop = text[after:end].split(), end
+                    args = text[after:end]
+                else:
+                    words, stop = _psql_arguments(text, after, end, line)
+                    args = ""
+                if name == "!" or (name == "copy" and re.search(r"\bprogram\b", args, re.IGNORECASE)):
+                    raise QualityError(f"line {line}: psql runs a shell command here, which no profile checks")
+                if name in _PSQL_PIPES and words and words[0].startswith("|"):
+                    raise QualityError(f"line {line}: psql sends output to a shell command here, which no profile checks")
+                if name == "gexec":
+                    raise QualityError(f"line {line}: \\gexec runs each result row as SQL, which no profile can read")
+                if name in _PSQL_INCLUDES and not (words and words[0].lower().endswith(_SQL_FILES)):
+                    raise QualityError(f"line {line}: psql runs an included file that is not SQL, which no profile checks")
+                if name == "set" and words:
+                    if any("\n" in word or "\r" in word for word in words[1:]):
+                        raise QualityError(f"line {line}: a psql variable holding a line break cannot be read in place")
+                    variables[words[0]] = "".join(words[1:])
+                elif name == "unset" and words:
+                    variables.pop(words[0], None)
+                # `\\` is part of the meta-command; SQL resumes after it.
+                stop = stop + 2 if text.startswith("\\\\", stop) else stop
+                ends = name in _PSQL_ENDS_STATEMENT
+                out.append((";" if ends else " ") + " " * (stop - i - 1))
+                if ends:
+                    copy_next = copy_next or bool(_COPY_FROM_STDIN.search(statement))
+                    statement = ""
+                if name == "copy" and _COPY_META_FROM_STDIN.match(args):
+                    copy_next = True
+                i = stop
                 continue
-            elif c == ":" and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
+            elif c == ":" and i >= plain_until and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
                 found = _PSQL_VARIABLE.match(text, i)
+                if found and found.group(4) in variables:
+                    value = variables[found.group(4)]
+                    text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
+                    n, plain_until = len(text), i + len(value)
+                    continue
                 if found:
                     value = "'x'" if found.group(1) else '"x"' if found.group(2) else "true" if found.group(3) else "NULL"
                     out.append(value)
@@ -1167,12 +1276,11 @@ def psql_as_sql(text: str) -> str | None:
             if c == quote:
                 state = ""
         out.append(c)
-        statement += c if state else ""
         i += 1
     result = "".join(out)
-    if result.count("\n") != text.count("\n"):
+    if result.count("\n") != original.count("\n"):
         raise QualityError("reading the psql script moved its lines")  # a defect in this reader, never a pass
-    return None if result == text else result
+    return None if result == original else result
 
 
 def _reader(check: Mapping[str, Any]) -> Callable[[str], str | None] | None:

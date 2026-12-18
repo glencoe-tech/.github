@@ -3,7 +3,9 @@
     "squawk"
   ],
   "applies": [
-    "*.sql"
+    "*.sql",
+    "*.psql",
+    "*.pgsql"
   ],
   "checks": {
     "migrations": {
@@ -30,7 +32,9 @@
         "{files}"
       ],
       "files": [
-        "*.sql"
+        "*.sql",
+        "*.psql",
+        "*.pgsql"
       ],
       "not_files": [
         "migrations/*.sql",
@@ -52,11 +56,11 @@
     }
   },
   "configuration": {
-    "profile.json": "1de00f76c6dd3d1b9aab83f2e7cfbdbbc9abd3150bf2ca1f78a9885574e87874",
-    "squawk-sql.toml": "6392ca138d38ae2a15f432051d3323784474f77446ac586e42647cc5577ec7ea",
+    "profile.json": "fce0215ec72d35711f99e57ac11866977aa4ce79e5c9c4c665ef7fdccbb232ed",
+    "squawk-sql.toml": "db26018798655819dd0efdf9f22734f81252303cca3820b82fa44a5edd3e3fc6",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "8bcbf6dfbf65753fdd6849159557272c8e77b6988b27334d04236061f3ed3802",
+  "digest": "f1819aade98967314bef2b304094a29c433280b26290bfe8b358d32c6fd1831c",
   "effective_sources": [
     {
       "file": "squawk.toml",

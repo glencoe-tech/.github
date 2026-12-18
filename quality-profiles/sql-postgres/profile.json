@@ -5,7 +5,9 @@
     "squawk:syntax-error"
   ],
   "applies": [
-    "*.sql"
+    "*.sql",
+    "*.psql",
+    "*.pgsql"
   ],
   "tools": {
     "squawk": {
@@ -44,7 +46,9 @@
       "tool": "squawk",
       "parser": "squawk-json",
       "files": [
-        "*.sql"
+        "*.sql",
+        "*.psql",
+        "*.pgsql"
       ],
       "not_files": [
         "migrations/*.sql",

@@ -1186,6 +1186,38 @@ class PsqlScripts(unittest.TestCase):
         self.assertEqual([line.strip() for line in sql.splitlines()],
                          ["COPY t (a) FROM STDIN;", "", "", "", "SELECT 1;", "", "", "", "SELECT 2;"])
 
+    def test_sql_the_review_found_hidden_reaches_the_reader(self) -> None:
+        """An independent review's escapes: each line's CREATE INDEX was blanked, so squawk never saw it."""
+        index = "CREATE INDEX i ON t (c);"
+        cases = {
+            "\\echo starting \\\\ " + index + "\n": index,  # SQL after `\\` is sent
+            "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n": index,  # a string is not COPY
+            "SELECT count(*) FROM stdin;\n" + index + "\n": index,  # a table named stdin is not COPY
+            "COPY (SELECT 1 FROM stdin) TO STDOUT;\n" + index + "\n": index,
+            "\\copy t from pstdin\n" + index + "\n": index,  # pstdin: psql's own input, not the script
+            "SELECT 1 \\; " + index + "\n": index,  # `\\;` is a semicolon psql sends
+            "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n": "WHERE true; " + index[:-1] + ";",
+            "\\\\ " + index + "\n": index,  # no command: only the backslashes go
+        }
+        for text, sent in cases.items():
+            with self.subTest(text=text):
+                sql = qp.psql_as_sql(text) or text  # None: already plain SQL
+                self.assertIn(sent, sql)
+                self.assertEqual(sql.count("\n"), text.count("\n"))
+
+    def test_copy_with_options_starts_data_and_data_ends_at_its_line(self) -> None:
+        text = "COPY public.t (a, b) FROM STDIN WITH (FORMAT csv);\n1,2\n\\.\nSELECT 1;\n"
+        self.assertEqual([line.strip() for line in qp.psql_as_sql(text).splitlines()],
+                         ["COPY public.t (a, b) FROM STDIN WITH (FORMAT csv);", "", "", "SELECT 1;"])
+
+    def test_what_psql_runs_and_no_profile_reads_is_refused(self) -> None:
+        for text in ("SELECT 1;\n\\! rm -rf $HOME\n", "\\set x `date`\n", "SELECT 'DROP TABLE t' \\gexec\n",
+                     "SELECT 1 \\g |sh\n", "\\o |mail x\n", "\\copy t from program 'curl x'\n",
+                     "\\i setup.txt\n", "\\ir\n", "\\set v 'a\\nb'\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+        self.assertIsNotNone(qp.psql_as_sql("\\i setup.sql\n\\ir lib/x.psql\n\\set x '`date`'\n"))
+
     def test_only_migrations_get_the_migration_rules(self) -> None:
         checks = {check["id"]: check for check in qp.load_profile("sql-postgres")["checks"]}
         files = ["migrations/1.sql", "supabase/migrations/2.sql", "supabase/tests/3.sql", "queries/4.sql"]
@@ -2107,6 +2139,32 @@ class LiveProfiles(unittest.TestCase):
             found = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
         self.assertLessEqual({("golangci-lint:errcheck", "b/b.go", 12), ("golangci-lint:errcheck", "b/b.go", 13)}, found)
         self.assertFalse({f for f in found if f[1] != "b/b.go" or f[2] > 14}, found)
+
+    def test_sql_a_psql_script_sends_is_checked_wherever_it_sits(self) -> None:
+        """An independent review's escapes, live: each CREATE INDEX is a statement psql sends, so squawk reports it
+        on its own line; a script that runs a shell command stops the run."""
+        index = "CREATE INDEX i ON t (c);"
+        scripts = {
+            "scripts/a.sql": "\\echo starting \\\\ " + index + "\n",
+            "scripts/b.sql": "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n",
+            "scripts/c.psql": "\\copy t from pstdin\n" + index + "\n",
+            "scripts/d.pgsql": "SELECT 1 \\; " + index + "\n",
+            "scripts/e.sql": "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
+            "scripts/f.sql": "COPY t (c) FROM STDIN WITH (FORMAT csv);\n1\n\\.\n" + index + "\n",
+        }
+        lines = {"scripts/a.sql": 1, "scripts/b.sql": 2, "scripts/c.psql": 2, "scripts/d.pgsql": 1,
+                 "scripts/e.sql": 2, "scripts/f.sql": 4}
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for name, text in scripts.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(text)
+            found = {(f["path"], f["line"]) for f in qp.run_profile("sql-postgres", repo, ROOT)
+                     if f["rule"] == "squawk:require-concurrent-index-creation"}
+            self.assertEqual(found, set(lines.items()))
+            (repo / "scripts" / "g.sql").write_text("SELECT 1;\n\\! rm -rf \"$HOME/x\"\n")
+            with self.assertRaisesRegex(qp.QualityError, "line 2: psql runs a shell command"):
+                qp.run_profile("sql-postgres", repo, ROOT)
 
     def test_a_carriage_return_in_code_hides_nothing(self) -> None:
         """The reviewer's bypass, live: with a marker comment present, `a /\r*p` stays a division in the copy, so

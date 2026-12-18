@@ -20,7 +20,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
-| PostgreSQL (`*.sql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
+| PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -97,22 +97,35 @@ a division written `a /\r*p` stays a division, and `//line\r...` holding a marke
 the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
 so a cgo file is `go:file-not-linted`, never read through its generated output.
 
-**sql-postgres 1.0.0: every `*.sql` file, in the right dialect** (CTO, 2026-12-17: extend SQL coverage using
-the appropriate dialect). Every SQL file in the estate is PostgreSQL (Supabase, and sqlc with `engine: postgresql`).
-Migrations (`migrations/*.sql`, `*/migrations/*.sql`) keep the `migrations` check, every squawk rule on. Every
-other `*.sql` file (pgTAP tests, seeds, sqlc queries, operator scripts) gets the `sql` check: squawk with
-`squawk-sql.toml`, which leaves out three rules that assume a migration runner wrapping DDL in its own transaction
-(`require-timeout-settings`, `transaction-nesting`, `ban-uncommitted-transaction`; a test runs its own `BEGIN ...
-ROLLBACK`). They fired 176 times in the estate's tests and scripts. Stated limit: an operational script's DDL is
-not held to lock timeouts. Most of these files are psql scripts, so the check reads each as psql runs it
-(`psql_as_sql`): a meta-command (`\set`, `\if`, `\i`) sends the server nothing and becomes spaces, the `\g`
-family ends the statement before it, `COPY ... FROM STDIN` data is skipped to its `\.`, and a variable becomes a
-value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL; `::type` is a cast). Nothing
-inside quotes, comments or dollar-quoted bodies changes, and lines never move. squawk runs on a copy holding the
-rewritten files; the repository is never written. A file squawk still cannot parse is `squawk:syntax-error`,
-which cannot be inventoried. Measured on the estate's 7 SQL repositories, 2026-12-17: without the psql reading,
-about 5,000 syntax errors; with it, none, and 7 real findings in one repository's test tables. Code inside a false
-`\if` branch is still checked (psql would skip it), which errs towards checking more.
+**sql-postgres 1.0.0: every `*.sql`, `*.psql` and `*.pgsql` file, read as PostgreSQL** (CTO, 2026-12-17: extend
+SQL coverage using the appropriate dialect). Migrations (`migrations/*.sql`, `*/migrations/*.sql`) keep the
+`migrations` check, every squawk rule on. Every other SQL file (pgTAP tests, seeds, sqlc queries, operator
+scripts) gets the `sql` check: squawk with `squawk-sql.toml`, which leaves out three rules, each with its measured
+reason in that file (`require-timeout-settings` 168 hits; `transaction-nesting` 9 and `ban-uncommitted-transaction`
+1, all false). Stated limit: an operational script's DDL is not held to lock timeouts, and an operator script that
+leaves a transaction open or commits early is not reported.
+
+Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`). A meta-command and its
+arguments become spaces up to a `\\` (SQL after it is sent, so it is read) or the end of the line; the `\g` family
+ends the statement before it; `\;` and `\:` are SQL. After a `COPY <table> ... FROM STDIN` statement (any options)
+or a `\copy <table> ... from stdin`, the script's lines up to `\.` are data; `from pstdin` is psql's own input, so
+the next line is SQL. A variable becomes what psql sends: the value `\set` gives it in the script (read as SQL, as
+psql reads it), otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL;
+`::type` is a cast). Nothing inside quotes, comments or dollar-quoted bodies changes, and lines never move.
+What psql runs that no profile reads stops the run (exit 2): a shell command (`\!`, a backtick, `\g |cmd`,
+`\o |cmd`, `\copy ... program`), `\gexec` (SQL built from a query's rows), and an included file that is not SQL.
+Stated limit: a variable set outside the script (`psql -v`) or from a query (`\gset`) is read as NULL, so SQL
+built through one is not seen. Code inside a false `\if` branch is still checked (psql would skip it), which errs
+towards checking more. squawk runs on a copy holding the rewritten files; the repository is never written. An
+independent review found five ways the first reader hid SQL (after `\\`, after a string ending `from stdin;`, after
+`\copy ... pstdin`, behind `\!`, and through a `\set` variable); each is a test.
+
+A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
+repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)
+reports 10,905, all in SQL that is not PostgreSQL as squawk reads it: Cloudflare D1 (SQLite) migrations in vendro
+(2,825), ClickHouse migrations in axentra-core, and an axentra-core schema whose statements are separated by a
+`-- >>>AXSTMT<<<` marker instead of semicolons (7,713). Those repositories cannot pass this profile until their
+SQL is checked in its own dialect or written as PostgreSQL scripts.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy

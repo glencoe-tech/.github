@@ -1,7 +1,12 @@
 # GECQ-001 sql-postgres profile: SQL outside migrations (tests, seeds, queries, scripts), read as psql runs it.
-# Every squawk rule is on except three that assume a migration runner wrapping DDL in its own transaction.
-# A test or script manages its own transaction (pgTAP's BEGIN ... ROLLBACK); in the estate's tests and scripts
-# they fired 176 times (2026-12-17). Stated limit: an operational script's DDL is not held to lock timeouts.
+# Every squawk rule is on except three, each measured on the estate's tests and scripts (2026-12-17, squawk 2.43.0):
+# - require-timeout-settings: 168 hits. It asks every DDL statement for lock and statement timeouts, which a
+#   test or seed does not set. Stated limit: an operational script's DDL is not held to lock timeouts.
+# - transaction-nesting: 9 hits, all false. 7 are `ROLLBACK TO SAVEPOINT` (or the ROLLBACK after one), which
+#   squawk reads as ending the transaction; 2 are the second branch of a psql `\if` (COMMIT or ROLLBACK),
+#   because the reader keeps both branches.
+# - ban-uncommitted-transaction: 1 hit, false: a pgTAP suite that runs in one transaction its harness rolls back.
+# Stated limit: an operator script that leaves a transaction open or commits early is not reported.
 pg_version = "15.0"
 assume_in_transaction = false
 excluded_rules = ["require-timeout-settings", "transaction-nesting", "ban-uncommitted-transaction"]
