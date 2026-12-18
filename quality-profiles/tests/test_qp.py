@@ -1311,6 +1311,26 @@ class LiveProfiles(unittest.TestCase):
             with self.assertRaisesRegex(qp.QualityError, r"github-actions/security: zizmor exited 1"):
                 qp.run_profile("github-actions", repo, ROOT)
 
+    def test_every_go_finding_reaches_the_ratchet_uncapped(self) -> None:
+        """golangci-lint's defaults report at most 3 issues with the same text, 50 per linter and one per line,
+        so a finding past a cap never reaches the ratchet (glencoe-tech/.github#55)."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            # Sixty-six unchecked calls, all from one linter (past the cap of 50 per linter) and many with the
+            # same text (past the cap of 3), and one line that two linters report (past the cap of one per line).
+            steps = [f'\tos.Remove("stale{n}.txt")' for n in range(5)] + [f"\tstep{n:02d}()" for n in range(60)]
+            steps.append('\tos.Chmod("shared.txt", 0o777)')
+            helpers = "".join(f"\nfunc step{n:02d}() error {{ return os.ErrClosed }}\n" for n in range(60))
+            source = ("// Package main removes files.\npackage main\n\nimport \"os\"\n\nfunc main() {\n"
+                      + "\n".join(steps) + "\n}\n" + helpers)
+            (repo / "main.go").write_text(source)
+            chmod_line = source.splitlines().index('\tos.Chmod("shared.txt", 0o777)') + 1
+            found = qp.run_profile("go", repo, ROOT)
+        self.assertEqual(len([f for f in found if f["rule"] == "golangci-lint:errcheck"]), 66, found)
+        self.assertLessEqual({"golangci-lint:errcheck", "golangci-lint:gosec"},
+                             {f["rule"] for f in found if f["line"] == chmod_line}, found)
+
     def test_a_json_tofu_file_is_linted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
