@@ -180,7 +180,8 @@ class RealProfiles(Repository):
         os.makedirs(os.path.join(self.dir, "sub"))  # as a checkout leaves an uninitialised submodule
         self.assertIn("160000", subprocess.run(["git", "-C", self.dir, "ls-files", "-s", "sub"], capture_output=True, text=True).stdout)
         code, out = self.run_profiles()
-        self.assertEqual(code, 0, out)  # setup, the plant included, succeeded; the submodule is not checked code
+        # Setup, the plant included, succeeded (the gitlink itself is then refused as code no profile checks).
+        self.assertNotIn("profiles setup failed", out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "sub", ".git")), "setup wrote into the checkout")
         # actions/checkout's post-job cleanup (removeSubmoduleGitConfig).
         subprocess.run(["git", "-C", self.dir, "submodule", "foreach", "--recursive", "true"], capture_output=True)
