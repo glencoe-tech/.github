@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -191,6 +192,18 @@ class Profiles(Repository):
             leaked = set(c["env"]) - allowed - {"LC_CTYPE", "__CF_USER_TEXT_ENCODING", "PWD", "SHLVL", "_"}
             self.assertFalse(leaked, c["env"])
             self.assertFalse({"-e", "--env", "--env-file"} & set(c["argv"]))
+
+    def test_the_runners_git_filters_stay_out_of_the_clone(self):
+        """The checkout leaves LFS files as pointers; a runner-wide LFS filter must not fail (or fetch) them."""
+        self.write(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+        self.write("big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 1\n")
+        self.commit()
+        runner = os.path.join(self.fake, "runner-gitconfig")
+        with open(runner, "w") as f:
+            f.write("[filter \"lfs\"]\n\tsmudge = false\n\tclean = false\n\trequired = true\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": runner}):
+            code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
 
     # --- no-regressions (transitional) ------------------------------------------------------------
     def regressions(self, findings, deadline=None, owner="owner@example.invalid"):

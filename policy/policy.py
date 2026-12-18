@@ -90,8 +90,8 @@ def parse(content: bytes) -> dict:
 
 
 # --- git -----------------------------------------------------------------------------------------
-def git(source: str, *args: str) -> str:
-    done = subprocess.run(["git", "-C", source, *args], capture_output=True, text=True)
+def git(source: str, *args: str, env: dict | None = None) -> str:
+    done = subprocess.run(["git", "-C", source, *args], capture_output=True, text=True, env=env)
     if done.returncode:
         raise Unverifiable(f"git {args[0]} failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -993,9 +993,12 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
         # The containers get a clone of the pull request's commit, never the checkout itself, and the clone
         # goes with this directory: nothing setup writes (a repository planted in a gitlink's directory, say)
         # is ever met by a later git command on the runner, ours or the checkout action's cleanup.
+        # The runner's own Git configuration stays out of the clone (its LFS filter above all, which would fetch
+        # what the checkout deliberately left as pointers): the clone holds exactly the checkout's files.
+        bare = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_LFS_SKIP_SMUDGE": "1"}
         checked = os.path.join(work, "src")
-        git(work, "clone", "--quiet", "--no-checkout", os.path.abspath(source), checked)
-        git(checked, "checkout", "--quiet", "--detach", git(source, "rev-parse", "HEAD"))
+        git(work, "clone", "--quiet", "--no-checkout", os.path.abspath(source), checked, env=bare)
+        git(checked, "checkout", "--quiet", "--detach", git(source, "rev-parse", "HEAD"), env=bare)
         tools = Toolchain(docker, image, checked, mounted, venv)
 
         result = tools.qp("census", "/src")
@@ -1029,7 +1032,7 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
                 return out + [f"profiles setup failed: {' '.join(command)}"]
         # Setup could plant a repository (with a core.fsmonitor command) in a gitlink's writable directory:
         # submodules are not looked into, and no fsmonitor runs.
-        if git(checked, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
+        if git(checked, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all", env=bare):
             return out + ["profiles setup changed tracked files; it may only install dependencies"]
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
