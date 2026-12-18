@@ -964,23 +964,64 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))
 
 
+def _go_comments(text: str) -> list[tuple[int, int]]:
+    """Where Go's scanner finds comments: `//` to the end of the line and `/*` to the first `*/`, never inside a
+    string, raw string or rune literal. Only adjacent characters open one: `a /\r*p` is a division."""
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif c == "/" and text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] not in (c, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            i = min(j + 1, n)
+            continue
+        elif c == "`":
+            end = text.find("`", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        else:
+            i += 1
+            continue
+        spans.append((i, end))
+        i = end
+    return spans
+
+
 def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
-    """The text with no generated-code header left for a tool to read, or None when it has none.
+    """The Go source with no generated-code header left for a linter to read, or None when it has none.
 
     A generated-code header is free text, so anyone can write it on a hand-written file. Some linters skip
     such a file by their own design, with no setting to stop them (revive, ineffassign, unused and some
-    staticcheck checks). So no linter is shown one: each marker gets `(qp) ` after its `// `, and a
-    file is generated or hand-written alike. Go drops every carriage return inside a comment before it reads one
-    (`// Code gen\rerated ...` is a header to Go), so a file holding a marker loses its carriage returns
-    first. Lines are unchanged, so every finding keeps its line."""
-    plain = text.replace("\r", "")
-    if not any(marker in plain for marker in markers):
+    staticcheck checks). So no linter is shown one. Only comments change, and only one that holds a marker as
+    Go reads it (Go drops every carriage return inside a comment, so `// Code gen\rerated ...` is a header):
+    its carriage returns become spaces (never removed, so `*\r/` cannot become `*/`) and each marker loses
+    the space after its first word (`// Code_generated `). Code, strings and line lengths are unchanged.
+
+    staticcheck also reads raw lines, strings included. A line still starting with a marker after this can
+    only be inside a raw string; qp refuses the file rather than change what the string holds."""
+    if not any(marker in text.replace("\r", "") for marker in markers):
         return None
-    for marker in markers:
-        plain = plain.replace(marker, marker.replace("// ", "// (qp) ", 1))
-    if any(marker in plain for marker in markers):
-        raise QualityError("a generated-code header survived hiding")  # a marker the replacement cannot break
-    return plain
+    out = text
+    for start, end in reversed(_go_comments(text)):
+        comment = text[start:end]
+        if any(marker in comment.replace("\r", "") for marker in markers):
+            comment = comment.replace("\r", " ")
+            for marker in markers:
+                comment = comment.replace(marker, marker.replace(" ", "_", 2).replace("_", " ", 1))
+            out = out[:start] + comment + out[end:]
+    for number, line in enumerate(out.split("\n"), start=1):
+        if any(line.removesuffix("\r").startswith(marker) for marker in markers):
+            raise QualityError(f"line {number} reads as a generated-code header to staticcheck but is not a comment "
+                               "(a raw string); qp cannot hide it without changing the string, so the file cannot be checked")
+    return out if out != text else None
 
 
 @contextlib.contextmanager
@@ -996,7 +1037,10 @@ def _tool_tree(directory: Path, files: Sequence[str], markers: Sequence[str]) ->
             text = (directory / path).read_bytes().decode("utf-8", errors="surrogateescape")
         except OSError:
             continue  # a file that cannot be read is the tools' own error to report
-        rewritten = hide_generated_header(text, markers)
+        try:
+            rewritten = hide_generated_header(text, markers)
+        except QualityError as error:
+            raise QualityError(f"{path}: {error}") from error
         if rewritten is not None:
             hidden[path] = rewritten
     if not hidden:
