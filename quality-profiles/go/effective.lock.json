@@ -57,6 +57,10 @@
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ],
+      "generated_header_markers": [
+        "// Code generated ",
+        "// Created by cgo - DO NOT EDIT"
+      ],
       "parser": "golangci-json",
       "tool": "golangci-lint",
       "whole_build": {
@@ -127,12 +131,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "9533840c1148bb40724ae4d64045e85e25e694f02a27e5c8776f61c79ca0c103"
+    "profile.json": "897260816ab65e58f21c46a1e598d1978d0300b0c0f53a4c8a51767c4478de21"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "d372b772c9561d9ae2b5b480ba601d78ea3c598b48b0b08f7bb2395381317f3d",
+  "digest": "b43f79bd4e4312a2404d57e7db4905daf6861152a671c5f1bb4f4e106f0ed8e1",
   "effective_sources": [
     {
       "argv": [

@@ -25,6 +25,7 @@ import ast
 import bisect
 import collections
 import configparser
+import contextlib
 import datetime as dt
 from fnmatch import fnmatch, fnmatchcase
 import hashlib
@@ -39,7 +40,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parent
 SEVERITY_ORDER = {"off": 0, "info": 1, "warn": 2, "warning": 2, "error": 3}
@@ -964,9 +965,117 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
         tool_version(profile, tool)
     findings: list[dict[str, Any]] = list(unchecked)
     env = overlay_env(profile, files if files is not None else listed)
-    for check in profile["checks"]:
-        findings.extend(run_check(profile, check, directory, listed, env))
+    markers = sorted({marker for check in profile["checks"] for marker in check.get("generated_header_markers", [])})
+    with _tool_tree(directory, listed, markers) as tool_dir:
+        for check in profile["checks"]:
+            where = tool_dir if check.get("generated_header_markers") else directory
+            found = run_check(profile, check, where, listed, env)
+            if where != directory:
+                for item in found:
+                    item["message"] = item["message"].replace(str(where), str(directory))
+            findings.extend(found)
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))
+
+
+def _go_comments(text: str) -> list[tuple[int, int]]:
+    """Where Go's scanner finds comments: `//` to the end of the line and `/*` to the first `*/`, never inside a
+    string, raw string or rune literal. Only adjacent characters open one: `a /\r*p` is a division."""
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif c == "/" and text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] not in (c, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            i = min(j + 1, n)
+            continue
+        elif c == "`":
+            end = text.find("`", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        else:
+            i += 1
+            continue
+        spans.append((i, end))
+        i = end
+    return spans
+
+
+def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
+    """The Go source with no generated-code header left for a linter to read, or None when it has none.
+
+    A generated-code header is free text, so anyone can write it on a hand-written file. Some linters skip
+    such a file by their own design, with no setting to stop them (revive, ineffassign, unused and some
+    staticcheck checks). So no linter is shown one. In a comment that holds a marker as Go reads it (Go drops
+    every carriage return inside a comment, so `// Code gen\rerated ...` is a header), exactly one byte per
+    marker changes: the space after its first word becomes `_` (`// Code_generated `). Nothing else moves or
+    changes: no carriage return, no comment boundary, no directive (`//line\r...` stays an ordinary comment),
+    no code or string, no line or column.
+
+    staticcheck also reads raw lines, strings included. A line still starting with a marker after this can
+    only be inside a raw string; qp refuses the file rather than change what the string holds."""
+    if not any(marker in text.replace("\r", "") for marker in markers):
+        return None
+    out = list(text)
+    for start, end in _go_comments(text):
+        raw = [i for i in range(start, end) if text[i] != "\r"]  # where each character Go reads sits
+        view = [text[i] for i in raw]
+        for marker in markers:
+            gap = marker.index(" ", 3)  # the space after the marker's first word
+            at = "".join(view).find(marker)
+            while at >= 0:
+                view[at + gap] = "_"
+                out[raw[at + gap]] = "_"
+                at = "".join(view).find(marker, at + 1)
+    hidden = "".join(out)
+    for number, line in enumerate(hidden.split("\n"), start=1):
+        if any(line.removesuffix("\r").startswith(marker) for marker in markers):
+            raise QualityError(f"line {number} reads as a generated-code header to staticcheck but is not a comment "
+                               "(a raw string); qp cannot hide it without changing the string, so the file cannot be checked")
+    return hidden if hidden != text else None
+
+
+@contextlib.contextmanager
+def _tool_tree(directory: Path, files: Sequence[str], markers: Sequence[str]) -> Iterator[Path]:
+    """The tree a header-reading tool runs in: the repository itself when no checked file carries a
+    generated-code header, otherwise a copy (without `.git`) where `hide_generated_header` rewrote those files.
+    Paths in the copy are the repository's, so findings need no translation; the repository is never written."""
+    hidden: dict[str, str] = {}
+    for path in files if markers else []:
+        try:
+            # Bytes, never `read_text`: its newline translation turns a lone carriage return into a line break,
+            # which moves every line after it and breaks a marker Go would still read.
+            text = (directory / path).read_bytes().decode("utf-8", errors="surrogateescape")
+        except OSError:
+            continue  # a file that cannot be read is the tools' own error to report
+        try:
+            rewritten = hide_generated_header(text, markers)
+        except QualityError as error:
+            raise QualityError(f"{path}: {error}") from error
+        if rewritten is not None:
+            hidden[path] = rewritten
+    if not hidden:
+        yield directory
+        return
+    with tempfile.TemporaryDirectory(prefix="qp-tree-") as scratch:
+        copy = Path(scratch) / "tree"
+        shutil.copytree(directory, copy, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+        root = copy.resolve()
+        for path, text in hidden.items():
+            target = copy / path
+            if not target.parent.resolve().is_relative_to(root):
+                raise QualityError(f"{path}: its directory leads outside the repository; it cannot be checked")
+            if target.is_symlink():
+                target.unlink()  # write the copy's own file, never the link's target
+            target.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+        yield copy
 
 
 # --------------------------------------------------------------------------- effective configuration lock

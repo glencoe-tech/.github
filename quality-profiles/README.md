@@ -18,11 +18,11 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
-| Go | `go` | golangci-lint 2.16.0 (generated files included, with the header limit below; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
+| Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
-| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 | 6 |
+| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
 | CSS and SCSS | `styles` | Stylelint 18.2.0 (standard and standard-scss), Prettier | 6 |
 | JSON and YAML | `config-files` | Prettier 3.10.2: must parse, and one format | 3 |
@@ -72,11 +72,26 @@ contextcheck's `@contextcheck` annotation. The suppressions check changed, which
 a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the
 estate's Go code, measured 2026-12-17: only the `nolint` directives already reported).
 
-**Limit: the generated-code header.** A file whose header says `// Code generated ... DO NOT EDIT.` is
-still analysed by errcheck, gosec, exhaustive, bodyclose, noctx and the other linters (the profile turns
-golangci-lint's own generated-file filter off), but revive, ineffassign, unused and some staticcheck checks
-skip it by their own design. Real generated code (sqlc, protoc) carries the header, so it cannot be a
-finding. A hand-written file carrying it escapes those four linters; a reviewer sees the header in the diff.
+**A generated-code header hides nothing** (CTO, 2026-12-17: hand-written code must not escape analysis by
+declaring itself generated). The header is free text, and some linters skip a file that carries it by their own
+design, with no setting to stop them (revive, ineffassign, unused, some staticcheck checks); the profile already
+turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file has a
+comment holding `// Code generated ` or `// Created by cgo - DO NOT EDIT` as Go reads it (Go drops carriage
+returns inside a comment), golangci-lint runs on a copy of the tree (without `.git`) where exactly one byte per
+marker changes: the space after its first word becomes `_` (`// Code_generated `). No carriage return, comment
+boundary or directive changes (`//line\r...` stays an ordinary comment, as Go reads it in the repository), and no
+code, string, line or column, so every finding keeps its place; the repository is never written. staticcheck
+also reads raw lines, strings included: a raw string's line that starts with a marker cannot be hidden without
+changing the string, so qp refuses that file (exit 2). In the estate's 120 Go files, 9 are rewritten (the sqlc
+output and qp's own fixture) and none is refused, measured 2026-12-17. gofmt, `go list` and the directive scan read the
+repository's own bytes. Real generated code is checked like any other: on the estate's sqlc output (4 files in the
+Go template, 4 in backline) it added no finding, measured 2026-12-17. Tests write the header seven ways (plain,
+CRLF, a carriage return inside it, after the package clause, in a block comment, after a byte-order mark, the old
+cgo form); each file's unused helper and ineffectual assignment is reported, and a control shows each form hiding
+at least one of them when the linter reads the repository itself. Two more tests come from independent reviews:
+a division written `a /\r*p` stays a division, and `//line\r...` holding a marker stays an ordinary comment, so
+the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
+so a cgo file is `go:file-not-linted`, never read through its generated output.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
@@ -392,10 +407,11 @@ findings in that package, `unused` among them, are not seen. A file for another 
   were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
   2026-12-14: baselines of 131 and 25 findings, each repository passing `ratchet` against its own baseline,
   and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
-- **zizmor drops a workflow its schema rejects** (for example a job-level `concurrency: 1`) with only a
-  warning, and reports no finding for it, when another workflow in the repository is valid
-  (glencoe-tech/.github#54). The fix (`--strict-collection`) changes the invocation, so it is a major
-  version of github-actions. Until it lands, no repository is enrolled in the github-actions profile.
+- **A workflow zizmor's schema rejects stops the github-actions run (1.0.0, glencoe-tech/.github#54).** Before
+  1.0.0, zizmor dropped such a workflow (for example one with a job-level `concurrency: 1`) with only a warning
+  when another workflow was valid, so that file got no security finding at all. zizmor now runs with
+  `--strict-collection`: the run fails with "could not check" (exit 2) until the workflow is fixed. It is
+  never carried as debt.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
