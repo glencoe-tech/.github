@@ -1,7 +1,8 @@
 {
   "name": "go",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "not_analysed": ["golangci-lint:typecheck"],
+  "coverage_gaps": ["go:file-not-linted"],
   "applies": [
     "*.go"
   ],

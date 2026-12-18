@@ -713,6 +713,8 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "always_on_tools": sorted(profile.get("always_on_tools", [])),
         "effective_sources": profile["effective"],
         "not_analysed": sorted(profile.get("not_analysed", []), key=_entry_key),
+        # Only where declared, so a profile without coverage gaps keeps the lock it had.
+        **({"coverage_gaps": sorted(profile["coverage_gaps"], key=_entry_key)} if profile.get("coverage_gaps") else {}),
     }
     lock["digest"] = digest(lock)
     return lock
@@ -820,6 +822,13 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
         add("strengthening", f"not-analysed rule added: {entry}")
     for entry in sorted(before_gaps - after_gaps):
         add("weakening", f"not-analysed rule removed: {entry}")
+    # A coverage gap can never be inventoried: declaring one is a strengthening, dropping one a weakening.
+    before_cover = {_entry_key(entry) for entry in old.get("coverage_gaps", [])}
+    after_cover = {_entry_key(entry) for entry in new.get("coverage_gaps", [])}
+    for entry in sorted(after_cover - before_cover):
+        add("strengthening", f"coverage-gap rule added: {entry}")
+    for entry in sorted(before_cover - after_cover):
+        add("weakening", f"coverage-gap rule removed: {entry}")
     if old.get("always_on_tools", []) != new.get("always_on_tools", []):
         add("review", "always-on tools changed: which tools need no rule entry")
     if old.get("effective_sources", []) != new.get("effective_sources", []):
@@ -942,10 +951,10 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         produced.extend(found)
         if not found:
             failures.append(f"fail/{fixture}: expected a finding, got none")
-    for entry in profile.get("not_analysed", []):
+    for entry in [*profile.get("not_analysed", []), *profile.get("coverage_gaps", [])]:
         matcher = _gap_matchers([entry])
-        if matcher[0][0].split(":", 1)[0] not in profile["tools"]:
-            failures.append(f"not-analysed rule {_entry_key(entry)}: names no tool of this profile")
+        if matcher[0][0].split(":", 1)[0] not in {*profile["tools"], "gecq"}:
+            failures.append(f"not-analysed rule {_entry_key(entry)}: names neither a tool of this profile nor gecq")
         elif not any(is_not_analysed(item, matcher) for item in produced):
             failures.append(f"not-analysed rule {_entry_key(entry)}: no fail fixture produces it, "
                             "so the tool may report the gap another way")
@@ -1127,44 +1136,69 @@ def is_not_analysed(finding: Mapping[str, Any], matchers: Sequence[tuple[str, re
                for pattern, check in matchers)
 
 
+# A coverage gap qp reports for every profile: a path Git lists that no check can read (`listing`).
+TREE_GAPS = ("gecq:path-not-checked",)
+
+
 def not_analysed_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] | None]]:
     """What, across every profile, says a tool did not analyse a file (a parse error, a package that does not
     type-check, a shell the linter refuses). Each profile declares its own in `not_analysed`."""
     return _gap_matchers(entry for name in profile_names(root) for entry in load_profile(name, root).get("not_analysed", []))
 
 
+def coverage_gap_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] | None]]:
+    """What says a file was checked by nothing because the repository's configuration or a tool's limit leaves
+    it out (outside every tsconfig, a build tag, a `.tofu` file, a submodule). Each profile declares its own
+    in `coverage_gaps`; `TREE_GAPS` hold for every profile."""
+    return _gap_matchers([*TREE_GAPS, *(entry for name in profile_names(root)
+                                       for entry in load_profile(name, root).get("coverage_gaps", []))])
+
+
 def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
-    """A file a tool could not analyse is a gap to fix, never debt to carry: no inventory may hold one."""
-    matchers = not_analysed_entries(root)
+    """A file a tool could not analyse, or that nothing checked, is a gap, never debt to carry: no inventory
+    may hold one."""
+    matchers = [*not_analysed_entries(root), *coverage_gap_entries(root)]
     gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in findings if is_not_analysed(item, matchers)})
     if gaps:
         shown = "; ".join(gaps[:10]) + (f"; and {len(gaps) - 10} more" if len(gaps) > 10 else "")
-        raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed and cannot be inventoried as debt; "
-                           f"fix them first: {shown}")
+        raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed or not checked and cannot be inventoried as debt; "
+                           f"fix them first (a coverage gap a tool's limit causes may instead be named by a dated, "
+                           f"approved exception, given with --exceptions): {shown}")
 
 
 def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], exceptions: Mapping[str, Any] | None = None,
-            today: dt.date | None = None, not_analysed: Iterable[str | Mapping[str, str]] | None = None) -> dict[str, Any]:
+            today: dt.date | None = None, not_analysed: Iterable[str | Mapping[str, str]] | None = None,
+            coverage_gaps: Iterable[str | Mapping[str, str]] | None = None) -> dict[str, Any]:
     """Compare findings with the remediation inventory by fingerprint, never by count.
 
-    new: in neither the inventory nor a live exception, or a finding that says the file was not
-    analysed (`not_analysed_entries`), which neither the inventory nor an exception can cover. These fail,
-    and such a finding is never counted as covered by an inventory entry or an exception.
+    new: in neither the inventory nor a live exception; a finding that says the file was not analysed
+    (`not_analysed_entries`), which neither the inventory nor an exception can cover; or a coverage gap
+    (`coverage_gap_entries`) that no live exception names. These fail. An inventory entry never covers a
+    gap of either kind: a gap is never historical debt. A coverage gap can come from a tool's limit the
+    repository cannot change (a build tag, a `.tofu` file, a submodule), so a dated, approved exception
+    may name one, and the run then reports PASS WITH EXCEPTIONS, never PASS.
     resolved: inventory entries no longer found. `shrink` (the CLI's `ratchet --write`) removes them;
     once the shrunk inventory is committed they cannot return.
     """
     today = today or dt.date.today()
     matchers = not_analysed_entries() if not_analysed is None else _gap_matchers(not_analysed)
+    uncovered = coverage_gap_entries() if coverage_gaps is None else _gap_matchers([*TREE_GAPS, *coverage_gaps])
     known = {entry["fingerprint"] for entry in inventory.get("findings", [])}
     entries = exception_entries(exceptions, today)
     live = {entry["fingerprint"] for entry in entries if entry["_expires"] >= today}
-    gaps = [finding for finding in current if is_not_analysed(finding, matchers)]
-    counted = [finding for finding in current if not is_not_analysed(finding, matchers)]
-    # Still found, whatever it says: an inventory entry naming a not-analysed finding is not resolved.
+    gaps: list[Mapping[str, Any]] = []
+    unchecked: list[Mapping[str, Any]] = []
+    counted: list[Mapping[str, Any]] = []
+    for finding in current:
+        (gaps if is_not_analysed(finding, matchers) else unchecked if is_not_analysed(finding, uncovered) else counted).append(finding)
+    # Still found, whatever it says: an inventory entry naming a gap is not resolved.
     found = {finding["fingerprint"] for finding in current}
     present = {finding["fingerprint"] for finding in counted}
-    new = gaps + [finding for finding in counted if finding["fingerprint"] not in known and finding["fingerprint"] not in live]
-    used = [entry for entry in entries if entry["fingerprint"] in present and entry["fingerprint"] not in known]
+    excepted_gaps = {finding["fingerprint"] for finding in unchecked}
+    new = (gaps + [finding for finding in unchecked if finding["fingerprint"] not in live]
+           + [finding for finding in counted if finding["fingerprint"] not in known and finding["fingerprint"] not in live])
+    used = [entry for entry in entries
+            if entry["fingerprint"] in excepted_gaps or (entry["fingerprint"] in present and entry["fingerprint"] not in known)]
     used_live = [entry for entry in used if entry["_expires"] >= today]
     # A finding let through by an exception is an override, attributable to whoever approved it. It
     # is reported as such and never as a clean pass.
@@ -1174,7 +1208,7 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
         "new": new,
         "resolved": sorted(known - found),
         "remaining": len(known & found),
-        "excepted": len(live & present),
+        "excepted": len(live & (present | excepted_gaps)),
         "exceptions_used": [{key: entry[key] for key in EXCEPTION_FIELDS} for entry in used_live],
         "expired_exceptions_in_use": [entry["id"] for entry in used if entry["_expires"] < today],
     }
@@ -1282,8 +1316,15 @@ def _dispatch(options: argparse.Namespace) -> int:
     directory = Path(args[0]).resolve()
     current = collect(directory)
     if options.command == "inventory":
+        # A coverage gap a live, approved exception names stays out of the inventory (the exception, not the
+        # inventory, lets it through). Every other gap is refused: it is never historical debt.
+        today = dt.date.today()
+        exceptions = json.loads(options.exceptions.read_text()) if options.exceptions else None
+        live = {entry["fingerprint"] for entry in exception_entries(exceptions, today) if entry["_expires"] >= today}
+        uncovered = coverage_gap_entries()
+        current = [f for f in current if not (f["fingerprint"] in live and is_not_analysed(f, uncovered))]
         refuse_not_analysed(current, "inventory")
-        inventory = {"kind": "gecq-remediation-inventory", "created": dt.date.today().isoformat(),
+        inventory = {"kind": "gecq-remediation-inventory", "created": today.isoformat(),
                      "findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"], "path": f["path"]} for f in current]}
         (options.output or Path("inventory.json")).write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
         print(f"inventory: {len(current)} findings")
