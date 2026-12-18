@@ -18,7 +18,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
-| Go | `go` | golangci-lint 2.16.0 (generated files included, with the header limit below; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
+| Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
@@ -72,11 +72,19 @@ contextcheck's `@contextcheck` annotation. The suppressions check changed, which
 a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the
 estate's Go code, measured 2026-12-17: only the `nolint` directives already reported).
 
-**Limit: the generated-code header.** A file whose header says `// Code generated ... DO NOT EDIT.` is
-still analysed by errcheck, gosec, exhaustive, bodyclose, noctx and the other linters (the profile turns
-golangci-lint's own generated-file filter off), but revive, ineffassign, unused and some staticcheck checks
-skip it by their own design. Real generated code (sqlc, protoc) carries the header, so it cannot be a
-finding. A hand-written file carrying it escapes those four linters; a reviewer sees the header in the diff.
+**A generated-code header hides nothing** (CTO, 2026-12-17: hand-written code must not escape analysis by
+declaring itself generated). The header is free text, and some linters skip a file that carries it by their own
+design, with no setting to stop them (revive, ineffassign, unused, some staticcheck checks); the profile already
+turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file holds
+`// Code generated ` or `// Created by cgo - DO NOT EDIT` anywhere, golangci-lint runs on a copy of the tree
+(without `.git`) where that file's carriage returns are removed (Go drops them inside a comment before reading a
+header) and each marker reads `// (qp) Code generated `. Lines and paths are unchanged, and the repository is
+never written. gofmt, `go list` and the directive scan read the repository's own bytes. Real generated code is
+checked like any other: on the estate's sqlc output (4 files in the Go template, 4 in backline) it added no
+finding, measured 2026-12-17. A test writes the header six ways (plain, CRLF, a carriage return inside it, after
+the package clause, in a block comment, the old cgo form) on files with an unused helper and an ineffectual
+assignment, and every one is reported; its control shows the plain header hiding them when the linter reads the
+repository itself.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
