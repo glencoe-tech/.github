@@ -321,8 +321,10 @@ not check: a missing or empty directory, or not exactly one directory. Code is:
 - source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
   notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
   linted), templates that render code such as `.erb` and `.mako`, and others);
-- a build or start-up file whose content is code (`Makefile`, `BUILD.bazel`, `.envrc`, `.bashrc`, a hook
-  under `.husky/` or `.githooks/`);
+- a build or start-up file whose content is code (`BUILD.bazel`, `CMakeLists.txt`, `.envrc`, `.bashrc`, a hook
+  under `.husky/` or `.githooks/`). A Makefile (`Makefile`, `GNUmakefile`, `*.mk`) is build configuration
+  (CTO, 2026-12-17) and is not listed, and neither is Alembic's `script.py.mako` beside its `env.py`: the
+  migrations it writes are Python, which the python profile checks. Any other `.mako` file is listed;
 - a template, by what it renders: `run.py.j2` is code, `cloud-init.yaml.tftpl` is configuration;
 - a file whose first line, after any byte-order mark and blank lines, is `#!` (a script without a suffix,
   such as `bin/deploy`);
@@ -334,7 +336,7 @@ not check: a missing or empty directory, or not exactly one directory. Code is:
   script inside an HTML comment.
 
 Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
-`.tftpl`) are not listed; a template is judged by the name it renders, so `Makefile.j2` is Make and a
+`.tftpl`) are not listed; a template is judged by the name it renders, so `Rakefile.j2` is Ruby and a
 `page.html.j2` holding a script is listed. Reading a file costs linear time whatever it holds: a tag's
 attributes are read only up to the next `<` or `>`, a script body only up to `</script>` or the end, and no
 two quantifiers can match the same characters in a row (a test times 19 ways a match can start against 13

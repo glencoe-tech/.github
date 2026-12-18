@@ -918,14 +918,14 @@ class Census(unittest.TestCase):
     def test_code_no_profile_checks_is_listed_with_its_kind(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self._repo(directory, {
-                "app.rb": "puts 1\n", "Makefile": "all:\n\ttrue\n", "tests/check.sql": "select 1;\n",
+                "app.rb": "puts 1\n", "tests/check.sql": "select 1;\n",
                 "bin/deploy": "#!/usr/bin/env bash\necho hi\n", "bin/tool": "#!/usr/bin/env -S python3 -u\nprint(1)\n",
                 "bin/raw": "#!/bin/sh\necho\n", "notes.txt": "#!/bin/sh in prose\n", "infra/main.tftest.hcl": "run \"x\" {}\n",
                 # Claimed by a profile, or not code: never listed.
                 "migrations/001.sql": "select 1;\n", "x.sh": "#!/bin/sh\necho\n", "README.md": "# x\n", "logo.png": "\x89PNG\n",
                 "infra/.terraform.lock.hcl": "provider \"x\" {}\n", "data.toml": "a = 1\n", "main.py": "X = 1\n"})
             found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
-        self.assertEqual(found, {"app.rb": "ruby", "Makefile": "make", "tests/check.sql": "sql", "bin/deploy": "script (bash)",
+        self.assertEqual(found, {"app.rb": "ruby", "tests/check.sql": "sql", "bin/deploy": "script (bash)",
                                  "bin/tool": "script (python3)", "bin/raw": "script (sh)", "notes.txt": "script (sh)",
                                  "infra/main.tftest.hcl": "hcl"})
 
@@ -969,16 +969,30 @@ class Census(unittest.TestCase):
             found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, {**listed, **quiet}))}
         self.assertEqual(found, {name: Path(name).suffix.lower()[1:] + " (inline code)" for name in listed})
 
+    def test_build_configuration_and_alembic_templates_are_not_listed(self) -> None:
+        """CTO, 2026-12-17: a Makefile is build configuration. Alembic's `script.py.mako` beside its `env.py`
+        writes the migrations, which are Python and checked by the python profile; anywhere else a `.mako`
+        file is still code no profile checks."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {"Makefile": "all:\n\ttrue\n", "GNUmakefile": "all:\n", "makefile": "x:\n",
+                                          "build/rules.mk": "x:\n", "migrations/env.py": "X = 1\n",
+                                          "migrations/script.py.mako": "${upgrades}\n",
+                                          "migrations/versions/0001_init.py": "X = 1\n",
+                                          "templates/script.py.mako": "${x}\n", "page.mako": "${x}\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+            self.assertEqual(found, {"templates/script.py.mako": "mako", "page.mako": "mako"})
+            self.assertEqual(qp.census(sorted(qp.listing(repo)[0]), ROOT), ["python"])
+
     def test_a_template_is_listed_by_what_it_renders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
                                           "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n",
                                           ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n",
-                                          "Makefile.j2": "all:\n\ttrue\n", "page.html.j2": "<script>run()</script>\n",
+                                          "Rakefile.j2": "task :x\n", "page.html.j2": "<script>run()</script>\n",
                                           "page2.html.j2": "<p>{{ x }}</p>\n"})
             found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
         self.assertEqual(found, {"run.py.j2": "template (code a profile checks)", "app.rb.tpl": "template (ruby)",
-                                 ".githooks/pre-push": "shell", ".zshenv": "zsh", "Makefile.j2": "template (make)",
+                                 ".githooks/pre-push": "shell", ".zshenv": "zsh", "Rakefile.j2": "template (ruby)",
                                  "page.html.j2": "template (html with inline code)"})
 
     def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
