@@ -27,6 +27,7 @@
       "argv": [
         "--no-config",
         "--no-online-audits",
+        "--strict-collection",
         "--persona",
         "pedantic",
         "--format",
@@ -62,9 +63,9 @@
   },
   "configuration": {
     "actionlint.yaml": "4f80ffdfe73b75d37241cb817f882b3a2696db931b6bac89194d21414fe97233",
-    "profile.json": "d3eece2f9e52b69d8edf5103fd0fd072d6890e4c55599bd6c02bc2eaee11285a"
+    "profile.json": "85152b6caf00dd7395ee9e8bd8e2497a1d230637078a9fba7ebfcc9c86ed8bd8"
   },
-  "digest": "7656a4f19bd12cd84a92b83edfddf0f74f71802d8a15ed81015b1037d705f80b",
+  "digest": "e78dec4ef008ffd5355f40550de1f7eb0d4071e4f5684f3302bc153fe63d1dad",
   "effective_sources": [
     {
       "file": "actionlint.yaml",
@@ -140,5 +141,5 @@
     "shellcheck": "0.11.0",
     "zizmor": "1.33.1"
   },
-  "version": "0.3.0"
+  "version": "1.0.0"
 }

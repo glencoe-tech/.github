@@ -22,7 +22,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
-| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 | 6 |
+| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
 | CSS and SCSS | `styles` | Stylelint 18.2.0 (standard and standard-scss), Prettier | 6 |
 | JSON and YAML | `config-files` | Prettier 3.10.2: must parse, and one format | 3 |
@@ -368,10 +368,11 @@ findings in that package, `unused` among them, are not seen. A file for another 
   were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
   2026-12-14: baselines of 131 and 25 findings, each repository passing `ratchet` against its own baseline,
   and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
-- **zizmor drops a workflow its schema rejects** (for example a job-level `concurrency: 1`) with only a
-  warning, and reports no finding for it, when another workflow in the repository is valid
-  (glencoe-tech/.github#54). The fix (`--strict-collection`) changes the invocation, so it is a major
-  version of github-actions. Until it lands, no repository is enrolled in the github-actions profile.
+- **A workflow zizmor's schema rejects stops the github-actions run (1.0.0, glencoe-tech/.github#54).** Before
+  1.0.0, zizmor dropped such a workflow (for example one with a job-level `concurrency: 1`) with only a warning
+  when another workflow was valid, so that file got no security finding at all. zizmor now runs with
+  `--strict-collection`: the run fails with "could not check" (exit 2) until the workflow is fixed. It is
+  never carried as debt.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
