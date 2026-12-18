@@ -177,9 +177,16 @@ def unchecked_code(directory: Path, root: Path = ROOT) -> list[dict[str, str]]:
         if any(fnmatch(path, pattern) for _, pattern in claims):
             continue
         name = Path(path).name
-        if name in NOT_CODE_NAMES or Path(path).suffix.lower() in NOT_CODE_SUFFIXES:
-            continue
-        if name == ALEMBIC_TEMPLATE and (Path(path).parent / "env.py").as_posix() in listed:
+        if (name in NOT_CODE_NAMES or Path(path).suffix.lower() in NOT_CODE_SUFFIXES
+                or (name == ALEMBIC_TEMPLATE and (Path(path).parent / "env.py").as_posix() in listed)):
+            # Build configuration is not code, but a script named like it is a script: its first line decides.
+            try:
+                with open(directory / path, "rb") as handle:
+                    kind = _script_kind(handle.read(65536))
+            except OSError as error:
+                raise QualityError(f"{path}: cannot be read; it cannot be classified ({error})") from error
+            if kind:
+                out.append({"path": path, "kind": kind})
             continue
         kind = next((f"{profile} (suffix in another case)" for profile, pattern in claims
                      if fnmatch(path.lower(), pattern.lower())), None)
@@ -206,16 +213,22 @@ def unchecked_code(directory: Path, root: Path = ROOT) -> list[dict[str, str]]:
         except OSError as error:
             raise QualityError(f"{path}: cannot be read; it cannot be classified ({error})") from error
         if kind is None and head:
-            first = head.removeprefix(b"\xef\xbb\xbf").lstrip().split(b"\n", 1)[0]
-            if first.startswith(b"#!"):
-                words = first[2:].decode("utf-8", errors="replace").split()
-                program = Path(words[0]).name if words else ""
-                if program == "env":
-                    program = next((word for word in words[1:] if not word.startswith("-") and "=" not in word), "")
-                kind = f"script ({program or 'unknown interpreter'})"
+            kind = _script_kind(head)
         if kind:
             out.append({"path": path, "kind": kind})
     return out
+
+
+def _script_kind(head: bytes) -> str | None:
+    """`script (<interpreter>)` when a file's first line, after any byte-order mark and blank lines, is a `#!`."""
+    first = head.removeprefix(b"\xef\xbb\xbf").lstrip().split(b"\n", 1)[0]
+    if not first.startswith(b"#!"):
+        return None
+    words = first[2:].decode("utf-8", errors="replace").split()
+    program = Path(words[0]).name if words else ""
+    if program == "env":
+        program = next((word for word in words[1:] if not word.startswith("-") and "=" not in word), "")
+    return f"script ({program or 'unknown interpreter'})"
 
 
 def tree(directory: Path) -> list[str]:
