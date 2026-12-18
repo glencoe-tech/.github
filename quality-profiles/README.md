@@ -105,25 +105,32 @@ reason in that file (`require-timeout-settings` 168 hits; `transaction-nesting` 
 1, all false). Stated limit: an operational script's DDL is not held to lock timeouts, and an operator script that
 leaves a transaction open or commits early is not reported.
 
-Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`). qp reads only the
-meta-commands the estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`,
-`\q`, `\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir`
-of a SQL file, and `\copy <table> from <file>`); any other stops the run (exit 2), so nothing psql runs is left
-unread. That includes `\!`, `\o`, `\gexec`, a backtick, `\g` with a target, and `\copy` from a program or
-a query. A meta-command's arguments end, as in psql, at any backslash outside quotes: the next meta-command is read,
-and after `\\` SQL resumes and is read. The `\g` family ends the statement before it; `\;` and `\:` are SQL.
-After a `COPY <table> ... FROM STDIN` statement (any options) or a `\copy <table> from stdin`, the script's lines up
-to `\.` are data. A variable becomes what psql sends: the value `\set` gives it in the script (read as SQL, as psql
-reads it), otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL;
-`::type` is a cast). psql skips a false `\if` branch and qp cannot tell which branch runs, so SQL in every branch is
-read; a COPY or `\copy` inside one stops the run, and a variable set inside one stops the run where it would be sent
-as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is fine). SQL that turns `standard_conforming_strings` off
-stops the run, migrations included: its strings would not end where squawk thinks. Nothing inside quotes, comments or
-dollar-quoted bodies changes, and lines never move. Stated limit: a variable set outside the script (`psql -v`) or from
-a query (`\gset`) is read as NULL, so SQL built through one is not seen. On the estate's 10 SQL repositories none of
-these stops a run. squawk runs on a copy holding the rewritten files; the repository is never written. Two
-independent reviews, checking against psql 17 itself, found ten ways earlier readers hid SQL or a shell command;
-each is a test.
+Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`), and wherever qp
+cannot tell what psql would send, the run stops (exit 2) instead of guessing. qp reads only the meta-commands the
+estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`, `\q`,
+`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir` of a SQL file, and
+`\copy <table> from <file>`); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a
+target, and `\copy` from a program, a query or stdin. A meta-command's arguments end, as in psql, at any backslash
+outside quotes: the next meta-command is read, and after `\\` SQL resumes and is read. The `\g` family ends the
+statement before it; `\;` and `\:` are SQL. A variable becomes what psql sends: the value `\set` gives it (read as
+SQL, as psql reads it); a literal or identifier where a `\gset` query builds it with `quote_literal`,
+`quote_nullable` or `quote_ident`; otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a
+boolean, `:v` NULL; `::type` is a cast). The run stops where qp cannot know what would be sent as SQL:
+- COPY data in the script, because psql runs those lines as SQL when the server refuses the COPY;
+- a `\set` value holding another variable, which psql expands;
+- a variable set inside an `\if` branch and then sent as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is
+  fine);
+- in a script that uses `\gset`, a variable sent as SQL that no quote function built;
+- a quote after a backslash in a standard string, migrations included. Only there do the server's two ways of
+  reading strings (`standard_conforming_strings` on or off) disagree on where a string ends, and the setting can come
+  from any spelling or from outside the file.
+
+psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in every branch is read. Nothing
+inside quotes, comments or dollar-quoted bodies changes, and lines never move. Stated limit: a variable given on the
+command line (`psql -v`) is read as NULL. On the estate's 10 SQL repositories none of these stops a run, and the 132
+`\gset` variables the pgTAP tests send as SQL are all built with `quote_literal`. squawk runs on a copy holding the
+rewritten files; the repository is never written. Three independent reviews, checking against psql itself, found
+fourteen ways earlier readers hid SQL or a shell command; each is a test.
 
 A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
 repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)

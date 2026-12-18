@@ -1065,15 +1065,16 @@ _PSQL_WHOLE_LINE = {"!", "copy"}
 _PSQL_INCLUDES = {"i", "include", "ir", "include_relative"}
 _PSQL_READ = {"echo", "qecho", "warn", "pset", "timing", "t", "x", "a", "q", "quit", "if", "elif", "else", "endif",
               "set", "unset", "gset", "g", "gx", "gdesc", "copy"} | _PSQL_INCLUDES
-# With strings read the old way, a backslash escapes a quote, so qp and squawk would end a string where the
-# server does not: SQL the server runs would read as a string.
-_OLD_STRINGS = re.compile(r"standard_conforming_strings['\"]?\s*(?:=|\bto\b|,)\s*'?(?:off|false|no|0)\b", re.IGNORECASE)
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
 _PSQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[+S]*|[^A-Za-z_\s]")
 _RELATION = r"(?:only\s+)?[\w$\"]+(?:\s*\.\s*[\w$\"]+)*(?:\s*\([^()]*\))?"
 _COPY_FROM_STDIN = re.compile(rf"(?:^|;)\s*copy\s+{_RELATION}\s+from\s+stdin\b", re.IGNORECASE)
-_COPY_META_FROM_STDIN = re.compile(rf"^\s*{_RELATION}\s+from\s+stdin\b", re.IGNORECASE)
+# A variable inside a value: psql expands it when the value is sent as SQL (`::` is a cast).
+_HOLDS_VARIABLE = re.compile(r"(?<!:):(?!:)(?:['\"]?[A-Za-z_]|\{\?)")
+# A `\gset` column built with a quote function holds a literal or an identifier, never SQL.
+_QUOTED_COLUMN = re.compile(r"quote_(literal|nullable|ident)\s*\((?:[^()]|\([^()]*\))*\)\s*(?:as\s+)?([A-Za-z_]\w*)",
+                            re.IGNORECASE)
 _SQL_FILES = (".sql", ".psql", ".pgsql")
 _PSQL_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "r": "\r", "f": "\f"}
 
@@ -1120,60 +1121,107 @@ def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[st
     return words, i, variable
 
 
-def _strings_as_the_server_reads_them(text: str) -> None:
-    """Nothing, or QualityError when the SQL turns standard_conforming_strings off (see `_OLD_STRINGS`)."""
-    if _OLD_STRINGS.search(text):
-        raise QualityError("the SQL sets standard_conforming_strings off, so its strings cannot be read as the "
-                           "server reads them")
+def _strings_read_one_way(text: str) -> None:
+    """Nothing, or QualityError when a quote in a standard string follows a backslash. That is the one place
+    where the server's two ways of reading strings (standard_conforming_strings on or off) disagree on where
+    a string ends, and the setting can come from anywhere (a SET in any spelling, a variable, the role or the
+    database), so qp refuses the text instead of guessing: SQL the server runs would otherwise read as a string."""
+    i, n, state, depth, dollar = 0, len(text), "", 0, ""
+    while i < n:
+        c = text[i]
+        if state == "":
+            if text.startswith("--", i):
+                end = text.find("\n", i)
+                i = n if end < 0 else end
+                continue
+            if text.startswith("/*", i):
+                state, depth, i = "block", 1, i + 2
+                continue
+            if c == "'":
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
+                state = "escape" if escaped else "single"
+            elif c == '"':
+                state = "double"
+            elif c == "$" and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+                found = _DOLLAR_QUOTE.match(text, i)
+                if found:
+                    state, dollar, i = "dollar", found.group(0), found.end()
+                    continue
+        elif state == "block":
+            if text.startswith("/*", i):
+                depth, i = depth + 1, i + 2
+                continue
+            if text.startswith("*/", i):
+                depth, i = depth - 1, i + 2
+                state = "block" if depth else ""
+                continue
+        elif state == "dollar":
+            if text.startswith(dollar, i):
+                state, i = "", i + len(dollar)
+                continue
+        elif state == "escape":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                if text.startswith("''", i):
+                    i += 2
+                    continue
+                state = ""
+        elif state == "single":
+            if c == "'":
+                if text[i - 1] == "\\":
+                    line = text.count("\n", 0, i) + 1
+                    raise QualityError(f"line {line}: a quote after a backslash in a string ends the string only "
+                                       "when standard_conforming_strings is on, which qp cannot know")
+                if text.startswith("''", i):
+                    i += 2
+                    continue
+                state = ""
+        elif state == "double" and c == '"':
+            state = ""
+        i += 1
 
 
 def plain_sql(text: str) -> str | None:
-    """Migrations are read as they are, unless their strings would not be read as the server reads them."""
-    _strings_as_the_server_reads_them(text)
+    """Migrations are read as they are, once their strings read one way (see `_strings_read_one_way`)."""
+    _strings_read_one_way(text)
     return None
 
 
 def psql_as_sql(text: str) -> str | None:
     """A psql script as the SQL the server receives, or None when it is already plain SQL.
 
-    Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command. It and its arguments
-    become spaces up to a `\\` (after which SQL resumes) or the end of the line; the `\\g` family becomes `;`,
-    which ends the statement before it. `\\;` and `\\:` are SQL. After a `COPY <table> ... FROM STDIN`
-    statement or a `\\copy <table> ... from stdin`, the script's lines up to `\\.` are data and become spaces.
-    A variable becomes what psql sends: `\\set`'s value where the script sets one (psql reads the substituted
-    text as SQL), otherwise a value of its kind: `:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean,
-    `:v` NULL (`::type` is a cast). Every line stays where it was, so findings keep their lines.
+    Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command, and qp reads only the
+    ones in `_PSQL_READ`. A meta-command's arguments end at any backslash outside quotes, as in psql: the next
+    meta-command is read, and after `\\\\` SQL resumes. Meta-commands become spaces; the `\\g` family becomes `;`,
+    which ends the statement before it. `\\;` and `\\:` are SQL. A variable becomes what psql sends: the value a
+    `\\set` gives it (psql reads it as SQL), a string or identifier where a `\\gset` query builds it with
+    `quote_literal`, `quote_nullable` or `quote_ident`, otherwise a value of its kind: `:'v'` a string, `:"v"` an
+    identifier, `:{?v}` a boolean, `:v` NULL (`::type` is a cast). Every line stays where it was.
 
-    What psql runs that no profile reads is refused (QualityError): a shell command (`\\!`, a backtick, a
-    `|command` output, `\\copy ... program`), `\\gexec` (SQL built from a query's rows) and an included file
-    that is not SQL. Stated limit: a variable set outside the script (`-v`) or from a query (`\\gset`) is
-    read as NULL, so SQL built through one is not seen."""
-    _strings_as_the_server_reads_them(text)
+    Whatever psql would run that qp cannot read stops the run (QualityError), never a guess: any other
+    meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL,
+    COPY data in the script (psql reads it as data only if the server accepts the COPY), a `\\set` value holding
+    a variable, a variable set inside an `\\if` branch and sent as SQL, a variable from a `\\gset` query sent as
+    SQL without one of those quote functions, and a string whose end depends on standard_conforming_strings.
+    Stated limit: a variable set outside the script (`psql -v`) is read as NULL."""
+    _strings_read_one_way(text)
     original, out, branches = text, [], 0
     undecided: set[str] = set()  # variables set inside a `\\if` branch
-    i, n, state, dollar, depth, in_data = 0, len(text), "", "", 0, False
-    statement, copy_next = "", False  # the statement so far outside quotes; data follows this line
+    quoted: dict[str, str] = {}  # variables a `\\gset` query builds with a quote function: their kind
+    from_query = False  # a `\\gset` ran: any other variable may hold SQL a query built
+    i, n, state, dollar, depth = 0, len(text), "", "", 0
+    statement = ""  # the statement so far, outside quotes
     variables: dict[str, str] = {}
-    plain_until = 0  # a substituted value is not substituted again (psql does not recurse)
+    plain_until = 0  # psql does not expand a variable inside its own value; values holding one are refused
     counted = [0, 1]  # a position and its line: a substituted value holds no line break, so lines never move
     while i < n:
         c = text[i]
         if c in "\\:":
             counted[:] = [i, counted[1] + text.count("\n", counted[0], i)]
         line = counted[1]
-        if in_data:  # one line of data, with its line break
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            in_data = text[i:end].rstrip("\r") != "\\."
-            out.append(" " * (end - i) + text[end:end + 1])
-            i = end + 1
-            continue
         if state == "":
-            if c == "\n":
-                in_data, copy_next = copy_next, False
-                out.append(c)
-                i += 1
-                continue
             if text.startswith("--", i):
                 end = text.find("\n", i)
                 end = n if end < 0 else end
@@ -1186,10 +1234,7 @@ def psql_as_sql(text: str) -> str | None:
                 i += 2
                 continue
             if c == ";":
-                if _COPY_FROM_STDIN.search(statement):
-                    if branches:
-                        raise QualityError("COPY ... FROM STDIN inside \\if: qp cannot tell where its data ends")
-                    copy_next = True
+                _no_copy_data(statement, line)
                 statement = ""
             elif c == "'":
                 escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
@@ -1208,7 +1253,7 @@ def psql_as_sql(text: str) -> str | None:
                     continue
             elif c == "\\" and i + 1 < n and text[i + 1] in ";:":  # SQL: psql sends the character itself
                 out.append(text[i + 1] + " ")
-                statement += ";" if text[i + 1] == ";" else ":"
+                statement += text[i + 1]
                 i += 2
                 continue
             elif c == "\\":
@@ -1230,56 +1275,61 @@ def psql_as_sql(text: str) -> str | None:
                 if name == "copy":  # its argument is the rest of the line
                     args, stop, words, variable = text[after:end], end, [], ":" in text[after:end]
                     if (variable or not re.match(rf"^\s*{_RELATION}\s+from\s", args, re.IGNORECASE)
-                            or re.search(r"\bprogram\b", args, re.IGNORECASE)):
-                        raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script cannot be checked")
+                            or re.search(r"\b(?:program|stdin)\b", args, re.IGNORECASE)):
+                        raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script "
+                                           "cannot be checked")
                 else:
-                    args = ""
                     words, stop, variable = _psql_arguments(text, after, end, line)
                 if name in ("g", "gx") and words:
                     raise QualityError(f"line {line}: \\{name} with arguments sends output elsewhere, which qp does not read")
                 if name in _PSQL_INCLUDES and (variable or not (words and words[0].lower().endswith(_SQL_FILES))):
                     raise QualityError(f"line {line}: psql runs an included file that is not SQL, which no profile checks")
-                if name == "copy" and branches:
-                    raise QualityError(f"line {line}: \\copy inside \\if: qp cannot tell where its data ends")
-                if name in ("set", "unset") and words and branches:
-                    # Set on one branch only: its value is psql's choice, so it may not become SQL (see below).
+                if name == "set" and words and (variable or _HOLDS_VARIABLE.search("".join(words[1:]))
+                                                or any("\n" in word or "\r" in word for word in words[1:])):
+                    raise QualityError(f"line {line}: a \\set value holding a variable or a line break cannot be "
+                                       "read in place")
+                if name in ("set", "unset") and words:
                     variables.pop(words[0], None)
-                    undecided.add(words[0])
-                elif name == "set" and words:
-                    if any("\n" in word or "\r" in word for word in words[1:]):
-                        raise QualityError(f"line {line}: a psql variable holding a line break cannot be read in place")
-                    if variable:  # set from another variable: its value is psql's, read as NULL like one from `-v`
-                        variables.pop(words[0], None)
+                    quoted.pop(words[0], None)
+                    if branches:  # set on one branch only: its value is psql's choice (see the variable below)
+                        undecided.add(words[0])
                     else:
-                        variables[words[0]] = "".join(words[1:])
-                    undecided.discard(words[0])
-                elif name == "unset" and words:
-                    variables.pop(words[0], None)
-                    undecided.discard(words[0])
+                        undecided.discard(words[0])
+                        if name == "set":
+                            variables[words[0]] = "".join(words[1:])
+                if name == "gset":
+                    from_query, prefix = True, words[0] if words else ""
+                    for found in _QUOTED_COLUMN.finditer(statement):
+                        quoted[prefix + found.group(2)] = '"x"' if found.group(1).lower() == "ident" else "'x'"
+                    for known in [known for known in variables if re.search(rf"\b{re.escape(known)}\b", statement)]:
+                        variables.pop(known)  # the query may set it
                 branches += 1 if name == "if" else -1 if name == "endif" and branches else 0
                 # `\\` is part of the meta-command and SQL resumes after it; a single backslash starts the next one.
                 stop = stop + 2 if text.startswith("\\\\", stop) else stop
                 ends = name in _PSQL_ENDS_STATEMENT
                 out.append((";" if ends else " ") + " " * (stop - i - 1))
                 if ends:
-                    copy_next = copy_next or bool(_COPY_FROM_STDIN.search(statement))
+                    _no_copy_data(statement, line)
                     statement = ""
-                if name == "copy" and _COPY_META_FROM_STDIN.match(args):
-                    copy_next = True
                 i = stop
                 continue
             elif c == ":" and i >= plain_until and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
                 found = _PSQL_VARIABLE.match(text, i)
-                if found and found.group(4) in undecided:
-                    raise QualityError(f"line {line}: :{found.group(4)} is sent as SQL, and its value depends on an "
-                                       "\\if branch qp cannot tell; the script cannot be checked")
-                if found and found.group(4) in variables:
-                    value = variables[found.group(4)]
+                bare = found.group(4) if found else None
+                if bare in undecided:
+                    raise QualityError(f"line {line}: :{bare} is sent as SQL, and its value depends on an \\if "
+                                       "branch qp cannot tell; the script cannot be checked")
+                if bare in variables:
+                    value = variables[bare]
                     text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
                     n, plain_until = len(text), i + len(value)
                     continue
+                if bare and bare not in quoted and from_query:
+                    raise QualityError(f"line {line}: :{bare} is sent as SQL and may hold what a \\gset query built; "
+                                       "build it with quote_literal, quote_nullable or quote_ident")
                 if found:
-                    value = "'x'" if found.group(1) else '"x"' if found.group(2) else "true" if found.group(3) else "NULL"
+                    value = ("'x'" if found.group(1) else '"x"' if found.group(2) else "true" if found.group(3)
+                             else quoted.get(bare, "NULL"))
                     out.append(value)
                     statement += value
                     i = found.end()
@@ -1325,6 +1375,14 @@ def psql_as_sql(text: str) -> str | None:
     if result.count("\n") != original.count("\n"):
         raise QualityError("reading the psql script moved its lines")  # a defect in this reader, never a pass
     return None if result == original else result
+
+
+def _no_copy_data(statement: str, line: int) -> None:
+    """COPY ... FROM STDIN takes the script's next lines as data only when the server accepts it; otherwise psql
+    runs them as SQL. qp cannot tell which, so COPY data in a script stops the run."""
+    if _COPY_FROM_STDIN.search(statement):
+        raise QualityError(f"line {line}: COPY ... FROM STDIN: its data is SQL if the server refuses the COPY, which "
+                           "qp cannot tell; load data from a file")
 
 
 def _reader(check: Mapping[str, Any]) -> Callable[[str], str | None] | None:

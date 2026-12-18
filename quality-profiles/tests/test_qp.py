@@ -1179,12 +1179,18 @@ class PsqlScripts(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(qp.psql_as_sql(text))
 
-    def test_copy_data_is_not_sql_and_lines_stay(self) -> None:
-        text = "COPY t (a) FROM STDIN;\n1\n2\n\\.\nSELECT 1;\n\\copy t from stdin\nx y\n\\.\nSELECT 2;\n"
-        sql = qp.psql_as_sql(text)
-        self.assertEqual(sql.count("\n"), text.count("\n"))
-        self.assertEqual([line.strip() for line in sql.splitlines()],
-                         ["COPY t (a) FROM STDIN;", "", "", "", "SELECT 1;", "", "", "", "SELECT 2;"])
+    def test_copy_data_in_a_script_is_refused(self) -> None:
+        """The third review's case, as psql ran it: when the server refuses a COPY ... FROM STDIN (a bad option, a
+        missing table), psql runs the "data" lines as SQL. qp cannot tell, so COPY data in a script stops the run;
+        a table loaded from a file is fine."""
+        for text in ("COPY t FROM STDIN WITH (FORMAT bogus);\nCREATE INDEX i ON t (c);\n\\.\n",
+                     "COPY public.t (a, b)\nFROM stdin;\n1\n\\.\n", "SELECT 1 \; COPY t FROM STDIN \\g\n",
+                     "\\copy t from stdin\n1\n\\.\n", "\\copy t from program 'curl x'\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "COPY|copy"):
+                qp.psql_as_sql(text)
+        for text in ("COPY (SELECT 1 FROM stdin) TO STDOUT;\n", "\\copy t from 'seed.csv' csv\n", "\\copy t from pstdin\n"):
+            with self.subTest(text=text):
+                qp.psql_as_sql(text)
 
     def test_sql_the_review_found_hidden_reaches_the_reader(self) -> None:
         """An independent review's escapes: each line's CREATE INDEX was blanked, so squawk never saw it."""
@@ -1204,11 +1210,6 @@ class PsqlScripts(unittest.TestCase):
                 sql = qp.psql_as_sql(text) or text  # None: already plain SQL
                 self.assertIn(sent, sql)
                 self.assertEqual(sql.count("\n"), text.count("\n"))
-
-    def test_copy_with_options_starts_data_and_data_ends_at_its_line(self) -> None:
-        text = "COPY public.t (a, b) FROM STDIN WITH (FORMAT csv);\n1,2\n\\.\nSELECT 1;\n"
-        self.assertEqual([line.strip() for line in qp.psql_as_sql(text).splitlines()],
-                         ["COPY public.t (a, b) FROM STDIN WITH (FORMAT csv);", "", "", "SELECT 1;"])
 
     def test_what_psql_runs_and_no_profile_reads_is_refused(self) -> None:
         for text in ("SELECT 1;\n\\! rm -rf $HOME\n", "\\set x `date`\n", "SELECT 'DROP TABLE t' \\gexec\n",
@@ -1230,6 +1231,20 @@ class PsqlScripts(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(qp.QualityError):
                 qp.psql_as_sql(text)
 
+    def test_a_variable_holds_sql_only_where_qp_can_read_it(self) -> None:
+        """The third review's cases: a \\set value holding another variable is expanded by psql, and a variable a
+        \\gset query fills is whatever the query built, so both stop the run where they would be SQL. A \\gset column
+        built with a quote function is a literal or an identifier, which the estate's pgTAP tests rely on."""
+        for text in ("\\set a '2]; CREATE INDEX i ON t (c); SELECT ARRAY[1'\n\\set b 'ARRAY[1,2][1:a]'\nSELECT :b;\n",
+                     "SELECT 'true; CREATE INDEX i ON t (c)' AS extra \\gset\nSELECT 1 WHERE :extra;\n",
+                     "\\set extra 1\nSELECT 2 AS extra \\gset\nSELECT :extra;\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+        sql = qp.psql_as_sql("SELECT quote_literal(user_id) AS lead, quote_ident(n) AS col FROM p \\gset\n"
+                             "SELECT * FROM t WHERE id = :lead AND :col = 1 AND x = :'other';\n")
+        self.assertEqual(sql.splitlines()[1], "SELECT * FROM t WHERE id = 'x' AND \"x\" = 1 AND x = 'x';")
+        self.assertIn("SELECT NULL;", qp.psql_as_sql("SELECT :from_the_command_line;\n"))  # psql -v: stated limit
+
     def test_what_only_one_branch_would_do_is_refused(self) -> None:
         """psql skips a false `\\if` branch. A COPY there would make qp read the next lines as data, and a `\\set`
         there would give a variable a value psql never sets, so both are refused; SQL in a branch is read."""
@@ -1246,15 +1261,21 @@ class PsqlScripts(unittest.TestCase):
         sql = qp.psql_as_sql("\\if :commit\nCOMMIT;\n\\else\nROLLBACK;\n\\endif\n\\set v 'x'\n")
         self.assertEqual([line.strip() for line in sql.splitlines()], ["", "COMMIT;", "", "ROLLBACK;", "", ""])
 
-    def test_strings_read_the_old_way_are_refused(self) -> None:
+    def test_a_string_whose_end_depends_on_the_server_setting_is_refused(self) -> None:
         """With standard_conforming_strings off, `'a\\''` is a whole string to the server but not to squawk, so the
-        statement after it would read as a string. A script that turns it off is refused, plain SQL included."""
-        for text in ("SET standard_conforming_strings = off;\nSELECT 'a\\'';\nCREATE INDEX i ON t (c);\n",
-                     "set standard_conforming_strings to 'false';\n",
-                     "SELECT set_config('standard_conforming_strings', 'off', false);\n"):
-            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+        statement after it would read as a string. The setting can come from any spelling (`= f`, a comment before
+        `=`, a variable) or from outside the file, so qp refuses the one thing the two readings disagree on: a quote
+        after a backslash in a standard string. Migrations included; E-strings and other backslashes are fine."""
+        for text in ("SET standard_conforming_strings = f;\nSELECT 'a\\'';\nCREATE INDEX i ON t (c);\nSELECT 1; -- ';\n",
+                     "SELECT 'a\\';\n", "SELECT 'C:\\dir\\''';\n"):
+            for read in (qp.psql_as_sql, qp.plain_sql):
+                with self.subTest(text=text, read=read.__name__), self.assertRaisesRegex(qp.QualityError, "line [12]: a quote"):
+                    read(text)
+        for text in ("SELECT '\\d+', E'it\\'s', $$a\\'$$, \"a\\\";\n", "-- 'a\\'\nSELECT 1;\n",
+                     "SET standard_conforming_strings = off;\n"):
+            with self.subTest(text=text):
+                self.assertIsNone(qp.plain_sql(text))
                 qp.psql_as_sql(text)
-        self.assertIsNone(qp.psql_as_sql("SET standard_conforming_strings = on;\n"))
 
     def test_only_migrations_get_the_migration_rules(self) -> None:
         checks = {check["id"]: check for check in qp.load_profile("sql-postgres")["checks"]}
@@ -2188,11 +2209,10 @@ class LiveProfiles(unittest.TestCase):
             "scripts/c.psql": "\\copy t from pstdin\n" + index + "\n",
             "scripts/d.pgsql": "SELECT 1 \\; " + index + "\n",
             "scripts/e.sql": "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
-            "scripts/f.sql": "COPY t (c) FROM STDIN WITH (FORMAT csv);\n1\n\\.\n" + index + "\n",
             "scripts/h.sql": "\\echo hi \\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
         }
         lines = {"scripts/a.sql": 1, "scripts/b.sql": 2, "scripts/c.psql": 2, "scripts/d.pgsql": 1,
-                 "scripts/e.sql": 2, "scripts/f.sql": 4, "scripts/h.sql": 2}
+                 "scripts/e.sql": 2, "scripts/h.sql": 2}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             for name, text in scripts.items():
