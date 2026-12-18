@@ -1071,18 +1071,15 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
 # psql runs a script's meta-commands itself and sends the server only SQL, with its variables already
 # substituted. The `\g` family ends the statement before it; every other meta-command sends nothing.
 _PSQL_ENDS_STATEMENT = {"g", "gx", "gset", "gdesc", "crosstabview", "watch"}
-# Meta-commands whose argument is the rest of the line, never ended by `\\`.
-_PSQL_WHOLE_LINE = {"!", "copy"}
 # The meta-commands qp reads; any other stops the run, so nothing psql runs is left unread. They print, set
 # display options or variables, branch, send the statement, include SQL, or copy a table from the script.
 _PSQL_INCLUDES = {"i", "include", "ir", "include_relative"}
 _PSQL_READ = {"echo", "qecho", "warn", "pset", "timing", "t", "x", "a", "q", "quit", "if", "elif", "else", "endif",
-              "set", "unset", "gset", "g", "gx", "gdesc", "copy"} | _PSQL_INCLUDES
+              "set", "unset", "gset", "g", "gx", "gdesc"} | _PSQL_INCLUDES
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 # PostgreSQL: a tag, like an identifier, takes ASCII letters, `_` and any non-ASCII character, then digits too.
 _DOLLAR_QUOTE = re.compile("\\$(?:[A-Za-z_\u0080-\U0010ffff][A-Za-z0-9_\u0080-\U0010ffff]*)?\\$")
 _PSQL_NAME = re.compile(r"[A-Za-z_][^\s\\]*|[^A-Za-z_\s]")  # psql: a name runs to whitespace or a backslash
-_RELATION = r"(?:only\s+)?[\w$\"]+(?:\s*\.\s*[\w$\"]+)*(?:\s*\([^()]*\))?"
 _COPY_FROM_STDIN = re.compile(r"(?:^|;)\s*copy\b[^;]*\bstdin\b", re.IGNORECASE)
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _ANY_VARIABLE = re.compile(r":(\w+)")  # psql's names also start with a digit or a non-ASCII letter
@@ -1263,7 +1260,8 @@ def psql_as_sql(text: str) -> str | None:
 
     Whatever psql would run that qp cannot read stops the run (QualityError), never a guess: any other
     meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL
-    or lies outside the repository (an absolute path or one through `..`), `\\copy` from pstdin,
+    or lies outside the repository (an absolute path or one through `..`), any `\\copy` (psql opens its file from
+    its own working directory, or reads its own input),
     COPY data in the script (psql reads it as data only if the server accepts the COPY), a `\\set` value holding
     a variable, a bare `:v` whose value qp does not know (psql -v, a `\\gset`, psql itself, or an `\\if`
     branch), a bare `:v` whose value is more than one token or touches what is next to it (psql reads a value
@@ -1339,19 +1337,12 @@ def psql_as_sql(text: str) -> str | None:
                     raise QualityError(f"line {line}: psql runs a shell command here, which no profile checks")
                 if name == "gexec":
                     raise QualityError(f"line {line}: \\gexec runs each result row as SQL, which no profile can read")
+                if name == "copy":  # psql opens its file from its own working directory, or reads its own input
+                    raise QualityError(f"line {line}: \\copy reads a file psql opens from its working directory (or "
+                                       "the script itself, as /dev/fd/0), which qp cannot tell; load the data another way")
                 if name not in _PSQL_READ:
                     raise QualityError(f"line {line}: qp does not read psql's \\{name}, so the script cannot be checked")
-                if name == "copy":  # its argument is the rest of the line
-                    args, stop, words, variable, escaped = text[after:end], end, [], ":" in text[after:end], False
-                    source = re.match(rf"^\s*{_RELATION}\s+from\s+('(?:[^']|'')*'|\S+)", args, re.IGNORECASE)
-                    path = source.group(1).strip("'") if source else ""
-                    # A file in the repository only: psql's own input (pstdin, /dev/stdin, /dev/fd/0) is the script.
-                    if (variable or not source or re.search(r"\b(?:program|p?stdin)\b", args, re.IGNORECASE)
-                            or path.startswith(("/", "~", "\\")) or re.search(r"(?:^|[/\\])\.\.(?:[/\\]|$)", path)):
-                        raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script "
-                                           "cannot be checked")
-                else:
-                    words, stop, variable, escaped = _psql_arguments(text, after, end, line)
+                words, stop, variable, escaped = _psql_arguments(text, after, end, line)
                 if name in ("set", "unset", "gset") and words and not _IDENTIFIER.match(words[0]):
                     raise QualityError(f"line {line}: qp reads only variable names of ASCII letters, digits and `_` "
                                        "starting with a letter or `_`")

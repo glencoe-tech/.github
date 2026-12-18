@@ -108,18 +108,17 @@ leaves a transaction open or commits early is not reported.
 Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`), and wherever qp
 cannot tell what psql would send, the run stops (exit 2) instead of guessing. qp reads only the meta-commands the
 estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`, `\q`,
-`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir` of a SQL file in the repository, and
-`\copy <table> from <file>` for a file in the repository); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a
-target, `\copy` from a program, a query, stdin, pstdin or a path outside the repository (`/dev/fd/0` is the script
-itself when it is piped to psql), and an
-include of an absolute path or one through `..` (a file the script may have written with `COPY ... TO`). A meta-command's arguments end, as in psql, at any backslash
+`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, and `\i`/`\ir` of a SQL file in the
+repository); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a target, an include of
+an absolute path or one through `..` (a file the script may have written with `COPY ... TO`), and every `\copy`:
+psql opens its file from its own working directory, which qp cannot know (`dev/fd/0` run from `/` is the script
+itself when it is piped to psql). A meta-command's arguments end, as in psql, at any backslash
 outside quotes: the next meta-command is read, and after `\\` SQL resumes and is read. The `\g` family ends the
 statement before it; `\;` and `\:` are SQL. A variable sent quoted or tested is safe whatever it holds (`:'v'` a
 string, `:"v"` an identifier, `:{?v}` a boolean; `::type` is a cast). A bare `:v` is sent as SQL, so it is read only
 when a `\set` in the script gives it a value qp read (psql reads the value as SQL, and so does qp). The run stops where qp cannot know what would be sent as SQL:
-- any COPY that names `stdin` (a variable sent as the `COPY` keyword included), and `\copy ... from stdin` or
-  `pstdin`: psql runs the "data" lines as SQL when the server
-  refuses the COPY;
+- any COPY that names `stdin` (a variable sent as the `COPY` keyword included): psql runs the "data" lines as SQL
+  when the server refuses the COPY;
 - a `\set` value holding another variable (psql expands it) or a backslash escape (`\x0a` is a line break);
 - a variable name that is not ASCII letters, digits and `_` starting with a letter or `_` (psql also accepts digits
   and other letters first, and `[1:2]` would then be a variable), and a command name psql rejects (`\set'v'`);

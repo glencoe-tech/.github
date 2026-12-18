@@ -1253,13 +1253,11 @@ class PsqlScripts(unittest.TestCase):
                      # The eighth review's cases (psql 15): pstdin is the script itself under `psql < script`, and a
                      # variable sent as the COPY keyword still makes a COPY.
                      "\\copy t from pstdin\n", "\\set c COPY\n:c d FROM STDIN;\nSELECT '\n\\.\nCREATE INDEX i ON t (c);\n-- ';\n",
-                     # The ninth review's: psql's own input through a device path, piped (`cat script | psql`).
-                     "\\copy d from /dev/fd/0\n", "\\copy d from '/proc/self/fd/0'\n", "\\copy d from ../x.csv\n",
-                     "\\copy d from ~/x.csv\n"):
+                     # The focused reviews': psql opens a \copy file from its own working directory, so a relative
+                     # path may be psql's own input (`dev/fd/0` run from `/`, the script piped): every \copy stops.
+                     "\\copy d from /dev/fd/0\n", "\\copy d from dev/fd/0\n", "\\copy d from '/proc/self/fd/0'\n",
+                     "\\copy t from 'seed.csv' csv\n", "\\copy t (a, b) from data/seed.csv with (format csv)\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "COPY|copy"):
-                qp.psql_as_sql(text)
-        for text in ("\\copy t from 'seed.csv' csv\n", "\\copy t (a, b) from data/seed.csv with (format csv)\n"):
-            with self.subTest(text=text):
                 qp.psql_as_sql(text)
 
     def test_sql_the_review_found_hidden_reaches_the_reader(self) -> None:
@@ -1269,7 +1267,6 @@ class PsqlScripts(unittest.TestCase):
             "\\echo starting \\\\ " + index + "\n": index,  # SQL after `\\` is sent
             "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n": index,  # a string is not COPY
             "SELECT count(*) FROM stdin;\n" + index + "\n": index,  # a table named stdin is not COPY
-            "\\copy t from 'seed.csv'\n" + index + "\n": index,  # a file's rows are data, not the script's lines
             "SELECT 1 AS x$$$;\nCOPY d FROM 'f';\n" + index + "\n-- $$\n": index,  # `$` continues an identifier
             "SELECT $a·$ \\echo $a·$ ; " + index + "\n": index,  # a non-ASCII dollar tag is a string, not \echo
             "SELECT $$a$$$$ \\echo $$; " + index + "\n": index,  # a `$` right after a closing tag opens a string
@@ -2379,7 +2376,7 @@ class LiveProfiles(unittest.TestCase):
         scripts = {
             "scripts/a.sql": "\\echo starting \\\\ " + index + "\n",
             "scripts/b.sql": "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n",
-            "scripts/c.psql": "\\copy t from 'seed.csv'\n" + index + "\n",
+            "scripts/c.psql": "\\echo loading\n" + index + "\n",
             "scripts/d.pgsql": "SELECT 1 \\; " + index + "\n",
             "scripts/e.sql": "\\set n 1\nSELECT 1 LIMIT :n; " + index + "\n",
             "scripts/h.sql": "SELECT $a·$ \\echo $a·$ ; " + index + "\n",
