@@ -77,17 +77,20 @@ declaring itself generated). The header is free text, and some linters skip a fi
 design, with no setting to stop them (revive, ineffassign, unused, some staticcheck checks); the profile already
 turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file has a
 comment holding `// Code generated ` or `// Created by cgo - DO NOT EDIT` as Go reads it (Go drops carriage
-returns inside a comment), golangci-lint runs on a copy of the tree (without `.git`) where only that comment
-changes: its carriage returns become spaces and each marker reads `// Code_generated `. Code, strings and line
-lengths are unchanged, so every finding keeps its line and column, and the repository is never written. staticcheck
+returns inside a comment), golangci-lint runs on a copy of the tree (without `.git`) where exactly one byte per
+marker changes: the space after its first word becomes `_` (`// Code_generated `). No carriage return, comment
+boundary or directive changes (`//line\r...` stays an ordinary comment, as Go reads it in the repository), and no
+code, string, line or column, so every finding keeps its place; the repository is never written. staticcheck
 also reads raw lines, strings included: a raw string's line that starts with a marker cannot be hidden without
-changing the string, so qp refuses that file (exit 2). gofmt, `go list` and the directive scan read the
+changing the string, so qp refuses that file (exit 2). In the estate's 120 Go files, 9 are rewritten (the sqlc
+output and qp's own fixture) and none is refused, measured 2026-12-17. gofmt, `go list` and the directive scan read the
 repository's own bytes. Real generated code is checked like any other: on the estate's sqlc output (4 files in the
 Go template, 4 in backline) it added no finding, measured 2026-12-17. Tests write the header seven ways (plain,
 CRLF, a carriage return inside it, after the package clause, in a block comment, after a byte-order mark, the old
 cgo form); each file's unused helper and ineffectual assignment is reported, and a control shows each form hiding
-at least one of them when the linter reads the repository itself. Another test keeps a division written `a /\r*p`
-a division, so the errors after it are still reported. The toolchain image has no C compiler (`CGO_ENABLED=0`),
+at least one of them when the linter reads the repository itself. Two more tests come from independent reviews:
+a division written `a /\r*p` stays a division, and `//line\r...` holding a marker stays an ordinary comment, so
+the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
 so a cgo file is `go:file-not-linted`, never read through its generated output.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's

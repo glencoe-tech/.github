@@ -1008,28 +1008,33 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
 
     A generated-code header is free text, so anyone can write it on a hand-written file. Some linters skip
     such a file by their own design, with no setting to stop them (revive, ineffassign, unused and some
-    staticcheck checks). So no linter is shown one. Only comments change, and only one that holds a marker as
-    Go reads it (Go drops every carriage return inside a comment, so `// Code gen\rerated ...` is a header):
-    its carriage returns become spaces (never removed, so `*\r/` cannot become `*/`) and each marker loses
-    the space after its first word (`// Code_generated `). Code, strings and line lengths are unchanged.
+    staticcheck checks). So no linter is shown one. In a comment that holds a marker as Go reads it (Go drops
+    every carriage return inside a comment, so `// Code gen\rerated ...` is a header), exactly one byte per
+    marker changes: the space after its first word becomes `_` (`// Code_generated `). Nothing else moves or
+    changes: no carriage return, no comment boundary, no directive (`//line\r...` stays an ordinary comment),
+    no code or string, no line or column.
 
     staticcheck also reads raw lines, strings included. A line still starting with a marker after this can
     only be inside a raw string; qp refuses the file rather than change what the string holds."""
     if not any(marker in text.replace("\r", "") for marker in markers):
         return None
-    out = text
-    for start, end in reversed(_go_comments(text)):
-        comment = text[start:end]
-        if any(marker in comment.replace("\r", "") for marker in markers):
-            comment = comment.replace("\r", " ")
-            for marker in markers:
-                comment = comment.replace(marker, marker.replace(" ", "_", 2).replace("_", " ", 1))
-            out = out[:start] + comment + out[end:]
-    for number, line in enumerate(out.split("\n"), start=1):
+    out = list(text)
+    for start, end in _go_comments(text):
+        raw = [i for i in range(start, end) if text[i] != "\r"]  # where each character Go reads sits
+        view = [text[i] for i in raw]
+        for marker in markers:
+            gap = marker.index(" ", 3)  # the space after the marker's first word
+            at = "".join(view).find(marker)
+            while at >= 0:
+                view[at + gap] = "_"
+                out[raw[at + gap]] = "_"
+                at = "".join(view).find(marker, at + 1)
+    hidden = "".join(out)
+    for number, line in enumerate(hidden.split("\n"), start=1):
         if any(line.removesuffix("\r").startswith(marker) for marker in markers):
             raise QualityError(f"line {number} reads as a generated-code header to staticcheck but is not a comment "
                                "(a raw string); qp cannot hide it without changing the string, so the file cannot be checked")
-    return out if out != text else None
+    return hidden if hidden != text else None
 
 
 @contextlib.contextmanager
