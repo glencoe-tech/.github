@@ -2,7 +2,7 @@
 
 The stand-in plays the toolchain image: it answers qp's census, run and ratchet from a behaviour file and
 records every docker invocation, with the environment the docker client received, so each test can prove
-what reached the container. The real image is exercised by the qualification and the template runs.
+what reached the container. test_profiles_real.py runs the same paths with the real image and qp.
 """
 import json
 import os
