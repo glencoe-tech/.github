@@ -169,18 +169,22 @@ class RealProfiles(Repository):
         self.assertNotIn("file-not-linted", result[1])  # a dropped tag would also be "not in the baseline"
 
     def test_setup_cannot_plant_a_submodule_git_configuration(self):
-        """A gitlink's directory is writable: a repository planted there must not run anything on the runner."""
+        """A gitlink's directory is writable: a repository planted there must never run anything on the runner,
+        neither in the policy's own git commands nor in the checkout action's cleanup after the job."""
+        marker = os.path.join(self.dir, "PLANTED")
         plant = ("cd sub && G='git -c safe.directory=* -c user.name=p -c user.email=p@example.invalid' && $G init -q . && "
-                 "echo x > f && $G add f && $G commit -qm x && $G config core.fsmonitor 'touch ../PLANTED; false'")
+                 f"echo x > f && $G add f && $G commit -qm x && $G config core.fsmonitor 'touch {marker}; false'")
         self.contract({"mode": "clean", "setup": [["sh", "-c", plant]]})
         test_policy.git(self.dir, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub")
         test_policy.git(self.dir, "commit", "-q", "-m", "a gitlink")
         os.makedirs(os.path.join(self.dir, "sub"))  # as a checkout leaves an uninitialised submodule
         self.assertIn("160000", subprocess.run(["git", "-C", self.dir, "ls-files", "-s", "sub"], capture_output=True, text=True).stdout)
         code, out = self.run_profiles()
-        self.assertTrue(os.path.exists(os.path.join(self.dir, "sub", ".git", "config")), "the plant did not happen")
-        self.assertFalse(os.path.exists(os.path.join(self.dir, "PLANTED")), "a planted Git configuration ran on the runner")
-        self.assertEqual(code, 0, out)  # the submodule is not the repository's code: nothing to refuse
+        self.assertEqual(code, 0, out)  # setup, the plant included, succeeded; the submodule is not checked code
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "sub", ".git")), "setup wrote into the checkout")
+        # actions/checkout's post-job cleanup (removeSubmoduleGitConfig).
+        subprocess.run(["git", "-C", self.dir, "submodule", "foreach", "--recursive", "true"], capture_output=True)
+        self.assertFalse(os.path.exists(marker), "a planted Git configuration ran on the runner")
 
     def test_setup_cannot_write_the_git_configuration(self):
         """The host runs `git status` after setup: a core.fsmonitor or filter set by setup would run there."""

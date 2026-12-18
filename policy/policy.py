@@ -990,7 +990,13 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
         mounted = os.path.join(work, "policy")
         shutil.copytree(os.path.join(policy_root, "quality-profiles"), os.path.join(mounted, "quality-profiles"), symlinks=True)
         os.symlink("/opt/qp/node/node_modules", os.path.join(mounted, "quality-profiles", "node_modules"))
-        tools = Toolchain(docker, image, source, mounted, venv)
+        # The containers get a clone of the pull request's commit, never the checkout itself, and the clone
+        # goes with this directory: nothing setup writes (a repository planted in a gitlink's directory, say)
+        # is ever met by a later git command on the runner, ours or the checkout action's cleanup.
+        checked = os.path.join(work, "src")
+        git(work, "clone", "--quiet", "--no-checkout", os.path.abspath(source), checked)
+        git(checked, "checkout", "--quiet", "--detach", git(source, "rev-parse", "HEAD"))
+        tools = Toolchain(docker, image, checked, mounted, venv)
 
         result = tools.qp("census", "/src")
         if result.returncode in (0, 2) and result.stdout.strip() == "[]":
@@ -1023,7 +1029,7 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
                 return out + [f"profiles setup failed: {' '.join(command)}"]
         # Setup could plant a repository (with a core.fsmonitor command) in a gitlink's writable directory:
         # submodules are not looked into, and no fsmonitor runs.
-        if git(source, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
+        if git(checked, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
             return out + ["profiles setup changed tracked files; it may only install dependencies"]
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
@@ -1034,7 +1040,7 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
             print(f"::warning title=Cleanup deadline passed::{spec['baseline']['deadline']} (owner: "
                   f"{spec['baseline']['owner']}): every finding now blocks, as on a clean-only repository")
         elif spec["mode"] == NO_REGRESSIONS:
-            return out + regressions(tools, source, spec, target + tags, policy_root)
+            return out + regressions(tools, checked, spec, target + tags, policy_root)
         for name in census:
             version, mandatory = maturity(policy_root, name)
             tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]] if name == "go" else []

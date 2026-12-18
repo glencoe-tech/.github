@@ -168,8 +168,9 @@ Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitat
 - `policy profiles` runs the repository's dependencies for type checks. Installs are lockfile-exact and
   run no install scripts, qp never starts the repository's Python, and no check has a network or a
   credential, but a dependency a pull request adds can still try to make a check pass falsely. The
-  checkout's `.git` is read-only in every container, so nothing run there can set the Git configuration
-  the job's own `git` reads afterwards on the runner. OSV finds
+  containers get a throwaway clone of the pull request's commit, never the checkout, with its `.git`
+  read-only, so nothing run there reaches a Git command on the runner: not the job's own, not the
+  checkout action's cleanup. OSV finds
   known vulnerabilities only; it is not complete supply-chain protection. Which profiles apply, their
   configuration and their maturity come from this policy revision, never from the repository.
 
