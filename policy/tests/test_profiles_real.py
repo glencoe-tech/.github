@@ -164,7 +164,16 @@ class RealProfiles(Repository):
         self.assertIn("tagged_lifecycle.go", out)
         self.assertNotIn("file-not-linted", out)
         self.no_regressions([], build_tags=[["lifecycletest"]])
-        self.refuses(self.run_profiles(), "not in the baseline", "tagged_lifecycle.go")
+        result = self.run_profiles()
+        self.refuses(result, "not in the baseline", "tagged_lifecycle.go")
+        self.assertNotIn("file-not-linted", result[1])  # a dropped tag would also be "not in the baseline"
+
+    def test_setup_cannot_write_the_git_configuration(self):
+        """The host runs `git status` after setup: a core.fsmonitor or filter set by setup would run there."""
+        self.contract({"mode": "clean", "setup": [["sh", "-c", "printf '[core]\\n\\tfsmonitor = touch /tmp/pwned\\n' >> .git/config"]]})
+        self.refuses(self.run_profiles(), "profiles setup failed")
+        with open(os.path.join(self.dir, ".git", "config")) as f:
+            self.assertNotIn("fsmonitor", f.read())
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ no default branch requires it yet.
 | --- | --- | --- |
 | `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding; a dependency vulnerability the pull request adds |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
-| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding from a mandatory profile outside its baseline (a 0.x profile's new findings are shown as warnings, as in clean-only), a fixed finding still in the baseline, a baseline that grows, or a passed cleanup deadline; an empty census; a source file no profile checks; setup that changes a tracked file |
+| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding from a mandatory profile outside its baseline (a 0.x profile's new findings are shown as warnings, as in clean-only), a fixed finding still in the baseline, a baseline that grows; past the cleanup deadline, every mandatory finding, as on a clean-only repository; an empty census; a source file no profile checks; setup that changes a tracked file |
 | `policy gate` | Never (GitHub-hosted) | anything but success from all three. A skipped or cancelled job is not success |
 
 Exit code 2 means the policy could not check something. It fails the job like a refusal does.
@@ -53,7 +53,7 @@ the route for routine maintenance.
 | --- | --- |
 | `locked` | per workflow file, the digest, or a list of allowed digests during a change (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
 | `runners` | the only runner labels any job may use |
-| `profiles` | optional; absent means clean-only. `mode`: `clean` or `no-regressions`. `setup`: the commands that install the repository's dependencies (with a network, inside the image; `{python_env}` is the venv the python profile reads and never runs). `build_tags`: Go build-tag sets, each linted as well, in both modes. `baseline` (no-regressions only): `inventory` (a file in `.github/policy/`, a `qp.py inventory`), `owner`, `deadline`. Any pull request may shrink the baseline, together with the fix, never grow it; a clean-only repository never returns to no-regressions; a contract change must also pass under the configuration it proposes |
+| `profiles` | optional; absent means clean-only. `mode`: `clean` or `no-regressions`. `setup`: the commands that install the repository's dependencies (with a network, inside the image; `{python_env}` is the venv the python profile reads and never runs). `build_tags`: Go build-tag sets, each linted as well, in both modes. `baseline` (no-regressions only): `inventory` (a file in `.github/policy/`, a `qp.py inventory`), `owner`, `deadline` (after it the repository is held to clean-only until its contract says so). Any pull request may shrink the baseline, together with the fix, never grow it; a clean-only repository never returns to no-regressions; a contract change must also pass under the configuration it proposes |
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report: when a command writes it, every test must pass, skipped and todo ones included) and, optionally, `min_tests`, a floor on passing tests |
 
 `.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
@@ -167,7 +167,9 @@ Scanner settings in the repository (`.gitleaks.toml`, `.gitleaksignore`, `.gitat
 
 - `policy profiles` runs the repository's dependencies for type checks. Installs are lockfile-exact and
   run no install scripts, qp never starts the repository's Python, and no check has a network or a
-  credential, but a dependency a pull request adds can still try to make a check pass falsely. OSV finds
+  credential, but a dependency a pull request adds can still try to make a check pass falsely. The
+  checkout's `.git` is read-only in every container, so nothing run there can set the Git configuration
+  the job's own `git` reads afterwards on the runner. OSV finds
   known vulnerabilities only; it is not complete supply-chain protection. Which profiles apply, their
   configuration and their maturity come from this policy revision, never from the repository.
 

@@ -916,6 +916,9 @@ class Toolchain:
         os.makedirs(gomod, exist_ok=True)
         argv = [self.docker, "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "-v", f"{os.path.abspath(self.source)}:/src",
+                # Read-only, so nothing run inside (setup above all) can set the Git configuration (a
+                # core.fsmonitor or filter command) that the host's own `git status` would then run.
+                "-v", f"{os.path.join(os.path.abspath(self.source), '.git')}:/src/.git:ro",
                 "-v", f"{os.path.abspath(self.policy_root)}:/policy:ro", "-v", f"{os.path.abspath(self.venv)}:{VENV}",
                 "-v", f"{gomod}:{GOMODCACHE}" + ("" if network else ":ro"), "-w", "/src"]
         for host, inside in mounts:
@@ -1023,7 +1026,12 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
         tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]]
-        if spec["mode"] == NO_REGRESSIONS:
+        if spec["mode"] == NO_REGRESSIONS and date.today() > spec["baseline"]["deadline"]:
+            # The transition is over: held to clean-only, so the repository can still leave it through a pull
+            # request (fix what is left, then move the contract to clean-only), never by waiting.
+            print(f"::warning title=Cleanup deadline passed::{spec['baseline']['deadline']} (owner: "
+                  f"{spec['baseline']['owner']}): every finding now blocks, as on a clean-only repository")
+        elif spec["mode"] == NO_REGRESSIONS:
             return out + regressions(tools, source, spec, target + tags, policy_root)
         for name in census:
             version, mandatory = maturity(policy_root, name)
@@ -1050,9 +1058,6 @@ def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str], pol
     """Transitional mode: nothing beyond the baseline, and the baseline only shrinks. The baseline read is the
     pull request's own, already checked to be a subset of the base's. No exception file is ever passed."""
     baseline = spec["baseline"]
-    if date.today() > baseline["deadline"]:
-        return [f"the cleanup deadline {baseline['deadline']} (owner: {baseline['owner']}) has passed: "
-                "finish the cleanup and move the contract to clean-only"]
     with tempfile.TemporaryDirectory(dir=os.path.dirname(tools.venv)) as held:
         with open(os.path.join(held, "baseline.json"), "w", encoding="utf-8") as f:
             f.write(git(source, "show", f"HEAD:{baseline['inventory']}"))

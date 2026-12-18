@@ -107,6 +107,7 @@ class Profiles(Repository):
             self.assertEqual(argv[argv.index("--network") + 1], "none")
             self.assertIn("/policy/quality-profiles/qp.py", argv)
             self.assertTrue(any(v.endswith(":/policy:ro") for v in argv), argv)
+            self.assertTrue(any(v.endswith("/.git:/src/.git:ro") for v in argv), argv)
             self.assertFalse({"-e", "--env", "--env-file", "--privileged"} & set(argv))
         run = self.qp("run", "python")
         self.assertEqual(run[run.index("--target-python") + 1], "/qp-env/bin/python")
@@ -265,9 +266,32 @@ class Profiles(Repository):
         with open(os.path.join(self.fake, "ratchet-baseline.json")) as f:
             self.assertEqual([x["fingerprint"] for x in json.load(f)["findings"]], ["f1"])
 
-    def test_past_deadline_refuses(self):
-        self.regressions([], deadline=date.today() - timedelta(days=1))
-        self.refuses(self.run_profiles(), "cleanup deadline", "has passed")
+    def test_past_the_deadline_every_finding_blocks_and_the_way_out_stays_open(self):
+        """After the deadline the repository is held to clean-only: the baseline no longer excuses anything,
+        yet a pull request that leaves no finding, or that graduates the contract, still passes."""
+        self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "code.py"}], deadline=date.today() - timedelta(days=1))
+        self.behave(census=["python"], run={"python": [1, [{"path": "code.py", "line": 1, "rule": "E1"}]]},
+                    ratchet=[0, self.verdict(remaining=1)])
+        self.refuses(self.run_profiles(), "Cleanup deadline passed", "python 3.0.0 MANDATORY: 1 finding(s)")
+        self.assertFalse([a for a in self.qp_calls() if "ratchet" in a], "the baseline must no longer be consulted")
+        # Moving the deadline does not help while findings remain: it is judged under the current contract first.
+        moved = {**test_policy.CONTRACT, "profiles": {"mode": "no-regressions", "baseline": {
+            "inventory": "baseline.json", "owner": "o", "deadline": "2099-01-01"}}}
+        self.write(".github/policy/contract.json", json.dumps(moved))
+        self.commit()
+        self.refuses(self.run_profiles(), "python 3.0.0 MANDATORY: 1 finding(s)")
+        # The cleanup itself passes, and so does the graduation that follows it.
+        test_policy.git(self.dir, "reset", "-q", "--hard", "base")
+        self.write("code.py", "print(4)\n")
+        self.commit()
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict()])
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
+        test_policy.git(self.dir, "branch", "-f", "base")
+        self.write(".github/policy/contract.json", json.dumps({**test_policy.CONTRACT, "profiles": {"mode": "clean"}}))
+        self.commit()
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
 
     def test_baseline_may_only_shrink(self):
         self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "a"}, {"fingerprint": "f2", "rule": "E1", "path": "b"}])
