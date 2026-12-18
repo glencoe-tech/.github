@@ -2187,7 +2187,10 @@ def collect(directory: Path, root: Path = ROOT, target_python: str | None = None
         # The tags were meant for code this tree does not have: a configuration that checks nothing it names.
         raise QualityError(f"{directory}: --build-tags given, but no profile the tree needs builds with tags")
     for name in names:
-        findings.extend(run_profile(name, directory, root, files, target_python, tag_sets if name in taking else None))
+        # Each finding names its profile, so a gate can tell a mandatory profile's from an advisory one's
+        # (the fingerprint does not include it: inventories are unchanged).
+        findings.extend({**finding, "profile": name} for finding in
+                        run_profile(name, directory, root, files, target_python, tag_sets if name in taking else None))
     return fingerprints(findings, directory)
 
 

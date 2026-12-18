@@ -231,6 +231,18 @@ class Profiles(Repository):
         self.behave(census=["python"], run={}, ratchet=[1, self.verdict("FAIL", new=[{"path": "code.py", "rule": "E2"}])])
         self.refuses(self.run_profiles(), "1 finding(s) not in the baseline", "code.py: E2")
 
+    def test_an_advisory_profiles_new_findings_are_shown_never_enforced(self):
+        """CTO 2026-12-14 (B): a 0.x profile is advisory in no-regressions mode too; a 1.0.0+ one is not."""
+        self.regressions([])
+        advisory = {"path": "a.sh", "rule": "shellcheck:SC2086", "profile": "shell"}  # shell is 0.x here
+        self.behave(census=["shell", "python"], run={}, ratchet=[1, self.verdict("FAIL", new=[advisory])])
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
+        self.assertIn("from 0.x profiles (shell), not enforced", out)
+        mandatory = {"path": "code.py", "rule": "ruff:F401", "profile": "python"}
+        self.behave(census=["shell", "python"], run={}, ratchet=[1, self.verdict("FAIL", new=[advisory, mandatory])])
+        self.refuses(self.run_profiles(), "1 finding(s) not in the baseline", "code.py: ruff:F401")
+
     def test_pass_with_exceptions_is_not_a_pass(self):
         self.regressions([])
         self.behave(census=["python"], run={}, ratchet=[0, self.verdict("PASS WITH EXCEPTIONS")])

@@ -20,7 +20,7 @@ no default branch requires it yet.
 | --- | --- | --- |
 | `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding; a dependency vulnerability the pull request adds |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
-| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding outside its baseline, a fixed finding still in the baseline, a baseline that grows, or a passed cleanup deadline; an empty census; a source file no profile checks; setup that changes a tracked file |
+| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding from a mandatory profile outside its baseline (a 0.x profile's new findings are shown as warnings, as in clean-only), a fixed finding still in the baseline, a baseline that grows, or a passed cleanup deadline; an empty census; a source file no profile checks; setup that changes a tracked file |
 | `policy gate` | Never (GitHub-hosted) | anything but success from all three. A skipped or cancelled job is not success |
 
 Exit code 2 means the policy could not check something. It fails the job like a refusal does.

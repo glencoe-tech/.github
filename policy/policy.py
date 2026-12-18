@@ -1024,7 +1024,7 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
 
         tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]]
         if spec["mode"] == NO_REGRESSIONS:
-            return out + regressions(tools, source, spec, target + tags)
+            return out + regressions(tools, source, spec, target + tags, policy_root)
         for name in census:
             version, mandatory = maturity(policy_root, name)
             tags = [f"--build-tags={','.join(t)}" for t in spec["build_tags"]] if name == "go" else []
@@ -1046,7 +1046,7 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
     return out
 
 
-def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str]) -> list[str]:
+def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str], policy_root: str) -> list[str]:
     """Transitional mode: nothing beyond the baseline, and the baseline only shrinks. The baseline read is the
     pull request's own, already checked to be a subset of the base's. No exception file is ever passed."""
     baseline = spec["baseline"]
@@ -1070,8 +1070,18 @@ def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str]) -> 
     new, resolved = verdict["new"], verdict["resolved"]
     print(f"no-regressions (owner {baseline['owner']}, clean by {baseline['deadline']}): "
           f"{verdict['remaining']} baseline finding(s) remain, {len(resolved)} resolved")
+    # A 0.x profile is advisory in this mode too: its new findings are shown, never enforced. A finding with no
+    # profile (the tree itself: a file no profile checks, a link) always counts.
+    advisory = {name for name in {f.get("profile") for f in new if isinstance(f, dict)} - {None}
+                if not maturity(policy_root, name)[1]}
+    warned = [f for f in new if isinstance(f, dict) and f.get("profile") in advisory]
+    new = [f for f in new if f not in warned]
+    if warned:
+        print(f"::warning title=advisory profiles::{len(warned)} new finding(s) from 0.x profiles "
+              f"({', '.join(sorted(advisory))}), not enforced\n{show(warned)}")
     out = []
-    if verdict["result"] != "PASS" or new:
+    # qp's FAIL means new findings or resolved entries, both handled here; anything but PASS/FAIL is unexpected.
+    if new or verdict["result"] not in ("PASS", "FAIL"):
         out.append(f"qp ratchet: {verdict['result']}; {len(new)} finding(s) not in the baseline\n{show(new)}")
     if resolved:
         # A fixed finding left in the baseline could come back unnoticed: the same pull request removes it.

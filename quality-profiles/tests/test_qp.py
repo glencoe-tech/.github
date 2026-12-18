@@ -2271,6 +2271,8 @@ class LiveProfiles(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             current = qp.collect(repo, ROOT, target_python=str(interpreter))
         self.assertIn("mypy:import-not-found", {f["rule"] for f in current})
+        # Each finding names its profile, so the policy gate can keep a 0.x profile's findings advisory.
+        self.assertEqual({f.get("profile") for f in current if f["path"] == "use.py"}, {"python"})
         with self.assertRaisesRegex(qp.QualityError, "cannot be inventoried as debt"):
             qp.refuse_not_analysed(current, "inventory")
         inventory = {"findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"], "path": f["path"]} for f in current]}

@@ -94,8 +94,9 @@ class RealProfiles(Repository):
         self.refuses(self.run_profiles(), "MANDATORY", "app.py", "F401")
 
     def test_unchecked_source_is_refused(self):
-        self.write("schema.sql", "select 1;\n")
-        self.write("Makefile", "all:\n\ttrue\n")
+        # Kinds no profile covers today (SQL and Makefiles are checked since .github#69 and #70).
+        self.write("rules.jq", ".a\n")
+        self.write("deploy", "#!/bin/bash\necho hi\n")
         self.commit()
         code, out = self.run_profiles()
         self.assertEqual(code, 1, out)
