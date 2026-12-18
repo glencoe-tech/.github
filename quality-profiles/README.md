@@ -20,7 +20,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
-| PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
+| PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -96,6 +96,68 @@ at least one of them when the linter reads the repository itself. Two more tests
 a division written `a /\r*p` stays a division, and `//line\r...` holding a marker stays an ordinary comment, so
 the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
 so a cgo file is `go:file-not-linted`, never read through its generated output.
+
+**sql-postgres 1.0.0: every `*.sql`, `*.psql` and `*.pgsql` file, read as PostgreSQL** (CTO, 2026-12-17: extend
+SQL coverage using the appropriate dialect). Migrations (`migrations/*.sql`, `*/migrations/*.sql`) keep the
+`migrations` check, every squawk rule on. Every other SQL file (pgTAP tests, seeds, sqlc queries, operator
+scripts) gets the `sql` check: squawk with `squawk-sql.toml`, which leaves out three rules, each with its measured
+reason in that file (`require-timeout-settings` 168 hits; `transaction-nesting` 9 and `ban-uncommitted-transaction`
+1, all false). Stated limit: an operational script's DDL is not held to lock timeouts, and an operator script that
+leaves a transaction open or commits early is not reported.
+
+Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`), and wherever qp
+cannot tell what psql would send, the run stops (exit 2) instead of guessing. qp reads only the meta-commands the
+estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`, `\q`,
+`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, and `\i`/`\ir` of a SQL file in the
+repository); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a target, an include of
+an absolute path or one through `..` (a file the script may have written with `COPY ... TO`), and every `\copy`:
+psql opens its file from its own working directory, which qp cannot know (`dev/fd/0` run from `/` is the script
+itself when it is piped to psql). A meta-command's arguments end, as in psql, at any backslash
+outside quotes: the next meta-command is read, and after `\\` SQL resumes and is read. The `\g` family ends the
+statement before it; `\;` and `\:` are SQL. A variable sent quoted or tested is safe whatever it holds (`:'v'` a
+string, `:"v"` an identifier, `:{?v}` a boolean; `::type` is a cast). A bare `:v` is sent as SQL, so it is read only
+when a `\set` in the script gives it a value qp read (psql reads the value as SQL, and so does qp). The run stops where qp cannot know what would be sent as SQL:
+- any COPY that names `stdin` (a variable sent as the `COPY` keyword included): psql runs the "data" lines as SQL
+  when the server refuses the COPY;
+- a `\set` value holding another variable (psql expands it) or a backslash escape (`\x0a` is a line break);
+- a variable name that is not ASCII letters, digits and `_` starting with a letter or `_` (psql also accepts digits
+  and other letters first, and `[1:2]` would then be a variable), and a command name psql rejects (`\set'v'`);
+- a variable set inside an `\if` branch and then sent as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is
+  fine);
+- any other bare `:v`: psql also sets variables from `psql -v`, from a `\gset` query (which keeps the old value when
+  the query fails or returns no row, and whose quote functions may be the script's own) and by itself
+  (`LAST_ERROR_MESSAGE` holds the script's own error text). Send such a value quoted (`SELECT id AS v ... \gset`, then
+  `:'v'`), which psql quotes for you;
+- a bare `:v` after psql may have changed it, even when a `\set` gave it a value: after an included file (`\i`,
+  `\ir`), for a variable psql sets itself (`LAST_ERROR_MESSAGE`, `ROW_COUNT`, `SQLSTATE` and the rest its
+  documentation lists, `_PSQL_SETS` in qp.py; a later psql may add more), and after a `\gset` that could set it. A
+  `\gset` names its variables for certain only when every column ends in `AS <name>`; otherwise the server names
+  them (`btrim` for `TRIM`, `int4` for a cast, every column of a `*`; after `\;`, the last query's; with a variable
+  in a column name, whatever it holds), and qp forgets every variable with its prefix;
+- a bare `:v` whose value is more than one token (a word, a number or a plain string), or that touches what is next
+  to it: psql reads a value apart from its neighbours and the server reads them joined, so with `m` set to `-`,
+  `:m-` is a comment to the server only. Set it off with spaces or punctuation (`id = :v`, `(:v)`, `:v::int`);
+- a carriage return not followed by a line feed, migrations included: it ends a `--` comment for psql but not for
+  squawk;
+- a quote after a backslash in a standard string, migrations included. Only there do the server's two ways of
+  reading strings (`standard_conforming_strings` on or off) disagree on where a string ends, and the setting can come
+  from any spelling or from outside the file.
+
+psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in every branch is read. Nothing
+inside quotes, comments or dollar-quoted bodies changes, and lines never move. Strings are found as PostgreSQL finds
+them: `$` continues an identifier (`x$$$` opens no string), and a dollar tag takes any non-ASCII character. On the estate's 10 SQL repositories this stops 6 pgTAP test files in
+peeps-bravo, which build a `\gset` value with `quote_literal` and send it bare (132 uses); each becomes `:'v'` (glencoe-delivery/peeps-bravo#222). squawk runs on a copy holding the
+rewritten files; the repository is never written. Stated limit: a script run by a role that may write server files
+(`pg_write_server_files`) on the machine holding the repository could write an SQL file there and then include it;
+qp checks the file as the repository holds it, so such scripts must run with a role that cannot write server files. Eight independent reviews, checking against psql 14, 15 and 17 themselves,
+found more than twenty ways earlier readers hid SQL or a shell command; each is a test.
+
+A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
+repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)
+reports 10,905, all in SQL that is not PostgreSQL as squawk reads it: Cloudflare D1 (SQLite) migrations in vendro
+(2,825), ClickHouse migrations in axentra-core, and an axentra-core schema whose statements are separated by a
+`-- >>>AXSTMT<<<` marker instead of semicolons (7,713). Those repositories cannot pass this profile until their
+SQL is checked in its own dialect or written as PostgreSQL scripts.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
@@ -184,6 +246,30 @@ toolchain/               the pinned image every tool is qualified in
   `continue-on-error: true`, `|| true` and `@no_type_check` are reported whether or not the tool
   honoured them. So are unconditional skips (`@skip(`, `pytestmark = pytest.mark.skip`, `xit(`,
   `it.todo(`) and focused tests.
+- **A directive a tool needs is not a suppression** (CTO, 2026-12-17). A scan rule can leave out files where
+  its directive is necessary (`except_files`: a file-name pattern, or `dir/*` for a directory of that name
+  anywhere above the file), and each case has a test beside one that is still reported. Measured on the 40
+  estate repositories:
+  - `@ts-expect-error` in a test file (`*.test.*`, `*.spec.*`, `*.test-d.*`, under `__tests__/`) asserts
+    that a call is a type error, and TypeScript fails it if the error goes away. Everywhere else it is
+    `suppression-ts-expect-error`. `@ts-ignore` and `@ts-nocheck` stay findings in every file. Limit: a
+    shipped file named like a test (`charge.test.ts`) is exempt; the scan cannot see what imports it.
+  - A focused or skipped test is a test call: a literal title, a call left open at the end of a line (or
+    after its first argument), or a title followed by a test body (`it.skip(name(), () => …)`), including
+    `.concurrent`, `.each` and Playwright's `test.fixme`. `fit({ width })`, `fit(urgentCard)`,
+    `fit(bounds, padding)` and a method named `fit` (`model.fit(xs, ys)`) are not focused tests, and
+    Playwright's conditional `test.skip(browserName === "webkit", "reason")` (18 in the estate) is not a skip.
+    Limits of a one-line text scan: a title is read through one level of parentheses, so
+    `it.skip(name(a(b)), fn)`, a generic `t<A, B>(…)`, `` prefix + `a, b` `` and `[a, b].join()` titles, and a
+    body that is itself a call (`makeTest()`) are not seen; neither are `describe.todo`, `test.skip.failing`
+    or `context.only`. A condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition,
+    `fit(x, y => y)` reads as a focused test, `fit(title, fn)` (a name for both title and body) does not, a
+    call left open after its first argument (`fit(bounds,` or `test.skip(isMobile,` continued on the next line)
+    is reported, and `test.skip()` written in prose inside a comment is reported (2 in the estate).
+  - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
+    `--ignore-noqa`), `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured by
+    running the module), and Go's `//line` in a file with a generated header (the header is free text: with
+    it, `//line` moved an errcheck finding away).
 - **Fail closed.** A missing tool, a tool at another version (matched as a whole token, so a
   pre-release is another version, and the version command must succeed; every tool the profile
   names is verified on every run, not only the one a check starts), an unexpected exit status, an empty or misshapen report, an output
@@ -231,9 +317,26 @@ and gives each finding a fingerprint: its rule, its file, the flagged text and t
 that enclose it (class, function). Line numbers and neighbouring statements are not part of it.
 
 `ratchet` compares fingerprints with a remediation inventory. A finding in neither the inventory nor
-a live exception is new and fails, whatever the totals are. `ratchet --write` writes the inventory
-back without the entries that are resolved; it never adds one. A resolved finding can return
-unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
+a live exception is new and fails, whatever the totals are. An inventory entry whose finding is no
+longer found also fails (CTO, 2026-12-17): `stale` in the verdict names each one, and the message reads
+"remove N resolved inventory entries". Left in place, the entry would let the same finding come back as
+known debt, so the change that fixes a finding also removes its entry, and the inventory only shrinks.
+`ratchet --write` writes the inventory back without those entries (it never adds one) and gives the
+verdict for the shrunk inventory.
+
+The verdict, printed as JSON (exit 1 when `result` is `FAIL`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `result` | string | `PASS`, `PASS WITH EXCEPTIONS` or `FAIL` |
+| `new` | list of findings | not covered by the inventory or a live exception; each fails |
+| `resolved` | list of fingerprints | inventory entries no longer found; each fails |
+| `stale` | list of `{fingerprint, rule, path}` | the same entries, with where they were |
+| `remaining` | integer | inventory entries still found |
+| `excepted` | integer | findings a live exception lets through |
+| `exceptions_used` | list | the exceptions that did |
+| `expired_exceptions_in_use` | list of ids | exceptions past their date that a finding still needs |
+| `inventory_written` | string, with `--write` only | the inventory file written |
 
 Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
 package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
@@ -330,10 +433,12 @@ submodule, a link out of the repository). It exits 1 when it lists any, 0 when n
 not check: a missing or empty directory, or not exactly one directory. Code is:
 
 - source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
-  notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
+  notebooks, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
   linted), templates that render code such as `.erb` and `.mako`, and others);
-- a build or start-up file whose content is code (`Makefile`, `BUILD.bazel`, `.envrc`, `.bashrc`, a hook
-  under `.husky/` or `.githooks/`);
+- a build or start-up file whose content is code (`BUILD.bazel`, `CMakeLists.txt`, `.envrc`, `.bashrc`, a hook
+  under `.husky/` or `.githooks/`). A Makefile (`Makefile`, `GNUmakefile`, `*.mk`) is build configuration
+  (CTO, 2026-12-17) and is not listed, and neither is Alembic's `script.py.mako` beside its `env.py`: the
+  migrations it writes are Python, which the python profile checks. Any other `.mako` file is listed;
 - a template, by what it renders: `run.py.j2` is code, `cloud-init.yaml.tftpl` is configuration;
 - a file whose first line, after any byte-order mark and blank lines, is `#!` (a script without a suffix,
   such as `bin/deploy`);
@@ -345,7 +450,7 @@ not check: a missing or empty directory, or not exactly one directory. Code is:
   script inside an HTML comment.
 
 Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
-`.tftpl`) are not listed; a template is judged by the name it renders, so `Makefile.j2` is Make and a
+`.tftpl`) are not listed; a template is judged by the name it renders, so `Rakefile.j2` is Ruby and a
 `page.html.j2` holding a script is listed. Reading a file costs linear time whatever it holds: a tag's
 attributes are read only up to the next `<` or `>`, a script body only up to `</script>` or the end, and no
 two quantifiers can match the same characters in a row (a test times 19 ways a match can start against 13
@@ -412,9 +517,9 @@ findings in that package, `unused` among them, are not seen. A file for another 
   and `-suffix` forms, `*.Dockerfile`, `*.dockerfile`, `*.Containerfile`, `*.containerfile`; for
   OpenTofu: `*.tf`, `*.tofu`, `*.tf.json`). A `*.tf.json` file is linted but not format-checked, and
   `*.tfvars` files are not selected.
-- `ratchet` stops a resolved finding from returning only when the caller commits the inventory that
-  `ratchet --write` produces. Run without `--write`, or with the result discarded, the old inventory
-  still admits the finding.
+- `ratchet` cannot see an inventory it is not given: a caller that ratchets against an older inventory
+  than the one the change commits (the base branch's, say) admits a finding the change's own inventory
+  has removed. The gate ratchets against the inventory in the change itself.
 
 - `tsc` checks the root `tsconfig.json` project, or, when there is none, every tracked `tsconfig.json`
   (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
