@@ -1142,7 +1142,7 @@ def _strings_read_one_way(text: str) -> None:
                 state, depth, i = "block", 1, i + 2
                 continue
             if c == "'":
-                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] in "_$"))
                 state = "escape" if escaped else "single"
             elif c == '"':
                 state = "double"
@@ -1187,11 +1187,10 @@ def _strings_read_one_way(text: str) -> None:
         i += 1
 
 
-def _gset_columns(statement: str) -> tuple[dict[str, str], set[str]] | None:
-    """What a `\\gset` of `statement` (outside quotes, as `psql_as_sql` keeps it) sets: the columns a quote function
-    builds (`quote_literal(...) AS name`, plain and distinct), with their kind, and every other name a column
-    could have (each identifier in its expression, a superset). None when the names cannot be told: not one
-    SELECT list, a quoted identifier (`"q"` here), or `*`."""
+def _gset_names(statement: str) -> set[str] | None:
+    """Every name a `\\gset` of `statement` (outside quotes, as `psql_as_sql` keeps it) could give a variable: each
+    identifier in its one SELECT list, a superset. None when the names cannot be told: not one SELECT list, a
+    quoted identifier (`"q"` here), or `*`."""
     head = re.match(r"\s*select\s", statement, re.IGNORECASE)
     if not head:
         return None
@@ -1199,9 +1198,9 @@ def _gset_columns(statement: str) -> tuple[dict[str, str], set[str]] | None:
     while i < len(statement):
         c = statement[i]
         depth += 1 if c == "(" else -1 if c == ")" else 0
-        at_word = depth == 0 and (i == 0 or not (statement[i - 1].isalnum() or statement[i - 1] == "_"))
+        at_word = depth == 0 and (i == 0 or not (statement[i - 1].isalnum() or statement[i - 1] in "_$"))
         if at_word and re.match(r"(?:union|intersect|except)\b", statement[i:], re.IGNORECASE):
-            return None  # the one row could come from another SELECT
+            return None
         if depth == 0 and (c == "," or (at_word and re.match(r"from\b", statement[i:], re.IGNORECASE))):
             items.append(statement[start:i])
             if c != ",":
@@ -1210,25 +1209,12 @@ def _gset_columns(statement: str) -> tuple[dict[str, str], set[str]] | None:
         i += 1
     else:
         items.append(statement[start:])
-    quoted: dict[str, str] = {}
-    others: set[str] = set()
+    names: set[str] = set()
     for item in items:
         if '"q"' in item or re.search(r"(?:^|[\s.])\*\s*$", item):
             return None
-        call = re.match(r"\s*quote_(literal|nullable|ident)\s*\(", item, re.IGNORECASE)
-        level, j = 1, call.end() if call else 0
-        while call and j < len(item) and level:
-            level += 1 if item[j] == "(" else -1 if item[j] == ")" else 0
-            j += 1
-        alias = re.fullmatch(r"\s+(?:as\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*", item[j:], re.IGNORECASE) if call and not level else None
-        name = alias.group(1).lower() if alias else None
-        if name and name != "from" and name not in quoted and name not in others:
-            quoted[name] = '"x"' if call.group(1).lower() == "ident" else "'x'"
-        else:
-            others |= {word.lower() for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", item)}
-    for name in others & set(quoted):
-        del quoted[name]
-    return quoted, others
+        names |= {word.lower() for word in re.findall(r"[A-Za-z_][A-Za-z0-9_$]*", item)}
+    return names
 
 
 def plain_sql(text: str) -> str | None:
@@ -1257,9 +1243,7 @@ def psql_as_sql(text: str) -> str | None:
     _strings_read_one_way(text)
     original, out, branches = text, [], 0
     undecided: set[str] = set()  # variables set inside a `\\if` branch
-    quoted: dict[str, str] = {}  # variables a `\\gset` query builds with a quote function: their kind
-    from_query = False  # a `\\gset` ran whose names qp cannot tell: any other variable may hold SQL a query built
-    built: set[str] = set()  # variables a `\\gset` may have set to what its query built
+    queried = False  # a `\\gset` ran: psql may have set a variable of any name, digits first included
     i, n, state, dollar, depth = 0, len(text), "", "", 0
     statement = ""  # the statement so far, outside quotes
     variables: dict[str, str] = {}
@@ -1291,7 +1275,7 @@ def psql_as_sql(text: str) -> str | None:
                 i += 1
                 continue
             if c == "'":
-                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] in "_$"))
                 state = "escape" if escaped else "single"
                 statement += "''"
             elif c == '"':
@@ -1347,8 +1331,6 @@ def psql_as_sql(text: str) -> str | None:
                                        "cannot be read in place")
                 if name in ("set", "unset") and words:
                     variables.pop(words[0], None)
-                    quoted.pop(words[0], None)
-                    built.discard(words[0])
                     if branches:  # set on one branch only: its value is psql's choice (see the variable below)
                         undecided.add(words[0])
                     else:
@@ -1356,21 +1338,14 @@ def psql_as_sql(text: str) -> str | None:
                         if name == "set":
                             variables[words[0]] = "".join(words[1:])
                 if name == "gset":
-                    prefix, columns = (words[0] if words else ""), _gset_columns(statement)
-                    if columns is None:  # any variable may now hold what the query built
-                        from_query = True
+                    # The query may set any of these (and sets none when it fails or returns no row), so none of
+                    # them holds a value qp knows any more.
+                    prefix, names, queried = (words[0] if words else ""), _gset_names(statement), True
+                    if names is None:
                         variables.clear()
-                        quoted.clear()
-                    else:
-                        for column, kind in columns[0].items():
-                            variables.pop(prefix + column, None)
-                            undecided.discard(prefix + column)
-                            built.discard(prefix + column)
-                            quoted[prefix + column] = kind
-                        for column in columns[1]:  # may hold what the query built
-                            variables.pop(prefix + column, None)
-                            quoted.pop(prefix + column, None)
-                            built.add(prefix + column)
+                    for known in [known for known in variables if names is not None and known.startswith(prefix)
+                                  and known[len(prefix):].lower() in names]:
+                        del variables[known]
                 branches += 1 if name == "if" else -1 if name == "endif" and branches else 0
                 # `\\` is part of the meta-command and SQL resumes after it; a single backslash starts the next one.
                 stop = stop + 2 if text.startswith("\\\\", stop) else stop
@@ -1388,7 +1363,7 @@ def psql_as_sql(text: str) -> str | None:
                 continue
             elif c == ":" and i >= plain_until:
                 other = _ANY_VARIABLE.match(text, i)
-                if other and from_query and not _PSQL_VARIABLE.match(text, i):
+                if other and queried and not _PSQL_VARIABLE.match(text, i):
                     raise QualityError(f"line {line}: :{other.group(1)} may be a variable a \\gset query set, sent as SQL")
                 found = _PSQL_VARIABLE.match(text, i)
                 bare = found.group(4) if found else None
@@ -1400,12 +1375,12 @@ def psql_as_sql(text: str) -> str | None:
                     text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
                     n, plain_until = len(text), i + len(value)
                     continue
-                if bare and bare not in quoted and (from_query or bare in built):
-                    raise QualityError(f"line {line}: :{bare} is sent as SQL and may hold what a \\gset query built; "
-                                       "build it with quote_literal, quote_nullable or quote_ident")
+                if bare:
+                    raise QualityError(f"line {line}: :{bare} is sent as SQL, but its value is not one a \\set in this "
+                                       "script gives it (it may come from psql -v, a \\gset query or psql itself, such as "
+                                       "LAST_ERROR_MESSAGE); send it quoted, :'" + bare + "', or set it with \\set")
                 if found:
-                    value = ("'x'" if found.group(1) else '"x"' if found.group(2) else "true" if found.group(3)
-                             else quoted.get(bare, "NULL"))
+                    value = "'x'" if found.group(1) else '"x"' if found.group(2) else "true"
                     out.append(value)
                     statement += value
                     i = found.end()

@@ -1166,10 +1166,10 @@ class PsqlScripts(unittest.TestCase):
     what the server receives. Lines never move, and nothing inside quotes, comments or bodies changes."""
 
     def test_meta_commands_and_variables_become_what_the_server_receives(self) -> None:
-        text = ("\\set ON_ERROR_STOP on\nSELECT :'name', :\"col\", :{?flag}, :n, x::int\n\\gset\n"
+        text = ("\\set ON_ERROR_STOP on\nSELECT :'name', :\"col\", :{?flag}, :'n', x::int\n\\gset\n"
                 "SELECT 1 \\gx\n\\if :{?flag}\nSELECT 2;\n\\endif\n")
         sql = qp.psql_as_sql(text)
-        self.assertEqual(sql.splitlines(), [" " * 21, "SELECT 'x', \"x\", true, NULL, x::int", ";    ",
+        self.assertEqual(sql.splitlines(), [" " * 21, "SELECT 'x', \"x\", true, 'x', x::int", ";    ",
                                             "SELECT 1 ;  ", " " * 12, "SELECT 2;", " " * 6])
 
     def test_quotes_comments_and_bodies_are_never_read_as_psql(self) -> None:
@@ -1232,18 +1232,34 @@ class PsqlScripts(unittest.TestCase):
                 qp.psql_as_sql(text)
 
     def test_a_variable_holds_sql_only_where_qp_can_read_it(self) -> None:
-        """The third review's cases: a \\set value holding another variable is expanded by psql, and a variable a
-        \\gset query fills is whatever the query built, so both stop the run where they would be SQL. A \\gset column
-        built with a quote function is a literal or an identifier, which the estate's pgTAP tests rely on."""
+        """A bare `:v` is sent as SQL, so qp reads it only when a `\\set` in the script gives it a value qp read.
+        Anything else stops the run: psql also sets variables from `-v`, from a `\\gset` (which keeps the old value
+        when the query fails or returns no row) and by itself (LAST_ERROR_MESSAGE holds the script's own error
+        text), and a function named quote_literal may be the script's own (the fifth review's cases, run under
+        psql 14 and 17). Quoted (`:'v'`, `:"v"`) and tested (`:{?v}`) uses are always safe."""
         for text in ("\\set a '2]; CREATE INDEX i ON t (c); SELECT ARRAY[1'\n\\set b 'ARRAY[1,2][1:a]'\nSELECT :b;\n",
                      "SELECT 'true; CREATE INDEX i ON t (c)' AS extra \\gset\nSELECT 1 WHERE :extra;\n",
-                     "\\set extra 1\nSELECT 2 AS extra \\gset\nSELECT :extra;\n"):
-            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                     "\\set extra 1\nSELECT 2 AS extra \\gset\nSELECT :extra;\n",
+                     "\\set x 'true; CREATE INDEX i ON t (c); SELECT 1'\nSELECT quote_literal(1/0) AS x \\gset\nSELECT 1 WHERE :x;\n",
+                     "\\set x 'true'\nSELECT quote_literal('a') AS x FROM (SELECT 1) s WHERE false \\gset\nSELECT 1 WHERE :x;\n",
+                     "SELECT quote_literal(1) AS x \\gset\nSELECT 1 WHERE :x;\n",
+                     "DO $$ BEGIN RAISE EXCEPTION 'true; CREATE INDEX i ON t (c)'; END $$;\nSELECT 1 WHERE :LAST_ERROR_MESSAGE;\n",
+                     "SELECT :from_the_command_line;\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "is sent as SQL|cannot be read in place"):
                 qp.psql_as_sql(text)
-        sql = qp.psql_as_sql("SELECT quote_literal(user_id) AS lead, quote_ident(n) AS col FROM p \\gset\n"
-                             "SELECT * FROM t WHERE id = :lead AND :col = 1 AND x = :'other';\n")
-        self.assertEqual(sql.splitlines()[1], "SELECT * FROM t WHERE id = 'x' AND \"x\" = 1 AND x = 'x';")
-        self.assertIn("SELECT NULL;", qp.psql_as_sql("SELECT :from_the_command_line;\n"))  # psql -v: stated limit
+        sql = qp.psql_as_sql("\\set n 3\nSELECT id AS lead FROM p \\gset\n"
+                             "SELECT * FROM t WHERE id = :'lead' AND :\"col\" = 1 AND :{?flag} LIMIT :n;\n")
+        self.assertEqual(sql.splitlines()[2], "SELECT * FROM t WHERE id = 'x' AND \"x\" = 1 AND true LIMIT 3;")
+        # A \gset only forgets the names its SELECT list could set (with its prefix).
+        self.assertIn("LIMIT 3", qp.psql_as_sql("\\set n 3\nSELECT id AS lead FROM p \\gset p_\nSELECT 1 LIMIT :n;\n"))
+        with self.assertRaisesRegex(qp.QualityError, ":n is sent as SQL"):
+            qp.psql_as_sql("\\set n 3\nSELECT * FROM p \\gset\nSELECT 1 LIMIT :n;\n")
+
+    def test_a_dollar_continues_a_word_before_a_string(self) -> None:
+        """`a$E'...'` is the identifier `a$E` and a standard string, as the server reads it (fifth review)."""
+        for read in (qp.psql_as_sql, qp.plain_sql):
+            with self.subTest(read=read.__name__), self.assertRaisesRegex(qp.QualityError, "a quote after a backslash"):
+                read("SELECT a$E'\\';\n")
 
     def test_obfuscated_scripts_stop_rather_than_pass(self) -> None:
         """The fourth review's escapes, each run under psql 14 and 17: psql sent the SQL or ran the shell command
@@ -1272,9 +1288,10 @@ class PsqlScripts(unittest.TestCase):
             qp.plain_sql("SELECT 1; -- x\rCREATE INDEX i ON t (c);\n")
         # What still reads: CRLF lines, casts and slices, and a \gset whose columns are all quoted and named.
         self.assertIsNone(qp.plain_sql("SELECT 1;\r\nSELECT x::int;\r\n"))
-        self.assertEqual(qp.psql_as_sql("SELECT x:::v;\n"), "SELECT x::NULL;\n")  # psql: `::` then `:v`
+        with self.assertRaisesRegex(qp.QualityError, ":v is sent as SQL"):  # psql: `::` then `:v`
+            qp.psql_as_sql("SELECT x:::v;\n")
         self.assertIsNone(qp.psql_as_sql("SELECT (ARRAY[1,2])[1:2];\n"))
-        sql = qp.psql_as_sql("SELECT quote_literal(a) AS a1, quote_nullable(b) AS b1 FROM t \\gset p_\nSELECT :p_a1, :p_b1;\n")
+        sql = qp.psql_as_sql("SELECT a AS a1, b AS b1 FROM t \\gset p_\nSELECT :'p_a1', :'p_b1';\n")
         self.assertEqual(sql.splitlines()[1], "SELECT 'x', 'x';")
 
     def test_what_only_one_branch_would_do_is_refused(self) -> None:

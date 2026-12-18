@@ -4,8 +4,8 @@
 BEGIN;
 SELECT plan(1);
 SELECT set_config('request.jwt.claims', :'claims', true);
-SELECT quote_literal(count(*)) AS notes FROM notes WHERE owner_id = :owner::uuid
+SELECT count(*) AS notes FROM notes WHERE owner_id = :owner::uuid
 \gset
-SELECT is(:notes::int, 0, 'a new owner has no notes');
+SELECT is(:'notes'::int, 0, 'a new owner has no notes');
 SELECT * FROM finish();
 ROLLBACK;
