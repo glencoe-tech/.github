@@ -78,7 +78,11 @@ design, with no setting to stop them (revive, ineffassign, unused, some staticch
 turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file has a
 comment holding `// Code generated ` or `// Created by cgo - DO NOT EDIT` as Go reads it (Go drops carriage
 returns inside a comment), golangci-lint runs on a copy of the tree (without `.git`) where exactly one byte per
-marker changes: the space after its first word becomes `_` (`// Code_generated `). No carriage return, comment
+marker changes: the last letter of its second word changes case (`// Code generateD `, `// Created bY cgo`),
+which every reader of the header compares exactly. A comment still starts with the same word, so a rule that reads
+a doc comment's form (revive's `exported`) reports what it reports on the repository. Every Go file under the
+directory is rewritten, listed or not, because golangci-lint loads Go files by itself (`./...`), `node_modules/`
+included when Git cannot list the tree. No carriage return, comment
 boundary or directive changes (`//line\r...` stays an ordinary comment, as Go reads it in the repository), and no
 code, string, line or column, so every finding keeps its place; the repository is never written. staticcheck
 also reads raw lines, strings included: a raw string's line that starts with a marker cannot be hidden without
