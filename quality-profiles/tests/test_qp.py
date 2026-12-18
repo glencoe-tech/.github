@@ -1299,7 +1299,9 @@ class PsqlScripts(unittest.TestCase):
         Anything else stops the run: psql also sets variables from `-v`, from a `\\gset` (which keeps the old value
         when the query fails or returns no row) and by itself (LAST_ERROR_MESSAGE holds the script's own error
         text), and a function named quote_literal may be the script's own (the fifth review's cases, run under
-        psql 14 and 17). Quoted (`:'v'`, `:"v"`) and tested (`:{?v}`) uses are always safe."""
+        psql 14 and 17). A `\\set` value is known only until psql may change it: an included file,
+        psql's own variables, or a `\\gset` whose column names the server derives (the sixth review's cases). Quoted
+        (`:'v'`, `:"v"`) and tested (`:{?v}`) uses are always safe."""
         for text in ("\\set a '2]; CREATE INDEX i ON t (c); SELECT ARRAY[1'\n\\set b 'ARRAY[1,2][1:a]'\nSELECT :b;\n",
                      "SELECT 'true; CREATE INDEX i ON t (c)' AS extra \\gset\nSELECT 1 WHERE :extra;\n",
                      "\\set extra 1\nSELECT 2 AS extra \\gset\nSELECT :extra;\n",
@@ -1307,14 +1309,27 @@ class PsqlScripts(unittest.TestCase):
                      "\\set x 'true'\nSELECT quote_literal('a') AS x FROM (SELECT 1) s WHERE false \\gset\nSELECT 1 WHERE :x;\n",
                      "SELECT quote_literal(1) AS x \\gset\nSELECT 1 WHERE :x;\n",
                      "DO $$ BEGIN RAISE EXCEPTION 'true; CREATE INDEX i ON t (c)'; END $$;\nSELECT 1 WHERE :LAST_ERROR_MESSAGE;\n",
-                     "SELECT :from_the_command_line;\n"):
+                     "SELECT :from_the_command_line;\n",
+                     # The sixth review's cases (run under psql 15): a value is known only until psql may change it.
+                     "\\set x true\n\\ir inc.sql\nSELECT 1 WHERE :x;\n",  # inc.sql may \set x to any SQL
+                     "\\set LAST_ERROR_MESSAGE true\nDO $$ BEGIN RAISE EXCEPTION 'true; CREATE INDEX i ON t (c)'; END $$;\n"
+                     "SELECT 1 WHERE :LAST_ERROR_MESSAGE;\n",  # psql overwrites its own variables
+                     "\\set btrim true\nSELECT TRIM(' true; CREATE INDEX i ON t (c); SELECT 1 ') \\gset\nSELECT 1 WHERE :btrim;\n",
+                     "\\set int4 1\nSELECT CAST('2' AS int) \\gset\nSELECT :int4;\n",  # the server names the column
+                     "\\set x true\nSELECT ALL* FROM (SELECT 'true; CREATE INDEX i ON t (c); SELECT 1' AS x) s \\gset\n"
+                     "SELECT 1 WHERE :x;\n",
+                     "\\set x true\nSELECT 1 AS a, 'true; CREATE INDEX i ON t (c)' x FROM s \\gset\nSELECT 1 WHERE :x;\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "is sent as SQL|cannot be read in place"):
                 qp.psql_as_sql(text)
         sql = qp.psql_as_sql("\\set n 3\nSELECT id AS lead FROM p \\gset\n"
                              "SELECT * FROM t WHERE id = :'lead' AND :\"col\" = 1 AND :{?flag} LIMIT :n;\n")
         self.assertEqual(sql.splitlines()[2], "SELECT * FROM t WHERE id = 'x' AND \"x\" = 1 AND true LIMIT 3;")
-        # A \gset only forgets the names its SELECT list could set (with its prefix).
+        # A \gset forgets only its own names when every column ends in `AS <name>`, and only names with its prefix.
         self.assertIn("LIMIT 3", qp.psql_as_sql("\\set n 3\nSELECT id AS lead FROM p \\gset p_\nSELECT 1 LIMIT :n;\n"))
+        self.assertIn("LIMIT 3", qp.psql_as_sql("\\set n 3\nSELECT TRIM(a) AS a, b::int AS b FROM p \\gset\n"
+                                                "SELECT 1 LIMIT :n;\n"))
+        with self.assertRaisesRegex(qp.QualityError, ":n is sent as SQL"):
+            qp.psql_as_sql("\\set n 3\nSELECT TRIM(a) AS a, b::int AS n FROM p \\gset\nSELECT 1 LIMIT :n;\n")
         with self.assertRaisesRegex(qp.QualityError, ":n is sent as SQL"):
             qp.psql_as_sql("\\set n 3\nSELECT * FROM p \\gset\nSELECT 1 LIMIT :n;\n")
 

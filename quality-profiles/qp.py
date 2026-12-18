@@ -1088,6 +1088,12 @@ _ANY_VARIABLE = re.compile(r":(\w+)")  # psql's names also start with a digit or
 # A variable inside a value: psql expands it when the value is sent as SQL (`::` is a cast).
 _HOLDS_VARIABLE = re.compile(r"(?<!:):(?!:)(?:['\"]?[A-Za-z_]|\{\?)")
 _SQL_FILES = (".sql", ".psql", ".pgsql")
+# The variables psql sets itself while a script runs, so a `\\set` of one says nothing about its later value
+# (psql's documentation, "Variables", devel as of 2026-12-18; a later psql may add more).
+_PSQL_SETS = {"DBNAME", "ENCODING", "ERROR", "HOST", "LASTOID", "LAST_ERROR_MESSAGE", "LAST_ERROR_SQLSTATE",
+              "PIPELINE_COMMAND_COUNT", "PIPELINE_RESULT_COUNT", "PIPELINE_SYNC_COUNT", "PORT", "ROW_COUNT",
+              "SERVER_VERSION_NAME", "SERVER_VERSION_NUM", "SERVICE", "SHELL_ERROR", "SHELL_EXIT_CODE", "SQLSTATE",
+              "USER", "VERSION", "VERSION_NAME", "VERSION_NUM"}
 _PSQL_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "r": "\r", "f": "\f"}
 
 
@@ -1201,9 +1207,9 @@ def _strings_read_one_way(text: str) -> None:
 
 
 def _gset_names(statement: str) -> set[str] | None:
-    """Every name a `\\gset` of `statement` (outside quotes, as `psql_as_sql` keeps it) could give a variable: each
-    identifier in its one SELECT list, a superset. None when the names cannot be told: not one SELECT list, a
-    quoted identifier (`"q"` here), or `*`."""
+    """The names a `\\gset` of `statement` (outside quotes, as `psql_as_sql` keeps it) gives variables, when they
+    are certain: one SELECT list whose every item ends in an explicit `AS <name>`. Otherwise None: the server
+    derives a column's name (`btrim` for TRIM, `int4` for a cast, any column of a `*`), so qp cannot tell it."""
     head = re.match(r"\s*select\s", statement, re.IGNORECASE)
     if not head:
         return None
@@ -1222,12 +1228,8 @@ def _gset_names(statement: str) -> set[str] | None:
         i += 1
     else:
         items.append(statement[start:])
-    names: set[str] = set()
-    for item in items:
-        if '"q"' in item or re.search(r"(?:^|[\s.])\*\s*$", item):
-            return None
-        names |= {word.lower() for word in re.findall(r"[A-Za-z_][A-Za-z0-9_$]*", item)}
-    return names
+    names = [re.search(r"\sas\s+([A-Za-z_][A-Za-z0-9_$]*)\s*$", item, re.IGNORECASE) for item in items]
+    return None if not all(names) else {name.group(1).lower() for name in names}
 
 
 def plain_sql(text: str) -> str | None:
@@ -1242,17 +1244,20 @@ def psql_as_sql(text: str) -> str | None:
     Outside quotes, comments and dollar-quoted bodies, a backslash starts a meta-command, and qp reads only the
     ones in `_PSQL_READ`. A meta-command's arguments end at any backslash outside quotes, as in psql: the next
     meta-command is read, and after `\\\\` SQL resumes. Meta-commands become spaces; the `\\g` family becomes `;`,
-    which ends the statement before it. `\\;` and `\\:` are SQL. A variable becomes what psql sends: the value a
-    `\\set` gives it (psql reads it as SQL), a string or identifier where a `\\gset` query builds it with
-    `quote_literal`, `quote_nullable` or `quote_ident`, otherwise a value of its kind: `:'v'` a string, `:"v"` an
-    identifier, `:{?v}` a boolean, `:v` NULL (`::type` is a cast). Every line stays where it was.
+    which ends the statement before it. `\\;` and `\\:` are SQL. A bare `:v` becomes the value a `\\set` in
+    the script gave it (psql reads it as SQL); `:'v'`, `:"v"` and `:{?v}` become a string, an identifier and a
+    boolean, whatever their value (`::type` is a cast). Every line stays where it was.
+
+    A value stays known only until psql may change it: an included file or a `\\gset` makes qp forget the
+    variables it could set (a `\\gset` names them for certain only when every column ends in `AS <name>`), and
+    psql sets some variables itself (`_PSQL_SETS`: LAST_ERROR_MESSAGE, ROW_COUNT, ...), so no `\\set` makes
+    those known.
 
     Whatever psql would run that qp cannot read stops the run (QualityError), never a guess: any other
     meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL,
     COPY data in the script (psql reads it as data only if the server accepts the COPY), a `\\set` value holding
-    a variable, a variable set inside an `\\if` branch and sent as SQL, a variable from a `\\gset` query sent as
-    SQL without one of those quote functions, and a string whose end depends on standard_conforming_strings.
-    Stated limit: a variable set outside the script (`psql -v`) is read as NULL."""
+    a variable, a bare `:v` whose value qp does not know (psql -v, a `\\gset`, psql itself, or an `\\if`
+    branch), and a string whose end depends on standard_conforming_strings."""
     _strings_read_one_way(text)
     original, out, branches = text, [], 0
     undecided: set[str] = set()  # variables set inside a `\\if` branch
@@ -1342,22 +1347,23 @@ def psql_as_sql(text: str) -> str | None:
                                                 or any("\n" in word or "\r" in word for word in words[1:])):
                     raise QualityError(f"line {line}: a \\set value holding a variable, an escape or a line break "
                                        "cannot be read in place")
+                if name in _PSQL_INCLUDES:  # the included file may set any variable, so none holds a known value
+                    variables.clear()
+                    queried = True
                 if name in ("set", "unset") and words:
                     variables.pop(words[0], None)
                     if branches:  # set on one branch only: its value is psql's choice (see the variable below)
                         undecided.add(words[0])
                     else:
                         undecided.discard(words[0])
-                        if name == "set":
+                        if name == "set" and words[0] not in _PSQL_SETS:  # psql changes these itself
                             variables[words[0]] = "".join(words[1:])
                 if name == "gset":
                     # The query may set any of these (and sets none when it fails or returns no row), so none of
                     # them holds a value qp knows any more.
                     prefix, names, queried = (words[0] if words else ""), _gset_names(statement), True
-                    if names is None:
-                        variables.clear()
-                    for known in [known for known in variables if names is not None and known.startswith(prefix)
-                                  and known[len(prefix):].lower() in names]:
+                    for known in [known for known in variables if known.startswith(prefix)
+                                  and (names is None or known[len(prefix):].lower() in names)]:
                         del variables[known]
                 branches += 1 if name == "if" else -1 if name == "endif" and branches else 0
                 # `\\` is part of the meta-command and SQL resumes after it; a single backslash starts the next one.

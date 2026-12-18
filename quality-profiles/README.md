@@ -126,6 +126,11 @@ when a `\set` in the script gives it a value qp read (psql reads the value as SQ
   the query fails or returns no row, and whose quote functions may be the script's own) and by itself
   (`LAST_ERROR_MESSAGE` holds the script's own error text). Send such a value quoted (`SELECT id AS v ... \gset`, then
   `:'v'`), which psql quotes for you;
+- a bare `:v` after psql may have changed it, even when a `\set` gave it a value: after an included file (`\i`,
+  `\ir`), for a variable psql sets itself (`LAST_ERROR_MESSAGE`, `ROW_COUNT`, `SQLSTATE` and the rest its
+  documentation lists, `_PSQL_SETS` in qp.py; a later psql may add more), and after a `\gset` that could set it. A
+  `\gset` names its variables for certain only when every column ends in `AS <name>`; otherwise the server names
+  them (`btrim` for `TRIM`, `int4` for a cast, every column of a `*`), and qp forgets every variable with its prefix;
 - a carriage return not followed by a line feed, migrations included: it ends a `--` comment for psql but not for
   squawk;
 - a quote after a backslash in a standard string, migrations included. Only there do the server's two ways of
@@ -134,8 +139,8 @@ when a `\set` in the script gives it a value qp read (psql reads the value as SQ
 
 psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in every branch is read. Nothing
 inside quotes, comments or dollar-quoted bodies changes, and lines never move. On the estate's 10 SQL repositories this stops 6 pgTAP test files in
-peeps-bravo, which build a `\gset` value with `quote_literal` and send it bare (132 uses); each becomes `:'v'`. squawk runs on a copy holding the
-rewritten files; the repository is never written. Five independent reviews, checking against psql 14 and 17 themselves,
+peeps-bravo, which build a `\gset` value with `quote_literal` and send it bare (132 uses); each becomes `:'v'` (glencoe-delivery/peeps-bravo#222). squawk runs on a copy holding the
+rewritten files; the repository is never written. Six independent reviews, checking against psql 14, 15 and 17 themselves,
 found more than twenty ways earlier readers hid SQL or a shell command; each is a test.
 
 A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
