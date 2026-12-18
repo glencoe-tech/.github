@@ -1079,7 +1079,8 @@ _PSQL_INCLUDES = {"i", "include", "ir", "include_relative"}
 _PSQL_READ = {"echo", "qecho", "warn", "pset", "timing", "t", "x", "a", "q", "quit", "if", "elif", "else", "endif",
               "set", "unset", "gset", "g", "gx", "gdesc", "copy"} | _PSQL_INCLUDES
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
-_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
+# PostgreSQL: a tag, like an identifier, takes ASCII letters, `_` and any non-ASCII character, then digits too.
+_DOLLAR_QUOTE = re.compile("\\$(?:[A-Za-z_\u0080-\U0010ffff][A-Za-z0-9_\u0080-\U0010ffff]*)?\\$")
 _PSQL_NAME = re.compile(r"[A-Za-z_][^\s\\]*|[^A-Za-z_\s]")  # psql: a name runs to whitespace or a backslash
 _RELATION = r"(?:only\s+)?[\w$\"]+(?:\s*\.\s*[\w$\"]+)*(?:\s*\([^()]*\))?"
 _COPY_FROM_STDIN = re.compile(r"(?:^|;)\s*copy\b[^;]*\bstdin\b", re.IGNORECASE)
@@ -1166,11 +1167,11 @@ def _strings_read_one_way(text: str) -> None:
                 state, depth, i = "block", 1, i + 2
                 continue
             if c == "'":
-                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] in "_$"))
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and _in_word(text[i - 2]))
                 state = "escape" if escaped else "single"
             elif c == '"':
                 state = "double"
-            elif c == "$" and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+            elif c == "$" and not (i > 0 and _in_word(text[i - 1])):
                 found = _DOLLAR_QUOTE.match(text, i)
                 if found:
                     state, dollar, i = "dollar", found.group(0), found.end()
@@ -1259,7 +1260,8 @@ def psql_as_sql(text: str) -> str | None:
     those known.
 
     Whatever psql would run that qp cannot read stops the run (QualityError), never a guess: any other
-    meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL,
+    meta-command (a shell command, `\\gexec`, `\\o`, `\\g` with a target), an included file that is not SQL
+    or lies outside the repository (an absolute path or one through `..`), `\\copy` from pstdin,
     COPY data in the script (psql reads it as data only if the server accepts the COPY), a `\\set` value holding
     a variable, a bare `:v` whose value qp does not know (psql -v, a `\\gset`, psql itself, or an `\\if`
     branch), a bare `:v` whose value is more than one token or touches what is next to it (psql reads a value
@@ -1301,13 +1303,13 @@ def psql_as_sql(text: str) -> str | None:
                 i += 1
                 continue
             if c == "'":
-                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] in "_$"))
+                escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and _in_word(text[i - 2]))
                 state = "escape" if escaped else "single"
                 statement += "''"
             elif c == '"':
                 state = "double"
                 statement += '"q"'
-            elif c == "$" and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+            elif c == "$" and not (i > 0 and _in_word(text[i - 1])):
                 found = _DOLLAR_QUOTE.match(text, i)
                 if found:
                     state, dollar = "dollar", found.group(0)
@@ -1339,7 +1341,7 @@ def psql_as_sql(text: str) -> str | None:
                 if name == "copy":  # its argument is the rest of the line
                     args, stop, words, variable, escaped = text[after:end], end, [], ":" in text[after:end], False
                     if (variable or not re.match(rf"^\s*{_RELATION}\s+from\s", args, re.IGNORECASE)
-                            or re.search(r"\b(?:program|stdin)\b", args, re.IGNORECASE)):
+                            or re.search(r"\b(?:program|p?stdin)\b", args, re.IGNORECASE)):
                         raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script "
                                            "cannot be checked")
                 else:
@@ -1351,6 +1353,10 @@ def psql_as_sql(text: str) -> str | None:
                     raise QualityError(f"line {line}: \\{name} with arguments sends output elsewhere, which qp does not read")
                 if name in _PSQL_INCLUDES and (variable or not (words and words[0].lower().endswith(_SQL_FILES))):
                     raise QualityError(f"line {line}: psql runs an included file that is not SQL, which no profile checks")
+                if name in _PSQL_INCLUDES and (words[0].startswith(("/", "~", "\\"))
+                                               or re.search(r"(?:^|[/\\])\.\.(?:[/\\]|$)", words[0])):
+                    # A file outside the repository is not checked, and the script may have written it (COPY ... TO).
+                    raise QualityError(f"line {line}: psql runs a file outside the repository, which no profile checks")
                 if name == "set" and words and (variable or escaped or _HOLDS_VARIABLE.search("".join(words[1:]))
                                                 or any("\n" in word or "\r" in word for word in words[1:])):
                     raise QualityError(f"line {line}: a \\set value holding a variable, an escape or a line break "
@@ -1464,10 +1470,16 @@ def psql_as_sql(text: str) -> str | None:
     return None if result == original else result
 
 
+def _in_word(c: str) -> bool:
+    """Whether `c` continues an identifier for PostgreSQL: letters, digits, `_`, `$` and any non-ASCII character
+    (so `x$$$` is one identifier, and `$` after it opens no string)."""
+    return c.isalnum() or c in "_$" or ord(c) >= 0x80
+
+
 def _no_copy_data(statement: str, line: int) -> None:
     """COPY ... FROM STDIN takes the script's next lines as data only when the server accepts it; otherwise psql
     runs them as SQL. qp cannot tell which, so COPY data in a script stops the run."""
-    if _COPY_FROM_STDIN.search(statement):
+    if _COPY_FROM_STDIN.search(statement.replace("\0", " ")):  # NUL marks a variable: it separates words
         raise QualityError(f"line {line}: COPY ... FROM STDIN: its data is SQL if the server refuses the COPY, which "
                            "qp cannot tell; load data from a file")
 

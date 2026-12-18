@@ -1247,14 +1247,15 @@ class PsqlScripts(unittest.TestCase):
         missing table), psql runs the "data" lines as SQL. qp cannot tell, so COPY data in a script stops the run;
         a table loaded from a file is fine."""
         for text in ("COPY t FROM STDIN WITH (FORMAT bogus);\nCREATE INDEX i ON t (c);\n\\.\n",
-                     "COPY public.t (a, b)\nFROM stdin;\n1\n\\.\n", "SELECT 1 \; COPY t FROM STDIN \\g\n",
+                     "COPY public.t (a, b)\nFROM stdin;\n1\n\\.\n", "SELECT 1 \\; COPY t FROM STDIN \\g\n",
                      "\\copy t from stdin\n1\n\\.\n", "\\copy t from program 'curl x'\n",
-                     "COPY (SELECT 1 FROM stdin) TO STDOUT;\n"):
+                     "COPY (SELECT 1 FROM stdin) TO STDOUT;\n",
+                     # The eighth review's cases (psql 15): pstdin is the script itself under `psql < script`, and a
+                     # variable sent as the COPY keyword still makes a COPY.
+                     "\\copy t from pstdin\n", "\\set c COPY\n:c d FROM STDIN;\nSELECT '\n\\.\nCREATE INDEX i ON t (c);\n-- ';\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "COPY|copy"):
                 qp.psql_as_sql(text)
-        for text in ("\\copy t from 'seed.csv' csv\n", "\\copy t from pstdin\n"):
-            with self.subTest(text=text):
-                qp.psql_as_sql(text)
+        qp.psql_as_sql("\\copy t from 'seed.csv' csv\n")
 
     def test_sql_the_review_found_hidden_reaches_the_reader(self) -> None:
         """An independent review's escapes: each line's CREATE INDEX was blanked, so squawk never saw it."""
@@ -1263,7 +1264,9 @@ class PsqlScripts(unittest.TestCase):
             "\\echo starting \\\\ " + index + "\n": index,  # SQL after `\\` is sent
             "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n": index,  # a string is not COPY
             "SELECT count(*) FROM stdin;\n" + index + "\n": index,  # a table named stdin is not COPY
-            "\\copy t from pstdin\n" + index + "\n": index,  # pstdin: psql's own input, not the script
+            "\\copy t from 'seed.csv'\n" + index + "\n": index,  # a file's rows are data, not the script's lines
+            "SELECT 1 AS x$$$;\nCOPY d FROM 'f';\n" + index + "\n-- $$\n": index,  # `$` continues an identifier
+            "SELECT $a·$ \\echo $a·$ ; " + index + "\n": index,  # a non-ASCII dollar tag is a string, not \echo
             "SELECT 1 \\; " + index + "\n": index,  # `\\;` is a semicolon psql sends
             "\\\\ " + index + "\n": index,  # no command: only the backslashes go
         }
@@ -1279,7 +1282,10 @@ class PsqlScripts(unittest.TestCase):
     def test_what_psql_runs_and_no_profile_reads_is_refused(self) -> None:
         for text in ("SELECT 1;\n\\! rm -rf $HOME\n", "\\set x `date`\n", "SELECT 'DROP TABLE t' \\gexec\n",
                      "SELECT 1 \\g |sh\n", "\\o |mail x\n", "\\copy t from program 'curl x'\n",
-                     "\\i setup.txt\n", "\\ir\n", "\\set v 'a\\nb'\n"):
+                     "\\i setup.txt\n", "\\ir\n", "\\set v 'a\\nb'\n",
+                     # A file outside the repository, which the script may have just written (COPY ... TO).
+                     "COPY (SELECT 'CREATE INDEX i ON t (c);') TO '/tmp/g.sql';\n\\i /tmp/g.sql\n",
+                     "\\ir ../other/x.sql\n", "\\i ~/x.sql\n", "\\ir a/../../x.sql\n"):
             with self.subTest(text=text), self.assertRaises(qp.QualityError):
                 qp.psql_as_sql(text)
         self.assertIsNotNone(qp.psql_as_sql("\\i setup.sql\n\\ir lib/x.psql\n\\set x '`date`'\n"))
@@ -2367,13 +2373,13 @@ class LiveProfiles(unittest.TestCase):
         scripts = {
             "scripts/a.sql": "\\echo starting \\\\ " + index + "\n",
             "scripts/b.sql": "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n",
-            "scripts/c.psql": "\\copy t from pstdin\n" + index + "\n",
+            "scripts/c.psql": "\\copy t from 'seed.csv'\n" + index + "\n",
             "scripts/d.pgsql": "SELECT 1 \\; " + index + "\n",
-            "scripts/e.sql": "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
-            "scripts/h.sql": "\\echo hi \\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
+            "scripts/e.sql": "\\set n 1\nSELECT 1 LIMIT :n; " + index + "\n",
+            "scripts/h.sql": "SELECT $a·$ \\echo $a·$ ; " + index + "\n",
         }
         lines = {"scripts/a.sql": 1, "scripts/b.sql": 2, "scripts/c.psql": 2, "scripts/d.pgsql": 1,
-                 "scripts/e.sql": 2, "scripts/h.sql": 2}
+                 "scripts/e.sql": 2, "scripts/h.sql": 1}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             for name, text in scripts.items():

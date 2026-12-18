@@ -108,14 +108,16 @@ leaves a transaction open or commits early is not reported.
 Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`), and wherever qp
 cannot tell what psql would send, the run stops (exit 2) instead of guessing. qp reads only the meta-commands the
 estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`, `\q`,
-`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir` of a SQL file, and
+`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir` of a SQL file in the repository, and
 `\copy <table> from <file>`); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a
-target, and `\copy` from a program, a query or stdin. A meta-command's arguments end, as in psql, at any backslash
+target, `\copy` from a program, a query, stdin or pstdin (the script itself under `psql < script`), and an
+include of an absolute path or one through `..` (a file the script may have written with `COPY ... TO`). A meta-command's arguments end, as in psql, at any backslash
 outside quotes: the next meta-command is read, and after `\\` SQL resumes and is read. The `\g` family ends the
 statement before it; `\;` and `\:` are SQL. A variable sent quoted or tested is safe whatever it holds (`:'v'` a
 string, `:"v"` an identifier, `:{?v}` a boolean; `::type` is a cast). A bare `:v` is sent as SQL, so it is read only
 when a `\set` in the script gives it a value qp read (psql reads the value as SQL, and so does qp). The run stops where qp cannot know what would be sent as SQL:
-- any COPY that names `stdin`, and `\copy ... from stdin`: psql runs the "data" lines as SQL when the server
+- any COPY that names `stdin` (a variable sent as the `COPY` keyword included), and `\copy ... from stdin` or
+  `pstdin`: psql runs the "data" lines as SQL when the server
   refuses the COPY;
 - a `\set` value holding another variable (psql expands it) or a backslash escape (`\x0a` is a line break);
 - a variable name that is not ASCII letters, digits and `_` starting with a letter or `_` (psql also accepts digits
@@ -142,9 +144,10 @@ when a `\set` in the script gives it a value qp read (psql reads the value as SQ
   from any spelling or from outside the file.
 
 psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in every branch is read. Nothing
-inside quotes, comments or dollar-quoted bodies changes, and lines never move. On the estate's 10 SQL repositories this stops 6 pgTAP test files in
+inside quotes, comments or dollar-quoted bodies changes, and lines never move. Strings are found as PostgreSQL finds
+them: `$` continues an identifier (`x$$$` opens no string), and a dollar tag takes any non-ASCII character. On the estate's 10 SQL repositories this stops 6 pgTAP test files in
 peeps-bravo, which build a `\gset` value with `quote_literal` and send it bare (132 uses); each becomes `:'v'` (glencoe-delivery/peeps-bravo#222). squawk runs on a copy holding the
-rewritten files; the repository is never written. Seven independent reviews, checking against psql 14, 15 and 17 themselves,
+rewritten files; the repository is never written. Eight independent reviews, checking against psql 14, 15 and 17 themselves,
 found more than twenty ways earlier readers hid SQL or a shell command; each is a test.
 
 A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
