@@ -21,6 +21,7 @@
         "*/migrations/*.sql"
       ],
       "parser": "squawk-json",
+      "reader": "sql",
       "tool": "squawk"
     },
     "sql": {
@@ -56,11 +57,11 @@
     }
   },
   "configuration": {
-    "profile.json": "fce0215ec72d35711f99e57ac11866977aa4ce79e5c9c4c665ef7fdccbb232ed",
+    "profile.json": "5c2002b3af1279738d50f0b897c3f1a88d8da4c0e66fa6982666defada549ca9",
     "squawk-sql.toml": "db26018798655819dd0efdf9f22734f81252303cca3820b82fa44a5edd3e3fc6",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "f1819aade98967314bef2b304094a29c433280b26290bfe8b358d32c6fd1831c",
+  "digest": "dce7605e6e238acae8c896725a6c90c8a57e6d4df99aa2503d8da85938a2a92f",
   "effective_sources": [
     {
       "file": "squawk.toml",

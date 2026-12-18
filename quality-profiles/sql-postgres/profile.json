@@ -39,7 +39,8 @@
       "files": [
         "migrations/*.sql",
         "*/migrations/*.sql"
-      ]
+      ],
+      "reader": "sql"
     },
     {
       "id": "sql",

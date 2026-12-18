@@ -1218,6 +1218,44 @@ class PsqlScripts(unittest.TestCase):
                 qp.psql_as_sql(text)
         self.assertIsNotNone(qp.psql_as_sql("\\i setup.sql\n\\ir lib/x.psql\n\\set x '`date`'\n"))
 
+    def test_a_backslash_in_arguments_starts_the_next_meta_command(self) -> None:
+        """The second review's escapes, as psql 17 ran them: psql ends a meta-command's arguments at any backslash
+        outside quotes, so the next command is read, and refused when it is one qp does not read."""
+        index = "CREATE INDEX i ON t (c)"
+        sql = qp.psql_as_sql("\\echo hi \\set extra 'true; " + index + "'\nSELECT 1 WHERE :extra;\n")
+        self.assertIn("WHERE true; " + index + ";", sql)
+        for text in ("\\echo hi \\! echo ran\nSELECT 1;\n", "SELECT '" + index + "' \\echo x \\gexec\n",
+                     "SELECT 1 \\g (format=csv) |echo ran\n", "\\set target '|echo ran'\n\\o :target\nSELECT 1;\n",
+                     "\\echo x \\o |cat\n", "\\i :file\n", "\\d t\n", "\\setenv A b\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+
+    def test_what_only_one_branch_would_do_is_refused(self) -> None:
+        """psql skips a false `\\if` branch. A COPY there would make qp read the next lines as data, and a `\\set`
+        there would give a variable a value psql never sets, so both are refused; SQL in a branch is read."""
+        for text in ("\\if false\nCOPY t FROM STDIN;\n\\endif\nCREATE INDEX i ON t (c);\n\\if false\n\\.\n\\endif\n",
+                     "\\set v 'true; CREATE INDEX i ON t (c)'\n\\if false\n\\set v true\n\\endif\nSELECT 1 WHERE :v;\n",
+                     "\\if :a\n\\unset v\n\\endif\nSELECT :v;\n", "\\if :a\n\\copy t from stdin\n\\endif\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+        # The usual default: a variable set on one branch is safe where psql quotes or tests it.
+        sql = qp.psql_as_sql("\\if :{?confirm}\n\\else\n  \\set confirm ''\n\\endif\nSELECT :'confirm', :{?confirm};\n")
+        self.assertEqual(sql.splitlines()[-1], "SELECT 'x', true;")
+        with self.assertRaisesRegex(qp.QualityError, "line 5: :confirm is sent as SQL"):
+            qp.psql_as_sql("\\if :{?confirm}\n\\else\n  \\set confirm ''\n\\endif\nSELECT :confirm;\n")
+        sql = qp.psql_as_sql("\\if :commit\nCOMMIT;\n\\else\nROLLBACK;\n\\endif\n\\set v 'x'\n")
+        self.assertEqual([line.strip() for line in sql.splitlines()], ["", "COMMIT;", "", "ROLLBACK;", "", ""])
+
+    def test_strings_read_the_old_way_are_refused(self) -> None:
+        """With standard_conforming_strings off, `'a\\''` is a whole string to the server but not to squawk, so the
+        statement after it would read as a string. A script that turns it off is refused, plain SQL included."""
+        for text in ("SET standard_conforming_strings = off;\nSELECT 'a\\'';\nCREATE INDEX i ON t (c);\n",
+                     "set standard_conforming_strings to 'false';\n",
+                     "SELECT set_config('standard_conforming_strings', 'off', false);\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+        self.assertIsNone(qp.psql_as_sql("SET standard_conforming_strings = on;\n"))
+
     def test_only_migrations_get_the_migration_rules(self) -> None:
         checks = {check["id"]: check for check in qp.load_profile("sql-postgres")["checks"]}
         files = ["migrations/1.sql", "supabase/migrations/2.sql", "supabase/tests/3.sql", "queries/4.sql"]
@@ -2151,9 +2189,10 @@ class LiveProfiles(unittest.TestCase):
             "scripts/d.pgsql": "SELECT 1 \\; " + index + "\n",
             "scripts/e.sql": "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
             "scripts/f.sql": "COPY t (c) FROM STDIN WITH (FORMAT csv);\n1\n\\.\n" + index + "\n",
+            "scripts/h.sql": "\\echo hi \\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n",
         }
         lines = {"scripts/a.sql": 1, "scripts/b.sql": 2, "scripts/c.psql": 2, "scripts/d.pgsql": 1,
-                 "scripts/e.sql": 2, "scripts/f.sql": 4}
+                 "scripts/e.sql": 2, "scripts/f.sql": 4, "scripts/h.sql": 2}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             for name, text in scripts.items():

@@ -105,20 +105,25 @@ reason in that file (`require-timeout-settings` 168 hits; `transaction-nesting` 
 1, all false). Stated limit: an operational script's DDL is not held to lock timeouts, and an operator script that
 leaves a transaction open or commits early is not reported.
 
-Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`). A meta-command and its
-arguments become spaces up to a `\\` (SQL after it is sent, so it is read) or the end of the line; the `\g` family
-ends the statement before it; `\;` and `\:` are SQL. After a `COPY <table> ... FROM STDIN` statement (any options)
-or a `\copy <table> ... from stdin`, the script's lines up to `\.` are data; `from pstdin` is psql's own input, so
-the next line is SQL. A variable becomes what psql sends: the value `\set` gives it in the script (read as SQL, as
-psql reads it), otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL;
-`::type` is a cast). Nothing inside quotes, comments or dollar-quoted bodies changes, and lines never move.
-What psql runs that no profile reads stops the run (exit 2): a shell command (`\!`, a backtick, `\g |cmd`,
-`\o |cmd`, `\copy ... program`), `\gexec` (SQL built from a query's rows), and an included file that is not SQL.
-Stated limit: a variable set outside the script (`psql -v`) or from a query (`\gset`) is read as NULL, so SQL
-built through one is not seen. Code inside a false `\if` branch is still checked (psql would skip it), which errs
-towards checking more. squawk runs on a copy holding the rewritten files; the repository is never written. An
-independent review found five ways the first reader hid SQL (after `\\`, after a string ending `from stdin;`, after
-`\copy ... pstdin`, behind `\!`, and through a `\set` variable); each is a test.
+Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`). qp reads only the
+meta-commands the estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`,
+`\q`, `\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, `\i`/`\ir`
+of a SQL file, and `\copy <table> from <file>`); any other stops the run (exit 2), so nothing psql runs is left
+unread. That includes `\!`, `\o`, `\gexec`, a backtick, `\g` with a target, and `\copy` from a program or
+a query. A meta-command's arguments end, as in psql, at any backslash outside quotes: the next meta-command is read,
+and after `\\` SQL resumes and is read. The `\g` family ends the statement before it; `\;` and `\:` are SQL.
+After a `COPY <table> ... FROM STDIN` statement (any options) or a `\copy <table> from stdin`, the script's lines up
+to `\.` are data. A variable becomes what psql sends: the value `\set` gives it in the script (read as SQL, as psql
+reads it), otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a boolean, `:v` NULL;
+`::type` is a cast). psql skips a false `\if` branch and qp cannot tell which branch runs, so SQL in every branch is
+read; a COPY or `\copy` inside one stops the run, and a variable set inside one stops the run where it would be sent
+as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is fine). SQL that turns `standard_conforming_strings` off
+stops the run, migrations included: its strings would not end where squawk thinks. Nothing inside quotes, comments or
+dollar-quoted bodies changes, and lines never move. Stated limit: a variable set outside the script (`psql -v`) or from
+a query (`\gset`) is read as NULL, so SQL built through one is not seen. On the estate's 10 SQL repositories none of
+these stops a run. squawk runs on a copy holding the rewritten files; the repository is never written. Two
+independent reviews, checking against psql 17 itself, found ten ways earlier readers hid SQL or a shell command;
+each is a test.
 
 A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
 repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)

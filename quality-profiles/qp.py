@@ -1060,9 +1060,14 @@ def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
 _PSQL_ENDS_STATEMENT = {"g", "gx", "gset", "gdesc", "crosstabview", "watch"}
 # Meta-commands whose argument is the rest of the line, never ended by `\\`.
 _PSQL_WHOLE_LINE = {"!", "copy"}
-# What psql runs that no profile can read: a shell command, or SQL built from a query's result.
-_PSQL_PIPES = {"g", "gx", "o", "out", "w", "write"}
+# The meta-commands qp reads; any other stops the run, so nothing psql runs is left unread. They print, set
+# display options or variables, branch, send the statement, include SQL, or copy a table from the script.
 _PSQL_INCLUDES = {"i", "include", "ir", "include_relative"}
+_PSQL_READ = {"echo", "qecho", "warn", "pset", "timing", "t", "x", "a", "q", "quit", "if", "elif", "else", "endif",
+              "set", "unset", "gset", "g", "gx", "gdesc", "copy"} | _PSQL_INCLUDES
+# With strings read the old way, a backslash escapes a quote, so qp and squawk would end a string where the
+# server does not: SQL the server runs would read as a string.
+_OLD_STRINGS = re.compile(r"standard_conforming_strings['\"]?\s*(?:=|\bto\b|,)\s*'?(?:off|false|no|0)\b", re.IGNORECASE)
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
 _PSQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[+S]*|[^A-Za-z_\s]")
@@ -1073,12 +1078,13 @@ _SQL_FILES = (".sql", ".psql", ".pgsql")
 _PSQL_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "r": "\r", "f": "\f"}
 
 
-def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[str], int]:
-    """A meta-command's arguments as psql reads them, and where they end: at `\\` outside quotes (SQL
-    resumes after it) or at the end of the line. Single quotes are removed (`''` is a quote, `\n` and the like
-    are escapes); double quotes are kept, as psql keeps them. A backtick runs a shell command: refused."""
+def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[str], int, bool]:
+    """A meta-command's arguments as psql reads them, where they end, and whether they use a variable. They end
+    at a backslash outside quotes (the next meta-command, or SQL after `\\`) or at the end of the line. Single
+    quotes are removed (`''` is a quote, `\n` and the like are escapes); double quotes are kept, as psql keeps
+    them. A backtick runs a shell command: refused."""
     words: list[str] = []
-    word, quote, i = None, "", start
+    word, quote, i, variable = None, "", start, False
     while i < end:
         c = text[i]
         if quote == "'":
@@ -1098,19 +1104,33 @@ def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[st
             quote = "" if c == '"' else quote
         elif c == "`":
             raise QualityError(f"line {line}: a backtick runs a shell command from psql, which no profile checks")
-        elif c == "\\" and text.startswith("\\\\", i):
+        elif c == "\\":
             break
         elif c.isspace():
             if word is not None:
                 words.append(word)
             word = None
         else:
+            variable = variable or (c == ":" and _PSQL_VARIABLE.match(text, i, end) is not None)
             word = (word or "") + ("" if c == "'" else c)
             quote = c if c in "'\"" else ""
         i += 1
     if word is not None:
         words.append(word)
-    return words, i
+    return words, i, variable
+
+
+def _strings_as_the_server_reads_them(text: str) -> None:
+    """Nothing, or QualityError when the SQL turns standard_conforming_strings off (see `_OLD_STRINGS`)."""
+    if _OLD_STRINGS.search(text):
+        raise QualityError("the SQL sets standard_conforming_strings off, so its strings cannot be read as the "
+                           "server reads them")
+
+
+def plain_sql(text: str) -> str | None:
+    """Migrations are read as they are, unless their strings would not be read as the server reads them."""
+    _strings_as_the_server_reads_them(text)
+    return None
 
 
 def psql_as_sql(text: str) -> str | None:
@@ -1128,7 +1148,9 @@ def psql_as_sql(text: str) -> str | None:
     `|command` output, `\\copy ... program`), `\\gexec` (SQL built from a query's rows) and an included file
     that is not SQL. Stated limit: a variable set outside the script (`-v`) or from a query (`\\gset`) is
     read as NULL, so SQL built through one is not seen."""
-    original, out = text, []
+    _strings_as_the_server_reads_them(text)
+    original, out, branches = text, [], 0
+    undecided: set[str] = set()  # variables set inside a `\\if` branch
     i, n, state, dollar, depth, in_data = 0, len(text), "", "", 0, False
     statement, copy_next = "", False  # the statement so far outside quotes; data follows this line
     variables: dict[str, str] = {}
@@ -1136,7 +1158,7 @@ def psql_as_sql(text: str) -> str | None:
     counted = [0, 1]  # a position and its line: a substituted value holds no line break, so lines never move
     while i < n:
         c = text[i]
-        if c == "\\":
+        if c in "\\:":
             counted[:] = [i, counted[1] + text.count("\n", counted[0], i)]
         line = counted[1]
         if in_data:  # one line of data, with its line break
@@ -1164,7 +1186,10 @@ def psql_as_sql(text: str) -> str | None:
                 i += 2
                 continue
             if c == ";":
-                copy_next = copy_next or bool(_COPY_FROM_STDIN.search(statement))
+                if _COPY_FROM_STDIN.search(statement):
+                    if branches:
+                        raise QualityError("COPY ... FROM STDIN inside \\if: qp cannot tell where its data ends")
+                    copy_next = True
                 statement = ""
             elif c == "'":
                 escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
@@ -1196,27 +1221,43 @@ def psql_as_sql(text: str) -> str | None:
                     out.append(" " * (after - i))
                     i = after
                     continue
-                if name in _PSQL_WHOLE_LINE:
-                    words, stop = text[after:end].split(), end
-                    args = text[after:end]
-                else:
-                    words, stop = _psql_arguments(text, after, end, line)
-                    args = ""
-                if name == "!" or (name == "copy" and re.search(r"\bprogram\b", args, re.IGNORECASE)):
+                if name == "!":
                     raise QualityError(f"line {line}: psql runs a shell command here, which no profile checks")
-                if name in _PSQL_PIPES and words and words[0].startswith("|"):
-                    raise QualityError(f"line {line}: psql sends output to a shell command here, which no profile checks")
                 if name == "gexec":
                     raise QualityError(f"line {line}: \\gexec runs each result row as SQL, which no profile can read")
-                if name in _PSQL_INCLUDES and not (words and words[0].lower().endswith(_SQL_FILES)):
+                if name not in _PSQL_READ:
+                    raise QualityError(f"line {line}: qp does not read psql's \\{name}, so the script cannot be checked")
+                if name == "copy":  # its argument is the rest of the line
+                    args, stop, words, variable = text[after:end], end, [], ":" in text[after:end]
+                    if (variable or not re.match(rf"^\s*{_RELATION}\s+from\s", args, re.IGNORECASE)
+                            or re.search(r"\bprogram\b", args, re.IGNORECASE)):
+                        raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script cannot be checked")
+                else:
+                    args = ""
+                    words, stop, variable = _psql_arguments(text, after, end, line)
+                if name in ("g", "gx") and words:
+                    raise QualityError(f"line {line}: \\{name} with arguments sends output elsewhere, which qp does not read")
+                if name in _PSQL_INCLUDES and (variable or not (words and words[0].lower().endswith(_SQL_FILES))):
                     raise QualityError(f"line {line}: psql runs an included file that is not SQL, which no profile checks")
-                if name == "set" and words:
+                if name == "copy" and branches:
+                    raise QualityError(f"line {line}: \\copy inside \\if: qp cannot tell where its data ends")
+                if name in ("set", "unset") and words and branches:
+                    # Set on one branch only: its value is psql's choice, so it may not become SQL (see below).
+                    variables.pop(words[0], None)
+                    undecided.add(words[0])
+                elif name == "set" and words:
                     if any("\n" in word or "\r" in word for word in words[1:]):
                         raise QualityError(f"line {line}: a psql variable holding a line break cannot be read in place")
-                    variables[words[0]] = "".join(words[1:])
+                    if variable:  # set from another variable: its value is psql's, read as NULL like one from `-v`
+                        variables.pop(words[0], None)
+                    else:
+                        variables[words[0]] = "".join(words[1:])
+                    undecided.discard(words[0])
                 elif name == "unset" and words:
                     variables.pop(words[0], None)
-                # `\\` is part of the meta-command; SQL resumes after it.
+                    undecided.discard(words[0])
+                branches += 1 if name == "if" else -1 if name == "endif" and branches else 0
+                # `\\` is part of the meta-command and SQL resumes after it; a single backslash starts the next one.
                 stop = stop + 2 if text.startswith("\\\\", stop) else stop
                 ends = name in _PSQL_ENDS_STATEMENT
                 out.append((";" if ends else " ") + " " * (stop - i - 1))
@@ -1229,6 +1270,9 @@ def psql_as_sql(text: str) -> str | None:
                 continue
             elif c == ":" and i >= plain_until and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
                 found = _PSQL_VARIABLE.match(text, i)
+                if found and found.group(4) in undecided:
+                    raise QualityError(f"line {line}: :{found.group(4)} is sent as SQL, and its value depends on an "
+                                       "\\if branch qp cannot tell; the script cannot be checked")
                 if found and found.group(4) in variables:
                     value = variables[found.group(4)]
                     text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
@@ -1290,6 +1334,8 @@ def _reader(check: Mapping[str, Any]) -> Callable[[str], str | None] | None:
         return lambda text: hide_generated_header(text, markers)
     if check.get("reader") == "psql":
         return psql_as_sql
+    if check.get("reader") == "sql":
+        return plain_sql
     return None
 
 
