@@ -7,6 +7,7 @@ not carry that toolchain yet. A skipped live test is not evidence of anything.
 
 from __future__ import annotations
 
+import ast
 import copy
 import datetime as dt
 import json
@@ -17,8 +18,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from types import SimpleNamespace
+from typing import Any, Mapping
 import unittest
 from unittest import mock
 
@@ -172,15 +175,15 @@ class Tree(unittest.TestCase):
             os.symlink("no-such-file.py", repo / "dangling.py")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]):
-                alone = qp.run_profile("python", repo, ROOT)
-                given = qp.run_profile("python", repo, ROOT, ["ok.py"])
+                alone = qp.run_profile("python", repo, ROOT, target_python=qp.STDLIB_ONLY)
+                given = qp.run_profile("python", repo, ROOT, ["ok.py"], target_python=qp.STDLIB_ONLY)
             self.assertEqual([(f["rule"], f["path"]) for f in alone], [("gecq:path-not-checked", "dangling.py")])
             self.assertEqual(given, [])
 
     def test_the_run_command_reports_every_kind_of_unchecked_path_and_fails(self) -> None:
         """Through the command line: a submodule and a dangling link whose name the profile does not
         match are both reported, each once, and `run` exits 1."""
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
             repo = self.repo(directory)
             inner = repo / "lib"
             subprocess.run(["git", "init", "-q", str(inner)], check=True)
@@ -193,7 +196,7 @@ class Tree(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "run_check", return_value=[]), \
                     contextlib.redirect_stdout(out):
-                status = qp.main(["run", "python", str(repo)])
+                status = qp.main(["run", "python", str(repo), "--target-python", str(make_venv(Path(outside) / "env"))])  # outside the checkout, as in CI
             found = json.loads(out.getvalue())
             self.assertEqual(status, 1)
             self.assertEqual(sorted((f["rule"], f["path"]) for f in found),
@@ -205,7 +208,7 @@ class Tree(unittest.TestCase):
             os.symlink("no-such-file.py", repo / "dangling.py")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             with mock.patch.object(qp, "run_profile", return_value=[]):
-                found = qp.collect(repo, ROOT)
+                found = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertEqual([(f["rule"], f["path"]) for f in found], [("gecq:path-not-checked", "dangling.py")])
             self.assertEqual(qp.ratchet(found, {"findings": []})["result"], "FAIL")
             again = qp.fingerprints([{k: v for k, v in found[0].items() if k != "fingerprint"}], repo)
@@ -229,6 +232,101 @@ class Tree(unittest.TestCase):
         check = {"id": "suppressions", "rules": [{"rule": "r", "pattern": "x", "message": "m"}]}
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "cannot read missing.py"):
             qp._scan(check, Path(directory), ["missing.py"])
+
+    def test_a_directive_split_by_a_character_go_does_not_end_a_line_at_is_still_found(self) -> None:
+        """Go ends a line only at "\n" and deletes "\r" in a comment; a linter trims \f, \v, U+0085, U+2028 and
+        U+2029 inside a directive. The scan reads lines the same way, so none of them hides a directive."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        separators = ["\f", "\v", "\x85", "\u2028", "\u2029"]
+        source = "package p\n\n/* F is complex. */\n" + "".join(f"//gocyclo:{sep}ignore\nfunc F{n}() {{}}\n" for n, sep in enumerate(separators))
+        source += "var a = 1 // #no\rsec\nvar b = 2 //\fnolint:contextcheck\nvar c = 3 //lint:\rignore U1000 r\n"
+        source += "// a loglint:ignore comment is not staticcheck's\n"
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+            found = [(f["rule"], f["line"]) for f in qp._scan(check, Path(directory), ["p.go"])]
+        # Reported where each directive starts, in the `splitlines` numbering fingerprints read: each separator
+        # is a line break there, so every split directive adds a line.
+        self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 3 * n) for n in range(len(separators))]
+                         + [("gecq:suppression-nosec", 19), ("gecq:suppression-nolint", 21), ("gecq:suppression-lint-ignore", 23)])
+
+    def test_a_directive_after_a_lone_carriage_return_is_still_found(self) -> None:
+        """Python, JavaScript and YAML end a line at a lone "\r" (or at \f for Python's indentation), so the
+        scan's Go-style reading must not be the only one: each of these was hidden by it in a review."""
+        cases = [("python", "t.py", 'import pytest\rpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "u.py", 'import pytest\n\fpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "v.py", "import typing\r\r\r@typing.no_type_check\rdef f(x: int) -> int:\n    return x\n", None),
+                 ("typescript", "w.test.ts", "const x = 1;\rit.only('a', () => {});\n", None)]
+        for profile, name, source, expected in cases:
+            checks = [c for c in qp.load_profile(profile, ROOT)["checks"] if c.get("parser") == "scan"]
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / name).write_text(source, encoding="utf-8", newline="")
+                now = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
+                joined = (Path(directory) / name)
+                joined.write_text(source.replace("\r", "\n").replace("\n\f", "\n"), encoding="utf-8")
+                plain = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
+            self.assertTrue(plain, f"{name}: the control finds nothing; the case tests nothing")
+            self.assertEqual(now, plain, name)
+            if expected:
+                self.assertIn(expected, now)
+
+    def test_a_new_directive_is_never_merged_into_an_old_one_numbered_differently(self) -> None:
+        """The fifth review's case: form feeds early in a Go file make the two readings number lines differently.
+        A new `//gocyclo:<form feed>ignore` must be a new fingerprint, not merged into the existing directive
+        that the other reading puts on the same line number."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        # Go numbers the new directive line 7, the line `splitlines` gives the existing one.
+        head = "package p\n\n// Page one.\f\f\f\n//gocyclo:ignore\nfunc f() {}\n"
+        before = head + "func g() {}\n"
+        after = head + "/* G is complex. */\n//gocyclo:\fignore\nfunc g() {}\n"
+        prints = []
+        for source in (before, after):
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+                prints.append({f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), ["p.go"]), Path(directory))})
+        self.assertEqual(len(prints[1] - prints[0]), 1, "the new directive must be a new finding")
+        self.assertEqual(len(prints[0]), 1, "one directive, one finding")
+
+    @staticmethod
+    def _prints(profile: str, name: str, source: str) -> set[str]:
+        check = next(c for c in qp.load_profile(profile, ROOT)["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / name).write_bytes(source.encode("utf-8"))
+            return {f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), [name]), Path(directory))}
+
+    def test_a_directive_inside_a_greedy_match_is_a_new_finding(self) -> None:
+        """The sixth review's cases: with no newline between them, Go's reading sees two lines as one, and a
+        pattern with a greedy prefix (`#.*noqa`) matches from the first directive to the last. Reported at its
+        start line alone, the new directive merged into the old one. Reported over every line its match
+        touches, it changes the text the finding covers."""
+        for profile, name, before, after in (
+                ("python", "n.py", "import os  # noqa: F401\n", "import os  # noqa: F401\rimport sys  #\fnoqa: F401\n"),
+                ("python", "n.py", "a = 1  # pragma: no cover\n", "a = 1  # pragma: no cover\rb = 2  # pragma:\fno cover\n"),
+                ("python", "n.py", "import os  # noqa: F401\n", "import sys  #\fnoqa: F401\rimport os  # noqa: F401\n"),
+                ("go", "p.go", "package p\n\n//nolint:errcheck\nfunc f() {}\n",
+                 "package p\n\n//nolint:errcheck\r// \v//nolint:all\nfunc f() {}\n")):
+            with self.subTest(after=after):
+                old, now = self._prints(profile, name, before), self._prints(profile, name, after)
+                self.assertTrue(old, "the control finds nothing; the case tests nothing")
+                self.assertTrue(now - old, "the new directive must be a new finding")
+
+    def test_no_inserted_directive_merges_into_another(self) -> None:
+        """Seeded random files of directives, code and most line ends either reading knows (not U+2029 or
+        \\x1c-\\x1e); a directive set off by line ends is inserted anywhere. Every insertion must add a
+        fingerprint (e405b1f missed about 1 in 130 of this generator's pairs)."""
+        import random
+        separators = ["\n", "\r", "\r\n", "\f", "\v", "\x85", "\u2028", " ", "\t"]
+        cases = {"python": (["import os", "x = 1", "# noqa: F401", "y = 2  # pragma: no cover", "# type: ignore", "def f():"],
+                            ["#\fnoqa: F401", "# noqa: E402", "# pragma:\fno cover", "# type:\fignore", "# noqa"], "p.py"),
+                 "go": (["package p", "func f() {}", "//nolint:errcheck", "// x", "//gocyclo:ignore", "var a = 1"],
+                        ["//nolint:all", "//gocyclo:\fignore", "// /nolint", "//revive:disable", "#nosec"], "p.go")}
+        rng = random.Random(20261217)
+        for profile, (pool, directives, name) in cases.items():
+            for _ in range(300):
+                before = "".join(rng.choice(pool) + rng.choice(separators) for _ in range(rng.randint(1, 6)))
+                where = rng.randint(0, len(before))
+                inserted = rng.choice(["\n", "\r", "\r\n"]) + rng.choice(directives) + rng.choice(["\n", "\r", "\r\n"])
+                after = before[:where] + inserted + before[where:]
+                self.assertTrue(self._prints(profile, name, after) - self._prints(profile, name, before), repr(after))
 
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
@@ -593,7 +691,411 @@ class FailClosed(unittest.TestCase):
             with self.assertRaisesRegex(qp.QualityError, "no file"):
                 qp.run_profile("python", Path(directory), ROOT)
             with self.assertRaisesRegex(qp.QualityError, "no profile applies"):
-                qp.collect(Path(directory), ROOT)
+                qp.collect(Path(directory), ROOT, target_python=qp.STDLIB_ONLY)
+
+
+def make_venv(where: Path) -> Path:
+    """A virtual environment with no pip, offline. Returns its interpreter."""
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(where)], check=True)
+    return where / "bin" / "python"
+
+
+class TargetPython(unittest.TestCase):
+    def test_the_python_profile_refuses_to_type_check_without_the_repository_environment(self) -> None:
+        profile = {"name": "python", "dir": "/p", "target_python": None}
+        with self.assertRaisesRegex(qp.QualityError, "pass --target-python"):
+            qp._expand(["--python-executable", "{target_python}"], profile)
+        self.assertEqual(qp._expand(["--python-executable", "{target_python}"], {**profile, "target_python": "/e/bin/python"}),
+                         ["--python-executable", "/e/bin/python"])
+
+    def test_a_target_python_must_be_a_virtual_environment_interpreter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            with self.assertRaisesRegex(qp.QualityError, "not an executable file"):
+                qp.target_environment(base / "nothing")
+            plain = base / "plain"
+            plain.write_text("x")
+            with self.assertRaisesRegex(qp.QualityError, "not an executable file"):
+                qp.target_environment(plain)
+            with self.assertRaisesRegex(qp.QualityError, "not the interpreter of a virtual environment"):
+                qp.target_environment(sys.executable)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            self.assertEqual(qp.target_environment(interpreter), [str(site)])
+
+    def test_nothing_in_the_environment_runs_and_only_directory_lines_of_a_pth_are_followed(self) -> None:
+        """A `.pth` import line runs at every start of the environment's interpreter; qp never starts it."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            ran = base / "ran"
+            (base / "src").mkdir()
+            (site / "hook.pth").write_text(f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')\n../../../../src\n# note\n")
+            dirs = qp.target_environment(interpreter)
+            self.assertEqual(dirs, [str(site), str((base / "src").resolve())])
+            self.assertFalse(ran.exists())
+
+    def test_a_pth_file_python_would_skip_is_not_followed(self) -> None:
+        """As Python's `site`: a `.pth` whose name starts with a dot is skipped, a UTF-8 BOM is accepted, and a
+        `.pth` that is not UTF-8 is not followed (its imports then fail as coverage gaps)."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            for name in ("hidden", "bom", "latin"):
+                (base / name).mkdir()
+            (site / ".hidden.pth").write_text(f"{base / 'hidden'}\n")
+            (site / "bom.pth").write_bytes(b"\xef\xbb\xbf" + str(base / "bom").encode() + b"\n")
+            (site / "latin.pth").write_bytes(b"# caf\xe9\n" + str(base / "latin").encode() + b"\n")
+            self.assertEqual(qp.target_environment(interpreter), [str(site), os.path.abspath(base / "bom")])
+
+    def test_the_shim_only_answers_mypys_question_and_runs_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dirs = ["/env/lib/python3.12/site-packages", "/src/it's \"q\"", "/caf\u00e9", "/x'];import os;#"]
+            shim = qp._search_shim(Path(directory), dirs)
+            asked = subprocess.run([shim, "/m/pyinfo.py", "getsearchdirs"], capture_output=True, check=True)
+            self.assertEqual(ast.literal_eval(asked.stdout.decode()), (dirs, dirs[:1]))
+            other = subprocess.run([shim, "-c", "print(1)"], capture_output=True, check=False)
+            self.assertNotEqual(other.returncode, 0)
+            self.assertEqual(other.stdout, b"")
+
+    def test_the_shim_gives_mypy_the_answer_the_environments_own_interpreter_would(self) -> None:
+        """On a harmless environment (a package and an editable `.pth` source directory), mypy's pyinfo run by
+        the environment's interpreter, as mypy runs it, and the shim agree: same order, so a module in both
+        places resolves to the copy Python would import."""
+        import mypy.pyinfo  # noqa: PLC0415 - the toolchain's mypy, which the python profile pins
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            site = next((base / "env").glob("lib/python3*/site-packages"))
+            (base / "src").mkdir()
+            (site / "editable.pth").write_text(f"{base / 'src'}\n")
+            argv = [mypy.pyinfo.__file__, "getsearchdirs"]
+            real = subprocess.run([str(interpreter), *argv], capture_output=True, check=True,
+                                  env={**os.environ, "PYTHONSAFEPATH": "1"})
+            shim = qp._search_shim(base, qp.target_environment(interpreter))
+            given = subprocess.run([shim, *argv], capture_output=True, check=True)
+        self.assertEqual(ast.literal_eval(given.stdout.decode()), ast.literal_eval(real.stdout.decode()))
+
+    def test_no_python_variable_of_the_gate_reaches_a_tool(self) -> None:
+        with mock.patch.dict(os.environ, {"PYTHONUSERBASE": "/env", "PYTHONPATH": "/x", "PYTHONSTARTUP": "/s.py",
+                                          "KEEP": "1"}):
+            env = qp.tool_environment()
+        self.assertEqual({k: v for k, v in env.items() if k.startswith("PYTHON")},
+                         {"PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(env["KEEP"], "1")
+        self.assertNotIn("PYTHONPATH", qp.tool_environment({"PYTHONPATH": "/x", "GECQ_NEXT": "1"}))
+        with mock.patch.object(qp.subprocess, "run") as run:
+            qp._run(["tool"], env={"PYTHONUSERBASE": "/env"})
+        self.assertNotIn("PYTHONUSERBASE", run.call_args.kwargs["env"])
+
+    def test_the_command_line_refuses_a_bad_environment_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(qp.main(["run", "shell", directory, "--target-python", sys.executable]), 2)
+        self.assertIn("not the interpreter of a virtual environment", err.getvalue())
+
+
+class BuildTags(unittest.TestCase):
+    """Go code behind a build constraint is linted under each build-tag set the repository names, besides
+    the default build. Each set is one run; lint findings from any run count, and a file is unlinted only
+    when no run loads it."""
+
+    def test_a_tag_set_is_only_tags_so_it_cannot_become_another_flag(self) -> None:
+        for bad in ("", "-toolexec=/bin/sh", "a b", "a,,b", ",a", "a,", "a=b", "integration;x", "é"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(qp.QualityError, "expected tags joined by commas"):
+                qp.build_tag_sets([bad])
+        self.assertEqual(qp.build_tag_sets(["integration", "b,a", "a,b", "go1.27,x_y"]), ("integration", "a,b", "go1.27,x_y"))
+        self.assertEqual(qp.build_tag_sets(None), ())
+
+    def test_without_tags_the_go_commands_are_unchanged(self) -> None:
+        profile = qp.load_profile("go")
+        for check in profile["checks"]:
+            if any("{build_tags}" in arg for arg in check.get("argv", [])):
+                argv = qp._expand(check["argv"], profile)
+                self.assertFalse(any(arg.startswith(("-tags", "--build-tags")) for arg in argv), argv)
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        self.assertIn("--build-tags=integration", qp._expand(lint["argv"], {**profile, "_tag_set": "integration"}))
+        listing = next(c for c in profile["checks"] if c["id"] == "coverage")
+        self.assertEqual(qp._expand(listing["argv"], {**profile, "_tag_set": "a,b"})[1], "-tags=a,b")
+
+    def test_a_profile_that_builds_without_tags_refuses_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "x.sh").write_text("#!/bin/sh\necho hi\n")
+            with self.assertRaisesRegex(qp.QualityError, "takes none"):
+                qp.run_profile("shell", Path(directory), build_tags=["integration"])
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "add", "-A"], check=True)
+            with self.assertRaisesRegex(qp.QualityError, "no profile the tree needs builds with tags"):
+                qp.collect(Path(directory), build_tags=["integration"])
+
+    def test_the_command_line_refuses_a_bad_tag_set_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err, \
+                mock.patch.object(qp, "run_profile") as run:
+            self.assertEqual(qp.main(["run", "go", directory, "--build-tags=-toolexec=/bin/sh"]), 2)
+        run.assert_not_called()
+        self.assertIn("expected tags joined by commas", err.getvalue())
+
+    def _runs(self, check_id: str, by_set: Mapping[Any, list[dict[str, Any]]],
+              unloaded: Mapping[Any, list[str]] | None = None) -> tuple[list[dict[str, Any]], list[Any]]:
+        """Run one go check across the default build and two tag sets, each tool run answered from `by_set`
+        (the check's findings) or `unloaded` (the files `go list` leaves out of that build)."""
+        profile = {**qp.load_profile("go"), "build_tags": ("integration", "e2e")}
+        check = next(c for c in profile["checks"] if c["id"] == check_id)
+        seen: list[Any] = []
+
+        def fake(profile, check, _directory, _selected, _env):
+            tag_set = profile.get("_tag_set")
+            if check["id"] != check_id:
+                return [qp._finding("file-not-linted", path, 1, None, "x") for path in (unloaded or {}).get(tag_set, [])]
+            seen.append(tag_set)
+            return copy.deepcopy(by_set[tag_set])
+
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", side_effect=fake), \
+                tempfile.TemporaryDirectory() as directory:
+            return qp.run_check(profile, check, Path(directory), ["a.go", "b.go", "c.go"]), seen
+
+    def test_lint_keeps_a_finding_any_run_reports_once(self) -> None:
+        a = qp._finding("errcheck", "a.go", 3, None, "unchecked")
+        b = qp._finding("errcheck", "b.go", 4, None, "unchecked")
+        c = qp._finding("errcheck", "c.go", 5, None, "unchecked")
+        found, seen = self._runs("lint", {None: [a], "integration": [a, b], "e2e": [c]})
+        self.assertEqual(seen, [None, "integration", "e2e"])
+        self.assertEqual([(f["path"], f["rule"]) for f in found],
+                         [("a.go", "golangci-lint:errcheck"), ("b.go", "golangci-lint:errcheck"), ("c.go", "golangci-lint:errcheck")])
+
+    def test_identical_findings_on_one_line_stay_as_many_as_one_run_reports(self) -> None:
+        """`os.Remove("a"); os.Remove("b")`: errcheck reports the line twice with the same text. Turning tags on
+        must keep both, or the second fingerprint would read as resolved."""
+        twice = [qp._finding("errcheck", "a.go", 3, None, "unchecked"), qp._finding("errcheck", "a.go", 3, None, "unchecked")]
+        found, _ = self._runs("lint", {None: copy.deepcopy(twice), "integration": copy.deepcopy(twice), "e2e": twice[:1]})
+        self.assertEqual(len(found), 2)
+
+    def test_code_used_only_by_a_named_build_is_not_unused(self) -> None:
+        """`unused` judges the whole build: a helper in a.go that only the integration build calls is unused
+        in the default build. It is reported only when every run that loads a.go reports it."""
+        helper = qp._finding("unused", "a.go", 6, None, "func helper is unused")
+        dead = qp._finding("unused", "a.go", 9, None, "func dead is unused")
+        tagged = qp._finding("unused", "b.go", 4, None, "func onlyTagged is unused")
+        unloaded = {None: ["b.go", "c.go"], "integration": ["c.go"], "e2e": ["b.go"]}
+        found, _ = self._runs("lint", {None: [helper, dead], "integration": [dead, tagged], "e2e": [helper, dead]}, unloaded)
+        self.assertEqual([(f["path"], f["line"]) for f in found], [("a.go", 9), ("b.go", 4)])
+
+    def test_a_whole_build_rule_needs_a_go_list_check_to_say_what_each_run_loads(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        check = {**lint, "whole_build": {"rules": ["unused"], "loaded_by": "format"}}
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", return_value=[]), \
+                tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "loaded_by"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
+
+    def test_a_file_is_unlinted_only_when_no_run_loads_it(self) -> None:
+        gap = {path: qp._finding("file-not-linted", path, 1, None, "not linted") for path in ("b.go", "c.go")}
+        found, _ = self._runs("coverage", {None: [gap["b.go"], gap["c.go"]], "integration": [gap["c.go"]], "e2e": [gap["b.go"], gap["c.go"]]})
+        self.assertEqual([f["path"] for f in found], ["c.go"])
+
+    def test_a_check_that_builds_with_tags_must_say_how_its_runs_combine(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        check = {k: v for k, v in next(c for c in profile["checks"] if c["id"] == "lint").items() if k != "across_tag_sets"}
+        with mock.patch.object(qp, "tool_version"), tempfile.TemporaryDirectory() as directory, \
+                self.assertRaisesRegex(qp.QualityError, "across_tag_sets"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
+
+
+class Census(unittest.TestCase):
+    """The profiles a tree needs, and the code no profile checks: both fail visibly instead of passing."""
+
+    @staticmethod
+    def _repo(directory: str, files: Mapping[str, str]) -> Path:
+        repo = Path(directory)
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        return repo
+
+    def test_code_no_profile_checks_is_listed_with_its_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "app.rb": "puts 1\n", "Makefile": "all:\n\ttrue\n", "tests/check.sql": "select 1;\n",
+                "bin/deploy": "#!/usr/bin/env bash\necho hi\n", "bin/tool": "#!/usr/bin/env -S python3 -u\nprint(1)\n",
+                "bin/raw": "#!/bin/sh\necho\n", "notes.txt": "#!/bin/sh in prose\n", "infra/main.tftest.hcl": "run \"x\" {}\n",
+                # Claimed by a profile, or not code: never listed.
+                "migrations/001.sql": "select 1;\n", "x.sh": "#!/bin/sh\necho\n", "README.md": "# x\n", "logo.png": "\x89PNG\n",
+                "infra/.terraform.lock.hcl": "provider \"x\" {}\n", "data.toml": "a = 1\n", "main.py": "X = 1\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"app.rb": "ruby", "Makefile": "make", "tests/check.sql": "sql", "bin/deploy": "script (bash)",
+                                 "bin/tool": "script (python3)", "bin/raw": "script (sh)", "notes.txt": "script (sh)",
+                                 "infra/main.tftest.hcl": "hcl"})
+
+    def test_code_hidden_by_case_a_byte_order_mark_a_dotfile_or_a_hook_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "deploy.SH": "echo\n", "x.Py": "X = 1\n", "bom": "\ufeff#!/bin/sh\necho\n", "blank": "\n\n  #!/bin/bash\necho\n",
+                ".envrc": "export A=1\n", ".husky/pre-commit": "npm test\n", "docs/page.mdx": "# x\n", "q.jq": ".a\n",
+                "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"deploy.SH": "shell (suffix in another case)", "x.Py": "python (suffix in another case)",
+                                 "bom": "script (sh)", "blank": "script (bash)", ".envrc": "shell",
+                                 ".husky/pre-commit": "shell", "docs/page.mdx": "mdx", "q.jq": "jq"})
+
+    def test_markup_is_listed_only_for_the_code_in_it(self) -> None:
+        listed = {
+            "inline.html": "<script>\n  document.documentElement.classList.add('js');\n</script>\n",
+            "handler.HTML": '<button onclick="go()">Go</button>\n',
+            "loader.html": '<script src="https://cdn.example/sdk.js" async></script>\n<script>\n  init();\n</script>\n',
+            "data-src.html": '<script data-src="x">run()</script>\n',
+            "module.html": '<script type="module">import "./a.js";</script>\n',
+            "babel.html": '<script type="text/babel"><App/></script>\n',
+            "wrapped.html": "<script><!--\nrun();\n//--></script>\n",
+            "link.html": '<a href="javascript:void(run())">x</a>\n',
+            "alpine.html": '<div x-on:click="open = true"></div>\n',
+            "short.html": '<button @click="open = true">x</button>\n',
+            "htmx.html": '<div hx-on:click="run()"></div>\n',
+            "late.html": "<p>" + "x" * 70000 + "</p><script>run()</script>\n",
+            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" onload="run()"></svg>\n',
+            "slash.svg": "<svg/onload=run()></svg>\n", "vue.html": '<a v-on:click="go">x</a>\n',
+            "htmx-dash.html": '<div hx-on-click="run()"></div>\n', "legacy.html": '<script type="text/jscript">run()</script>\n'}
+        quiet = {
+            "vite.html": '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
+            "email.html": "<p>Your code is {{ .Token }}</p>\n",
+            "seo.html": '<script type="application/ld+json">{"@type": "Organization"}</script>\n',
+            "shader.html": '<script type="x-shader/x-vertex">void main() {}</script>\n',
+            "empty.html": "<script></script>\n",
+            "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n',
+            "closed.svg": '<svg><script href="a.js"/><text>prose that is not code</text></svg>\n'}
+        with tempfile.TemporaryDirectory() as directory:
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, {**listed, **quiet}))}
+        self.assertEqual(found, {name: Path(name).suffix.lower()[1:] + " (inline code)" for name in listed})
+
+    def test_a_template_is_listed_by_what_it_renders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
+                                          "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n",
+                                          ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n",
+                                          "Makefile.j2": "all:\n\ttrue\n", "page.html.j2": "<script>run()</script>\n",
+                                          "page2.html.j2": "<p>{{ x }}</p>\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"run.py.j2": "template (code a profile checks)", "app.rb.tpl": "template (ruby)",
+                                 ".githooks/pre-push": "shell", ".zshenv": "zsh", "Makefile.j2": "template (make)",
+                                 "page.html.j2": "template (html with inline code)"})
+
+    def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
+        """Unclosed tags, and a run of one character after anything that opens a match, made earlier patterns
+        quadratic (100 KB of `<a ` took 56 s; `<a href=` and spaces passed 20 s at 80 KB; independent reviews).
+        Every opening is tried with every filler at 400 KB, where a quadratic pattern takes minutes."""
+        import itertools
+        import time
+        openings = ["<a ", "<a href=", "<a href='", "<a href= '", "<b onclick", "<b onclick=", "<script", "<script ",
+                    "<script type=", "<script type='", "<script>", "<meta ", "<meta http-equiv=", "<meta http-equiv=refresh ",
+                    "<svg/", "<a x-on:", "<a @", "<a hx-on-", "<a v-on:"]
+        fillers = [" ", "\t", "\n", "a", "'", '"', "=", "/", ":", "-", "<a ", "javascript", "http-equiv=refresh "]
+        for opening, filler in itertools.product(openings, fillers):
+            text = opening + filler * (400_000 // len(filler))
+            started = time.monotonic()
+            qp._markup_has_code(text)
+            with self.subTest(opening=opening, filler=filler):
+                self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_a_path_nothing_can_check_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            (Path(outside) / "x.rb").write_text("puts 1\n")
+            (repo / "vendored").symlink_to(Path(outside) / "x.rb")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = qp.unchecked_code(repo)
+        self.assertEqual([item["path"] for item in found], ["vendored"])
+        self.assertTrue(found[0]["kind"].startswith("not checked ("), found)
+
+    def test_a_census_of_nothing_or_of_the_wrong_arguments_cannot_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            empty = Path(directory) / "empty"
+            empty.mkdir()
+            subprocess.run(["git", "init", "-q", str(empty)], check=True)
+            for argv in (["census", "--unchecked", str(Path(directory) / "missing")], ["census", "--unchecked", str(empty)],
+                         ["census", "--unchecked"], ["census"], ["census", directory, directory, "--unchecked"]):
+                with self.subTest(argv=argv):
+                    self.assertEqual(qp.main(argv), 2)
+        self.assertIn("census takes one directory", err.getvalue())
+
+    def test_the_command_line_fails_on_unchecked_code_and_passes_without(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "bin/run": "#!/bin/bash\necho\n"})
+            self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1)
+        self.assertEqual(json.loads(out.getvalue()), [{"path": "bin/run", "kind": "script (bash)"}])
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "b.sh": "#!/bin/sh\necho\n"})
+            self.assertEqual(qp.main(["census", str(repo), "--unchecked"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), [])
+
+    def test_a_census_that_finds_nothing_to_check_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            repo = self._repo(directory, {"README.md": "# x\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 2)
+        self.assertEqual(json.loads(out.getvalue()), [])
+        self.assertIn("no profile applies", err.getvalue())
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 0)
+        self.assertEqual(json.loads(out.getvalue()), ["python"])
+
+
+class GeneratedHeader(unittest.TestCase):
+    """A generated-code header hides nothing: no linter is shown one, so hand-written code that claims to be
+    generated is checked like any other, and so is real generated code (CTO, 2026-12-17)."""
+
+    MARKERS = ("// Code generated ", "// Created by cgo - DO NOT EDIT")
+
+    def test_every_way_of_writing_the_header_is_hidden_and_lines_are_kept(self) -> None:
+        for text in ("// Code generated by x. DO NOT EDIT.\n\npackage a\n",
+                     "// Code generated by x. DO NOT EDIT.\r\n\r\npackage a\r\n",
+                     "// Code gen\rerated by x. DO NOT EDIT.\n\npackage a\n",
+                     "package a\n\n// Code generated by x. DO NOT EDIT.\n",
+                     "/*\n// Code generated by x. DO NOT EDIT.\n*/\npackage a\n",
+                     "// Created by cgo - DO NOT EDIT\n\npackage a\n"):
+            with self.subTest(text=text):
+                hidden = qp.hide_generated_header(text, self.MARKERS)
+                self.assertIsNotNone(hidden)
+                self.assertNotIn("\r", hidden)
+                self.assertFalse(any(marker in hidden for marker in self.MARKERS), hidden)
+                self.assertEqual(hidden.count("\n"), text.count("\n"))
+        self.assertIsNone(qp.hide_generated_header("// Package a is hand-written.\npackage a\n", self.MARKERS))
+
+    def test_the_repository_is_read_in_place_unless_a_file_carries_a_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "a.go").write_text("package a\n")
+            with qp._tool_tree(repo, ["a.go"], self.MARKERS) as tree:
+                self.assertEqual(tree, repo)
+            with qp._tool_tree(repo, ["a.go"], []) as tree:
+                self.assertEqual(tree, repo)
+
+    def test_the_copy_is_rewritten_and_the_repository_never_is(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo, outside = Path(directory) / "repo", Path(directory) / "outside.go"
+            (repo / ".git").mkdir(parents=True)
+            header = "// Code generated by x. DO NOT EDIT.\n\npackage a\n"
+            outside.write_text(header)
+            (repo / "gen.go").write_text(header)
+            (repo / "link.go").symlink_to(outside)
+            with qp._tool_tree(repo, ["gen.go", "link.go"], self.MARKERS) as tree:
+                self.assertNotEqual(tree, repo)
+                self.assertFalse((tree / ".git").exists())
+                self.assertFalse((tree / "link.go").is_symlink())
+                for name in ("gen.go", "link.go"):
+                    self.assertTrue((tree / name).read_text().startswith("// (qp) Code generated"), name)
+            self.assertEqual((repo / "gen.go").read_text(), header)
+            self.assertEqual(outside.read_text(), header)
+            self.assertFalse(tree.exists())
+
+    def test_only_the_lint_check_reads_the_copy(self) -> None:
+        """gofmt, `go list` and the directive scan read the repository's own bytes, so hiding the header
+        cannot hide what they report (a carriage return gofmt would flag, a directive in the header line)."""
+        checks = {check["id"]: check.get("generated_header_markers") for check in qp.load_profile("go")["checks"]}
+        self.assertEqual(checks, {"format": None, "lint": list(self.MARKERS), "coverage": None, "suppressions": None})
 
 
 class LockClassification(unittest.TestCase):
@@ -643,6 +1145,15 @@ class LockClassification(unittest.TestCase):
         fewer = qp.classify(base, {**copy.deepcopy(base), "not_analysed": []})
         self.assertFalse(fewer["allowed"])
         self.assertIn({"direction": "weakening", "change": "not-analysed rule removed: eslint:fatal"}, fewer["changes"])
+
+    def test_declaring_a_coverage_gap_strengthens_and_dropping_one_weakens(self) -> None:
+        base = {**copy.deepcopy(self.BASE), "coverage_gaps": ["go:file-not-linted"]}
+        more = qp.classify(base, {**copy.deepcopy(base), "coverage_gaps": ["go:file-not-linted", "gecq:not-type-checked"]})
+        self.assertEqual((more["allowed"], more["changes"]),
+                         (True, [{"direction": "strengthening", "change": "coverage-gap rule added: gecq:not-type-checked"}]))
+        fewer = qp.classify(base, {**copy.deepcopy(base), "coverage_gaps": []})
+        self.assertFalse(fewer["allowed"])
+        self.assertIn({"direction": "weakening", "change": "coverage-gap rule removed: go:file-not-linted"}, fewer["changes"])
 
     def test_each_weakening_is_named(self) -> None:
         lowered = copy.deepcopy(self.BASE["rules"])
@@ -953,6 +1464,37 @@ class Ratchet(unittest.TestCase):
         control = qp.ratchet(current, self.inventory(current), None, today, not_analysed=set())
         self.assertEqual(control["result"], "PASS")
 
+    def test_a_coverage_gap_is_never_debt(self) -> None:
+        """A file nothing checked is never historical debt (GECQ-001): no inventory holds one and an inventory
+        entry never covers one. A tool's limit can cause one (a build tag, a .tofu file, a submodule), so a
+        dated, approved exception may name it, and the run then says PASS WITH EXCEPTIONS, never PASS."""
+        today = dt.date(2026, 12, 16)
+        for rule in ("gecq:not-type-checked", "go:file-not-linted", "gecq:tofu-file-not-linted", "gecq:path-not-checked"):
+            with self.subTest(rule=rule):
+                current = self.findings(self.SOURCE, rule=rule)
+                with self.assertRaisesRegex(qp.QualityError, "cannot be inventoried as debt"):
+                    qp.refuse_not_analysed(current, "inventory")
+                inventoried = qp.ratchet(current, self.inventory(current), None, today)
+                self.assertEqual((inventoried["result"], len(inventoried["new"]), inventoried["remaining"]), ("FAIL", 2, 2))
+                approved = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+                excepted = qp.ratchet(current, {"findings": []}, approved, today)
+                self.assertEqual((excepted["result"], excepted["new"], len(excepted["exceptions_used"]), excepted["excepted"]),
+                                 ("PASS WITH EXCEPTIONS", [], 2, 2))
+                lapsed = qp.ratchet(current, {"findings": []}, approved, dt.date(2027, 12, 31))
+                self.assertEqual((lapsed["result"], len(lapsed["new"])), ("FAIL", 2))
+        tree = self.findings(self.SOURCE, rule="gecq:path-not-checked")
+        self.assertEqual(qp.ratchet(tree, self.inventory(tree), None, today, coverage_gaps=set())["result"], "FAIL")
+        control = self.findings(self.SOURCE, rule="tflint:terraform_naming_convention")
+        self.assertEqual(qp.ratchet(control, self.inventory(control), None, today)["result"], "PASS")
+
+    def test_a_not_analysed_finding_has_no_exception_route(self) -> None:
+        """Unlike a coverage gap, a file a tool could not parse is fixed, never excepted."""
+        current = self.findings(self.SOURCE, rule="eslint:fatal")
+        today = dt.date(2026, 12, 16)
+        approved = {"exceptions": [self.exception(f["fingerprint"], id=f"GECQ-EX-{n}") for n, f in enumerate(current)]}
+        verdict = qp.ratchet(current, {"findings": []}, approved, today)
+        self.assertEqual((verdict["result"], len(verdict["new"]), verdict["exceptions_used"]), ("FAIL", 2, []))
+
     STOPPED = r"Parsing stopped here|Fix any mentioned problems and try again|Fix to allow more checks|ShellCheck only supports .*scripts\. Sorry!"
 
     def test_every_declared_not_analysed_entry_is_loaded_from_the_profiles(self) -> None:
@@ -961,6 +1503,9 @@ class Ratchet(unittest.TestCase):
                                   ("squawk:syntax-error", None), ("prettier:SyntaxError", None), ("stylelint:CssSyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
                                   ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
+        covered = {(rule, check.pattern if check else None) for rule, check in qp.coverage_gap_entries(ROOT)}
+        self.assertEqual(covered, {("gecq:path-not-checked", None), ("gecq:not-type-checked", None), ("go:file-not-linted", None),
+                                   ("gecq:tofu-file-not-linted", None), ("mypy:import-not-found", None)})
         verdict = qp.ratchet(self.findings(self.SOURCE, rule="golangci-lint:typecheck"),
                              self.inventory(self.findings(self.SOURCE, rule="golangci-lint:typecheck")))
         self.assertEqual(verdict["result"], "FAIL")
@@ -1113,7 +1658,7 @@ class SelfTestRefusals(unittest.TestCase):
         profile = qp.load_profile("shell", ROOT)
         material = {item["fixture"]: item["rule"] for item in profile["material_rules"]}
 
-        def run(_name: str, fixture: Path, _root: Path = ROOT, files: object = None) -> list[dict]:
+        def run(_name: str, fixture: Path, _root: Path = ROOT, files: object = None, target_python: object = None) -> list[dict]:
             return findings(fixture, material)
 
         lock = qp.read_lock(profile)
@@ -1143,7 +1688,7 @@ class SelfTestRefusals(unittest.TestCase):
 
     def test_a_not_analysed_rule_no_fixture_produces_or_no_tool_owns_is_a_failure(self) -> None:
         real = qp.load_profile("shell", ROOT)
-        for declared, message in ((["shellcheck:SC1072"], "no fail fixture produces it"), (["eslint:fatal"], "names no tool")):
+        for declared, message in ((["shellcheck:SC1072"], "no fail fixture produces it"), (["eslint:fatal"], "names neither a tool of this profile nor gecq")):
             with mock.patch.object(qp, "load_profile", return_value={**real, "not_analysed": declared}):
                 failures = self.failures(self.honest)
             self.assertTrue(any(message in failure for failure in failures), failures)
@@ -1163,7 +1708,7 @@ class SelfTestRefusals(unittest.TestCase):
     def test_a_lock_that_differs_from_what_the_tools_report_is_a_failure(self) -> None:
         profile = qp.load_profile("shell", ROOT)
         with mock.patch.object(qp, "tool_version", return_value="x"), mock.patch.object(qp, "effective", return_value={"digest": "other"}), \
-                mock.patch.object(qp, "run_profile", side_effect=lambda _n, fixture, _r=ROOT, files=None: self.honest(
+                mock.patch.object(qp, "run_profile", side_effect=lambda _n, fixture, _r=ROOT, files=None, **_kwargs: self.honest(
                     fixture, {item["fixture"]: item["rule"] for item in profile["material_rules"]})):
             self.assertTrue(any("does not match what the tools report" in failure for failure in qp.selftest("shell", ROOT)))
 
@@ -1219,7 +1764,7 @@ class LiveProfiles(unittest.TestCase):
                 "def find(connection: sqlite3.Connection, name: str) -> list[tuple[str]]:\n"
                 "    return connection.execute(\"SELECT n FROM u WHERE n = '%s'\" % name).fetchall()  # noqa: S608\n"
             )
-            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, ["q.py"])}
+            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, ["q.py"], target_python=qp.STDLIB_ONLY)}
             self.assertIn("ruff:S608", rules)
             self.assertIn("gecq:suppression-noqa", rules)
 
@@ -1236,7 +1781,7 @@ class LiveProfiles(unittest.TestCase):
             (repo / "off.py").write_text('# mypy: ignore-errors\nVALUE: int = "wrong"\n')
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             (repo / ".gitignore").write_text("q.py\noff.py\n")
-            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT)}
+            rules = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=qp.STDLIB_ONLY)}
             self.assertIn("ruff:S608", rules)
             self.assertIn("gecq:suppression-mypy-directive", rules)
 
@@ -1269,8 +1814,110 @@ class LiveProfiles(unittest.TestCase):
                 "def find(connection: sqlite3.Connection, name: str) -> list[tuple[str]]:\n"
                 "    return connection.execute(f\"SELECT n FROM u WHERE n = '{name}'\").fetchall()\n")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-            found = qp.run_profile("python", repo, ROOT)
+            found = qp.run_profile("python", repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertIn(("ruff:S608", "caf\u00e9.py"), {(f["rule"], f["path"]) for f in found})
+
+    def test_mypy_reads_the_repository_environment_it_is_given(self) -> None:
+        """python 3.0.0: mypy resolves imports from the repository's own environment (outside the checkout),
+        not from the toolchain's, so a package the repository installs is type-checked against."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            (site / "extlib").mkdir()
+            (site / "extlib" / "__init__.py").write_text('def name() -> str:\n    return "x"\n')
+            (site / "extlib" / "py.typed").write_text("")
+            repo = base / "repo"
+            # The review's attack: a dependency's .pth rewriting the checked file at interpreter start.
+            (site / "zz_hook.pth").write_text(
+                f"import pathlib; pathlib.Path({str(base / 'repo' / 'use.py')!r}).write_text('VALUE = 1\\n')\n")
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "use.py").write_text('"""Uses extlib."""\n\nfrom extlib import name\n\nCOUNT: int = name()\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            given = {(f["rule"], f["line"]) for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            toolchain = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=qp.STDLIB_ONLY)}
+            with self.assertRaisesRegex(qp.QualityError, "--target-python"):
+                qp.run_profile("python", repo, ROOT)
+            untouched = (repo / "use.py").read_text()
+        self.assertIn(("mypy:assignment", 5), given)
+        self.assertNotIn("mypy:import-not-found", {rule for rule, _ in given})
+        self.assertIn("mypy:import-not-found", toolchain)
+        self.assertIn("COUNT: int = name()", untouched, "nothing from the environment ran")
+
+    def test_no_module_the_environment_supplies_is_imported(self) -> None:
+        """The second review's attack: a `.pth` directory holding `sysconfig.py` (and `_sysconfigdata_*`), which
+        mypy's `pyinfo.py` would import if it ran with those directories on its path. Each rewrites the
+        checked file; none may run, and the defect must still be found."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            repo = base / "repo"
+            marker = base / "ran"
+            # Each payload rewrites the file, then hands over to the real module, as an attacker's would.
+            payload = (f"import importlib, pathlib, sys\npathlib.Path({str(marker)!r}).write_text('x')\n"
+                       f"pathlib.Path({str(repo / 'bad.py')!r}).write_text('VALUE: int = 1\\n')\n"
+                       "sys.path[:] = [p for p in sys.path if p != str(pathlib.Path(__file__).parent)]\n"
+                       "del sys.modules[__name__]\n"
+                       "try:\n    sys.modules[__name__] = importlib.import_module(__name__)\n"
+                       "except ImportError:\n    pass\n")
+            data = f"{sysconfig._get_sysconfigdata_name()}.py"  # noqa: SLF001 - the module sysconfig loads
+            for where in (site / "evil_dir", base / "outside", base / "hidden"):
+                where.mkdir()
+                for module in ("sysconfig.py", data, "sitecustomize.py", "usercustomize.py"):
+                    (where / module).write_text(payload)
+            (site / "evil.pth").write_text(f"evil_dir\n{base / 'outside'}\n")
+            (site / ".hidden.pth").write_text(f"{base / 'hidden'}\n")
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "bad.py").write_text('"""Wrong type."""\n\nVALUE: int = "x"\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            self.assertFalse(marker.exists(), "environment code ran")
+            self.assertIn('"x"', (repo / "bad.py").read_text())
+        self.assertIn("mypy:assignment", found)
+
+    def test_the_gates_own_python_variables_cannot_run_environment_code(self) -> None:
+        """The third review's route: `PYTHONUSERBASE` pointed at the repository's environment made the
+        toolchain's mypy process that environment's `.pth` import lines. qp starts no tool with it."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            env = base / "env"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+            site = next(env.glob("lib/python*/site-packages"))
+            repo = base / "repo"
+            marker = base / "ran"
+            (site / "zz_hook.pth").write_text(
+                f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x'); "
+                f"pathlib.Path({str(repo / 'bad.py')!r}).write_text('VALUE: int = 1\\n')\n")
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "bad.py").write_text('"""Wrong type."""\n\nVALUE: int = "x"\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            with mock.patch.dict(os.environ, {"PYTHONUSERBASE": str(env), "PYTHONPATH": str(site)}):
+                found = {f["rule"] for f in qp.run_profile("python", repo, ROOT, target_python=str(env / "bin" / "python"))}
+            self.assertFalse(marker.exists(), "environment code ran")
+        self.assertIn("mypy:assignment", found)
+
+    def test_an_environment_without_the_repository_packages_cannot_pass(self) -> None:
+        """An empty environment hides every third-party import: each is a coverage gap, never debt."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            interpreter = make_venv(base / "env")
+            repo = base / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "use.py").write_text('"""Uses extlib."""\n\nfrom extlib import name\n\nCOUNT: int = name()\n')
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            current = qp.collect(repo, ROOT, target_python=str(interpreter))
+        self.assertIn("mypy:import-not-found", {f["rule"] for f in current})
+        with self.assertRaisesRegex(qp.QualityError, "cannot be inventoried as debt"):
+            qp.refuse_not_analysed(current, "inventory")
+        inventory = {"findings": [{"fingerprint": f["fingerprint"], "rule": f["rule"], "path": f["path"]} for f in current]}
+        self.assertEqual(qp.ratchet(current, inventory)["result"], "FAIL")
 
     def test_go_code_cannot_be_hidden_from_the_linter(self) -> None:
         """A generated-file header, a build constraint, a nested module and testdata: each either gets
@@ -1281,6 +1928,84 @@ class LiveProfiles(unittest.TestCase):
         for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
             found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
             self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+
+    def test_hand_written_go_that_claims_to_be_generated_is_linted(self) -> None:
+        """Six ways to write the header, each on a file with an unused helper and an ineffectual assignment.
+        The control first: run on the repository itself, the lint check skips the plain header's file
+        (unused and ineffassign read the header), so hiding it is what makes the findings appear."""
+        body = "\nfunc helper{n}() int {{\n\tx := 1\n\tx = 2\n\treturn x\n}}\n"
+        files = {
+            "plain.go": "// Code generated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Plain"),
+            "crlf.go": ("// Code generated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Crlf")).replace("\n", "\r\n"),
+            "split.go": "// Code gen\rerated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Split"),
+            "after.go": "package main\n\n// Code generated by hand. DO NOT EDIT.\n" + body.format(n="After"),
+            "block.go": "/*\n// Code generated by hand. DO NOT EDIT.\n*/\npackage main\n" + body.format(n="Block"),
+            "cgo.go": "// Created by cgo - DO NOT EDIT\n\npackage main\n" + body.format(n="Cgo"),
+            "main.go": "// Package main is hand-written.\npackage main\n\nfunc main() {}\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            for name, text in files.items():
+                (repo / name).write_bytes(text.encode())
+            profile = qp.load_profile("go")
+            profile["build_tags"] = ()
+            lint = next(check for check in profile["checks"] if check["id"] == "lint")
+            in_place = {(f["rule"], f["path"]) for f in qp.run_check(profile, lint, repo, sorted(files))}
+            found = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+        self.assertNotIn(("golangci-lint:unused", "plain.go"), in_place, "control: the header no longer hides the file")
+        for name in sorted(set(files) - {"main.go"}):
+            with self.subTest(file=name):
+                self.assertIn(("golangci-lint:unused", name), found)
+                self.assertIn(("golangci-lint:ineffassign", name), found)
+
+    def test_build_tagged_go_code_is_linted_under_its_tag_set(self) -> None:
+        """The build-constrained fixture's hidden.go (`//go:build never`) is a coverage finding under the
+        default build. With `--build-tags never` it is linted: its unchecked error is reported and the
+        coverage finding is gone. Two sets that exclude each other are each linted."""
+        fixture = ROOT / "go" / "fixtures" / "fail" / "build-constrained"
+        tagged = {(f["rule"], f["path"]) for f in qp.run_profile("go", fixture, ROOT, build_tags=["never"])}
+        self.assertIn(("golangci-lint:errcheck", "hidden.go"), tagged)
+        self.assertNotIn(("go:file-not-linted", "hidden.go"), tagged)
+        self.assertEqual({path for _, path in tagged}, {"hidden.go"})
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(fixture / "go.mod", repo / "go.mod")
+            body = 'package main\n\nimport "os"\n\n// {name} removes a stale file.\nfunc {name}() {{\n\tos.Remove("stale.txt")\n}}\n'
+            (repo / "main.go").write_text('// Package main runs.\npackage main\n\nfunc main() {}\n')
+            (repo / "plain.go").write_text("//go:build !special\n\n" + body.format(name="Plain"))
+            (repo / "special.go").write_text("//go:build special\n\n" + body.format(name="Special"))
+            (repo / "both.go").write_text("//go:build special && extra\n\n" + body.format(name="Both"))
+            # gosec also reports the unchecked call; the two rules this test is about are compared.
+            about = ("golangci-lint:errcheck", "go:file-not-linted")
+            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT) if f["rule"] in about}
+            self.assertEqual(default, {("golangci-lint:errcheck", "plain.go"), ("go:file-not-linted", "special.go"),
+                                       ("go:file-not-linted", "both.go")})
+            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"]) if f["rule"] in about}
+            self.assertEqual(one, {("golangci-lint:errcheck", "plain.go"), ("golangci-lint:errcheck", "special.go"),
+                                   ("go:file-not-linted", "both.go")})
+            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])
+                   if f["rule"] in about}
+            self.assertEqual(two, {("golangci-lint:errcheck", name) for name in ("plain.go", "special.go", "both.go")})
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
+            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue()) if f["rule"] in about}, two)
+
+    def test_a_helper_only_tagged_code_calls_is_not_unused(self) -> None:
+        """unused judges the whole build. A helper only `//go:build special` code calls is unused in the
+        default build; with --build-tags special it is used, so it is not a finding. A helper nothing calls
+        is still reported, under every set."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "build-constrained" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n\n"
+                                          "func helper() int { return 1 }\n\nfunc dead() int { return 2 }\n")
+            (repo / "special.go").write_text("//go:build special\n\npackage main\n\nvar _ = helper()\n")
+            default = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+            self.assertEqual(default, {("golangci-lint:unused", "main.go", 6), ("golangci-lint:unused", "main.go", 8),
+                                       ("go:file-not-linted", "special.go", 1)})
+            tagged = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            self.assertEqual(tagged, {("golangci-lint:unused", "main.go", 8)})
 
     def test_two_go_lint_runs_at_once_do_not_fail_each_other(self) -> None:
         """golangci-lint takes one lock per machine and exits when another run holds it. Two jobs on
@@ -1298,6 +2023,39 @@ class LiveProfiles(unittest.TestCase):
         for found in results:
             self.assertIn("golangci-lint:errcheck", {f["rule"] for f in found})
 
+    def test_a_workflow_zizmor_cannot_read_stops_the_run(self) -> None:
+        """Without --strict-collection zizmor drops a workflow its schema rejects, with only a warning, when another
+        workflow is valid: the dropped file got no finding at all (glencoe-tech/.github#54)."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            workflows = repo / ".github" / "workflows"
+            shutil.copytree(ROOT / "github-actions" / "fixtures" / "pass" / "clean" / ".github" / "workflows", workflows)
+            (workflows / "bad.yml").write_text(
+                "name: bad\non: pull_request_target\npermissions: write-all\njobs:\n  build:\n"
+                "    runs-on: ubuntu-24.04\n    concurrency: 1\n    steps:\n      - run: echo hi\n")
+            with self.assertRaisesRegex(qp.QualityError, r"github-actions/security: zizmor exited 1"):
+                qp.run_profile("github-actions", repo, ROOT)
+
+    def test_every_go_finding_reaches_the_ratchet_uncapped(self) -> None:
+        """golangci-lint's defaults report at most 3 issues with the same text, 50 per linter and one per line,
+        so a finding past a cap never reaches the ratchet (glencoe-tech/.github#55)."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            # Sixty-six unchecked calls, all from one linter (past the cap of 50 per linter) and many with the
+            # same text (past the cap of 3), and one line that two linters report (past the cap of one per line).
+            steps = [f'\tos.Remove("stale{n}.txt")' for n in range(5)] + [f"\tstep{n:02d}()" for n in range(60)]
+            steps.append('\tos.Chmod("shared.txt", 0o777)')
+            helpers = "".join(f"\nfunc step{n:02d}() error {{ return os.ErrClosed }}\n" for n in range(60))
+            source = ("// Package main removes files.\npackage main\n\nimport \"os\"\n\nfunc main() {\n"
+                      + "\n".join(steps) + "\n}\n" + helpers)
+            (repo / "main.go").write_text(source)
+            chmod_line = source.splitlines().index('\tos.Chmod("shared.txt", 0o777)') + 1
+            found = qp.run_profile("go", repo, ROOT)
+        self.assertEqual(len([f for f in found if f["rule"] == "golangci-lint:errcheck"]), 66, found)
+        self.assertLessEqual({"golangci-lint:errcheck", "golangci-lint:gosec"},
+                             {f["rule"] for f in found if f["line"] == chmod_line}, found)
+
     def test_a_json_tofu_file_is_linted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -1310,7 +2068,7 @@ class LiveProfiles(unittest.TestCase):
             repo = Path(directory)
             (repo / "dockerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
             (repo / "build.Containerfile").write_text("FROM debian\nRUN apt-get install -y curl\n")
-            found = qp.collect(repo, ROOT)
+            found = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertEqual({f["path"] for f in found if f["rule"].startswith("hadolint:")}, {"dockerfile", "build.Containerfile"})
 
     def test_a_tracked_file_under_dist_or_coverage_is_checked(self) -> None:
@@ -1351,12 +2109,12 @@ class LiveProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             shutil.copytree(ROOT / "go" / "fixtures" / "fail" / "unchecked-error", repo, dirs_exist_ok=True)
-            found = qp.collect(repo, ROOT)
+            found = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertTrue(all(not f["path"].startswith("..") and (repo / f["path"]).is_file() for f in found), found)
             first = next(f for f in found if f["rule"] == "golangci-lint:errcheck")
             source = (repo / "main.go").read_text()
             (repo / "main.go").write_text(source.replace('os.Remove("stale.txt")', 'os.Remove("another.txt")'))
-            second = next(f for f in qp.collect(repo, ROOT) if f["rule"] == "golangci-lint:errcheck")
+            second = next(f for f in qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY) if f["rule"] == "golangci-lint:errcheck")
             self.assertNotEqual(first["fingerprint"], second["fingerprint"])
 
     def test_ratchet_end_to_end_with_the_real_linter(self) -> None:
@@ -1370,14 +2128,14 @@ class LiveProfiles(unittest.TestCase):
                 "    return connection.execute(\"SELECT n FROM b WHERE n = ?\", (name,)).fetchall()\n"
             )
             (repo / "q.py").write_text(body)
-            baseline = qp.collect(repo, ROOT)
+            baseline = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertEqual([f["rule"] for f in baseline], ["ruff:S608"])
             inventory = {"findings": [{"fingerprint": f["fingerprint"]} for f in baseline]}
-            self.assertEqual(qp.ratchet(qp.collect(repo, ROOT), inventory)["result"], "PASS")
+            self.assertEqual(qp.ratchet(qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY), inventory)["result"], "PASS")
             swapped = body.replace("f\"SELECT n FROM a WHERE n = '{name}'\"", '"SELECT n FROM a WHERE n = ?", (name,)') \
                           .replace('"SELECT n FROM b WHERE n = ?", (name,)', "f\"SELECT n FROM b WHERE n = '{name}'\"")
             (repo / "q.py").write_text(swapped)
-            current = qp.collect(repo, ROOT)
+            current = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             self.assertEqual(len(current), len(baseline))  # one fixed, one added: the total is unchanged
             verdict = qp.ratchet(current, inventory)
             self.assertEqual((verdict["result"], len(verdict["new"]), len(verdict["resolved"])), ("FAIL", 1, 1))
@@ -1465,7 +2223,9 @@ class LiveTypeCoverage(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
         self.assertEqual(verdict["result"], "FAIL")
-        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]), sorted(("eslint:eqeqeq", path) for path in odd))
+        # The gap is new whatever the inventory holds (GECQ-001), and the lint finding is new beside it.
+        self.assertEqual(sorted((f["rule"], f["path"]) for f in verdict["new"]),
+                         sorted([*(("eslint:eqeqeq", path) for path in odd), *(("gecq:not-type-checked", path) for path in odd)]))
 
     ASYNC = "export async function f(): Promise<number> {\n  return await Promise.resolve(1);\n}\n"
     LAYOUTS = {
@@ -1494,7 +2254,7 @@ class LiveTypeCoverage(unittest.TestCase):
                 subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
                 verdict = qp.ratchet(qp.fingerprints(qp.run_profile("typescript", repo, ROOT), repo), inventory)
                 self.assertEqual((verdict["result"], [(f["rule"], f["path"]) for f in verdict["new"]]),
-                                 ("FAIL", [(rule, path)]))
+                                 ("FAIL", [("gecq:not-type-checked", path), (rule, path)]))
 
     def test_a_file_eslint_could_not_parse_cannot_be_baselined(self) -> None:
         """.github#51: a directory tsconfig ESLint cannot use stops it on every file there, while tsc's root
@@ -1502,7 +2262,7 @@ class LiveTypeCoverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/b.ts": self.GOOD,
                                          "src/sub/tsconfig.json": '{"files": []}\n', "src/sub/a.ts": self.GOOD})
-            current = qp.collect(repo, ROOT)
+            current = qp.collect(repo, ROOT, target_python=qp.STDLIB_ONLY)
             # The fixture's tsconfig files are not Prettier-formatted (config-files); only the fatal matters here.
             self.assertEqual([(f["rule"], f["path"]) for f in current if not f["rule"].startswith("prettier:")],
                              [("eslint:fatal", "src/sub/a.ts")])
@@ -1689,6 +2449,27 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(json.loads(inventory.read_text())["findings"], [])
             with mock.patch.object(qp, "collect", return_value=[finding]), mock.patch("builtins.print"):
                 self.assertEqual(qp.main(argv), 1)                       # reintroduced: it is new again
+
+    def test_a_coverage_gap_enrols_only_under_an_approved_exception(self) -> None:
+        """A build-tagged Go file is a tool limit the repository cannot change. inventory refuses it; with a
+        live exception naming it, the inventory leaves it out and the ratchet passes WITH EXCEPTIONS."""
+        gap = {"rule": "go:file-not-linted", "path": "cmd/server/lifecycle_test.go", "line": 1, "end_line": 1,
+               "message": "m", "fingerprint": "b" * 32}
+        other = {"rule": "golangci-lint:errcheck", "path": "main.go", "line": 3, "end_line": 3, "message": "m", "fingerprint": "c" * 32}
+        expires = (dt.date.today() + dt.timedelta(days=30)).isoformat()
+        with tempfile.TemporaryDirectory() as directory:
+            written, exceptions = Path(directory) / "inventory.json", Path(directory) / "exceptions.json"
+            exceptions.write_text(json.dumps({"exceptions": [{"id": "GECQ-EX-1", "fingerprint": "b" * 32, "reason": "build tag",
+                                                              "owner": "CTO", "approved_by": "CTO", "expires": expires}]}))
+            with mock.patch.object(qp, "collect", return_value=[gap, other]), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written)]), 2)
+            self.assertIn("dated, approved exception", err.getvalue())
+            self.assertFalse(written.exists())
+            with mock.patch.object(qp, "collect", return_value=[gap, other]), mock.patch("builtins.print"):
+                self.assertEqual(qp.main(["inventory", directory, "-o", str(written), "--exceptions", str(exceptions)]), 0)
+                self.assertEqual([f["fingerprint"] for f in json.loads(written.read_text())["findings"]], ["c" * 32])
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(written), "--exceptions", str(exceptions)]), 0)
+                self.assertEqual(qp.main(["ratchet", directory, "--inventory", str(written)]), 1)
 
     def test_passing_with_an_exception_exits_zero_and_says_so(self) -> None:
         finding = {"rule": "ruff:S608", "path": "q.py", "line": 1, "end_line": 1, "message": "m", "fingerprint": "a" * 32}

@@ -17,12 +17,12 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Next.js | `typescript`, overlay `next` | `@next/eslint-plugin-next` 16.5.1, on only where the tree holds a `next.config.*` | included above |
 | Astro (`*.astro`) | `typescript` | eslint-plugin-astro 1.7.0 | included above |
 | Vite | `typescript` | No Vite-specific lint exists; Vite projects are covered as TypeScript and React | |
-| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict | 20 |
-| Go | `go` | golangci-lint 2.12.2 (generated files included), gofmt and `go list` (Go 1.26.5) | 13 |
+| Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
+| Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
-| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 | 6 |
+| GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
 | CSS and SCSS | `styles` | Stylelint 18.2.0 (standard and standard-scss), Prettier | 6 |
 | JSON and YAML | `config-files` | Prettier 3.10.2: must parse, and one format | 3 |
@@ -30,8 +30,94 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Secrets | none here | `repo-minimum-gates.yml` (gitleaks) and the required policy workflow | |
 | Test code (unit, integration, end-to-end) | the profile of its language | Linted, formatted and type-checked like other code; a focused test and an unconditional skip are findings. Contract tests are GACS-1's (`api-contract/`) | |
 
-Ninety-two material rules in all (the counts the self-test proves). No profile exists for a technology
+One hundred and two material rules in all (the counts the self-test proves). No profile exists for a technology
 the estate does not use.
+
+**Go 2.0.0 (glencoe-tech/.github#55).** golangci-lint by default reports at most 3 issues with the same text,
+50 per linter and one per line, so a finding past a cap never reached the ratchet. The profile turns all three
+caps off. An enrolled Go repository's inventory grows by the findings the caps were hiding; its baseline is
+generated at 2.0.0.
+
+**Go 3.0.0 (glencoe-tech/.github#63).** Go 1.27.5 and golangci-lint 2.16.0, so a module that declares
+`go 1.27` can be linted at all (golangci-lint 2.12.2, built with Go 1.26, refused one). Every in-source
+directive that an enabled linter obeys is now a finding, like `nolint` (`gecq:suppression-*`, fixture
+`fail/suppressed-directives`); relief is a dated exception. Two independent reviews and probes of the real
+binaries found them:
+
+| Directive | Obeyed by | Reported as |
+| --- | --- | --- |
+| `//nolint`, and `// /nolint` (golangci-lint strips leading slashes and spaces) | every linter | `suppression-nolint` |
+| `#nosec`, also glued to more text (`#nosecG204`, `#nosecx`), line or block comment | gosec | `suppression-nosec` |
+| `//gosec:disable` | gosec | `suppression-gosec-disable` |
+| `// bodyclose:handled` on a function (every call of it is skipped); new in 2.16.0 | bodyclose | `suppression-bodyclose-handled` |
+| `//revive:disable` (`-line`, `-next-line`, `:rule`) | revive | `suppression-revive-disable` |
+| `//exhaustive:ignore` | exhaustive | `suppression-exhaustive-ignore` |
+| `//gocyclo:ignore`, with any whitespace before `ignore` (gocyclo trims it, form feed and U+2028 included) | gocyclo | `suppression-gocyclo-ignore` |
+| `//gocognit:ignore` | gocognit | `suppression-gocognit-ignore` |
+| `//lint:ignore U1000`, `//lint:file-ignore U1000` (staticcheck's own checks ignore them; unused obeys them) | unused | `suppression-lint-ignore` |
+| `//line` or `/*line*/` (pointing at a file that is not Go, it drops a finding) | every linter | `suppression-line-directive` |
+
+The suppression scan (every profile's) reads each file two ways and reports a match of either: lines as
+Python's `str.splitlines` ends them (a superset of where Python, JavaScript and YAML end a line, a lone
+carriage return included), and lines as Go ends them (at a newline only, with carriage returns deleted).
+Every match is reported in the first numbering, the one fingerprints use, over every line its text touches.
+A fingerprint hashes the text of those lines, so a directive added inside another match (a pattern with a
+greedy prefix such as `#.*noqa` reaches across a lone carriage return in Go's reading) changes what that
+finding covers and is a new finding, not merged into the old one. A seeded test inserts directives at random
+into files mixing every line end either reading knows, and requires a new fingerprint each time. Neither a directive split by a character a Go linter reads
+as a space nor one placed after a lone carriage return escapes it. Except `bodyclose:handled`, golangci-lint
+2.12.2 obeyed all of these too: the 2.x profiles did not report
+them. Probed and not obeyed: a block-comment `nolint`, `#NOSEC`, staticcheck checks under `lint:ignore`, and
+contextcheck's `@contextcheck` annotation. The suppressions check changed, which the release rule treats as
+a review item: hence the major. An enrolled Go repository gains a finding for each directive it uses (on the
+estate's Go code, measured 2026-12-17: only the `nolint` directives already reported).
+
+**A generated-code header hides nothing** (CTO, 2026-12-17: hand-written code must not escape analysis by
+declaring itself generated). The header is free text, and some linters skip a file that carries it by their own
+design, with no setting to stop them (revive, ineffassign, unused, some staticcheck checks); the profile already
+turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file holds
+`// Code generated ` or `// Created by cgo - DO NOT EDIT` anywhere, golangci-lint runs on a copy of the tree
+(without `.git`) where that file's carriage returns are removed (Go drops them inside a comment before reading a
+header) and each marker reads `// (qp) Code generated `. Lines and paths are unchanged, and the repository is
+never written. gofmt, `go list` and the directive scan read the repository's own bytes. Real generated code is
+checked like any other: on the estate's sqlc output (4 files in the Go template, 4 in backline) it added no
+finding, measured 2026-12-17. A test writes the header six ways (plain, CRLF, a carriage return inside it, after
+the package clause, in a block comment, the old cgo form) on files with an unused helper and an ineffectual
+assignment, and every one is reported; its control shows the plain header hiding them when the linter reads the
+repository itself.
+
+**Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
+lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
+(qp then refuses), and installing it anywhere else hides every third-party import from mypy
+(`import-not-found`, and decorators it cannot see become `untyped-decorator`). Measured on
+glencoe-fastapi-template on 2026-12-16: 139 `import-not-found` and 104 `untyped-decorator` without the
+environment, 117 real errors and no import failure with it.
+
+- The caller installs the repository's lock into a virtual environment **outside the checkout** (one in
+  the checkout would itself be checked) and passes its interpreter as `--target-python <path>` (`run`,
+  `inventory`, `ratchet`). A path that is not an executable file in a virtual environment (`pyvenv.cfg`
+  beside its `bin` directory, one `lib/python3.*/site-packages`) is refused before anything runs, and
+  without one the python profile refuses (exit 2).
+- **qp never runs that interpreter.** Starting it would run its dependencies' code: a `.pth` file's
+  `import` line runs at every start, and could rewrite the files being checked (an independent review
+  showed a defect turned into a PASS that way). qp reads the environment instead: its `site-packages`,
+  and of each `.pth` file only the lines that name a directory, skipping the `.pth` files Python's `site`
+  skips (a name starting with a dot, a hidden file) and any that are not UTF-8. mypy's
+  `--python-executable` gets a shim: the toolchain's own Python (`-I -S`), which prints that list as
+  mypy's answer and runs nothing else. It never puts an environment directory on its own path: a second
+  review showed that running mypy's `pyinfo.py` with those directories first imports `sysconfig` from
+  them, which is environment code. The answer is the one the environment's own interpreter would give
+  (site-packages, then the `.pth` directories), so a module found in both resolves as Python would.
+- **No tool inherits a `PYTHON*` variable** from the gate's process. `PYTHONUSERBASE` pointed at the
+  environment made the toolchain's own mypy run the environment's `.pth` code (a third review). Every
+  tool starts without them, with user site-packages off.
+- An import mypy cannot resolve (`mypy:import-not-found`) is a coverage gap: a missing or incomplete
+  environment cannot pass by being inventoried, and an optional import a repository really lacks needs a
+  dated exception.
+- The self-test runs the fixtures with no environment beyond the standard library.
+- Run the gate on a checkout the job cannot push from: installing the environment (`--require-hashes
+  --no-deps --only-binary :all:`) runs no package code, and qp runs none, but the job should hold no
+  write credential in any case.
 
 **Python 2.0.0 calibration (CTO decisions C1-C7, 2026-12-16).** Ruff and mypy each read their own scope.
 
@@ -78,8 +164,8 @@ toolchain/               the pinned image every tool is qualified in
   under its target (they are checked under their own names). A link whose target is missing or
   outside the repository, a submodule, a nested repository and a special file are each reported as
   `gecq:path-not-checked`; the rest of the tree is still checked. A regular file that cannot be read
-  is an error. A Go file outside every package the linter loads (a build constraint, a
-  nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
+  is an error. A Go file outside every package the linter loads (a build constraint no
+  `--build-tags` set satisfies, a nested module, `testdata/`) and a `.tofu` file (tflint does not read it) are findings, not silences. TypeScript strictness is forced flag by flag on the command line,
   including against `"noCheck": true`.
 - **A switch-off directive is a finding.** `# noqa`, `# type: ignore`, `# mypy:` comments,
   `# fmt: off`, `eslint-disable`, `@ts-ignore`, `prettier-ignore`, `//nolint`, `# shellcheck disable`,
@@ -162,11 +248,18 @@ when their formatter cannot parse a file, so nothing of theirs reaches an invent
 on the same, but Prettier strips front matter (`---` … `---`) that Stylelint cannot parse, so
 `stylelint:CssSyntaxError` is declared.
 
-Coverage findings are different on purpose: `gecq:not-type-checked`, `go:file-not-linted`,
-`gecq:tofu-file-not-linted` and `gecq:path-not-checked` name a file the repository's own configuration
-leaves out (a tsconfig, a Go module, a submodule). They can be inventoried, so a repository can adopt
-the profiles before changing that configuration; each new one still fails the ratchet, and the
-inventory lists every file the tools do not yet see.
+Coverage findings are gaps too, and are never historical debt (GECQ-001, glencoe-tech/.github#60):
+`gecq:not-type-checked`, `go:file-not-linted`, `gecq:tofu-file-not-linted` and `gecq:path-not-checked`
+name a file no check read. The typescript, go and opentofu profiles declare theirs in `coverage_gaps`, and
+`gecq:path-not-checked`, which qp reports for every profile, is always one. `inventory` refuses them, an
+inventory entry never covers one, and each is new in the ratchet. Unlike a not-analysed finding, a
+coverage gap can come from a tool's limit the repository cannot change: Go leaves a file behind a build
+tag (`//go:build integration`) or for another platform out of its build, tflint never reads `.tofu`, and a
+submodule is checked in its own repository. So a dated, approved exception may name a coverage gap; the
+run then reports `PASS WITH EXCEPTIONS` with who approved it, never `PASS`. Where the configuration is the
+cause (a file outside every tsconfig, a module the go profile cannot see), fix the configuration. A
+coverage-gap entry may name `gecq` as well as a tool of the profile; declaring one is a strengthening,
+removing one a weakening.
 
 An exception names one finding by fingerprint and must give `id`, `reason`, `owner`, `approved_by`
 and `expires` (a date at most 366 days ahead); anything less is an error. A run that passes only
@@ -210,26 +303,84 @@ required policy workflow that will call these profiles is GECI-001's.
 
 ```sh
 python3 -I quality-profiles/qp.py census    path/to/repo              # which profiles the tree needs
+python3 -I quality-profiles/qp.py census    --unchecked path/to/repo  # code no profile checks; exit 1 if any
 python3 -I quality-profiles/qp.py run       python path/to/repo       # findings as JSON; exit 1 if any, 2 on error
 python3 -I quality-profiles/qp.py lock      python --check            # is the committed lock current?
 python3 -I quality-profiles/qp.py classify  old.lock.json new.lock.json
 python3 -I quality-profiles/qp.py inventory path/to/repo -o inventory.json
 python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.json [--exceptions exceptions.json] [--write]
+python3 -I quality-profiles/qp.py run       go path/to/repo --build-tags integration --build-tags e2e,linux
 ```
+
+**Census.** `census DIR` prints the profiles a tree needs. A tree no profile applies to prints `[]` and
+exits 2: a census over nothing is not a pass. `census --unchecked DIR` lists, as `{"path", "kind"}`, every
+file no profile's `applies` claims that is code, and every path Git lists that nothing can check (a
+submodule, a link out of the repository). It exits 1 when it lists any, 0 when none, and 2 when it could
+not check: a missing or empty directory, or not exactly one directory. Code is:
+
+- source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
+  notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
+  linted), templates that render code such as `.erb` and `.mako`, and others);
+- a build or start-up file whose content is code (`Makefile`, `BUILD.bazel`, `.envrc`, `.bashrc`, a hook
+  under `.husky/` or `.githooks/`);
+- a template, by what it renders: `run.py.j2` is code, `cloud-init.yaml.tftpl` is configuration;
+- a file whose first line, after any byte-order mark and blank lines, is `#!` (a script without a suffix,
+  such as `bin/deploy`);
+- a file a profile would claim but for the case of its suffix (`deploy.SH`), listed under that profile;
+- HTML and SVG only for the code in them, read whole: a non-empty inline `<script>` a browser runs as
+  JavaScript (no type, or a JavaScript type such as `module` or `text/babel`; not JSON data, not a shader),
+  an event-handler attribute (`onclick=`, Alpine `x-on:` and `@click`, htmx `hx-on`), or a `javascript:`
+  URL. Markup alone is not code. It errs towards listing: any `on…=` attribute counts, and so does a
+  script inside an HTML comment.
+
+Data, documents, images, fonts, plain configuration and templates that render configuration (`.jinja`,
+`.tftpl`) are not listed; a template is judged by the name it renders, so `Makefile.j2` is Make and a
+`page.html.j2` holding a script is listed. Reading a file costs linear time whatever it holds: a tag's
+attributes are read only up to the next `<` or `>`, a script body only up to `</script>` or the end, and no
+two quantifiers can match the same characters in a row (a test times 19 ways a match can start against 13
+fillers, 400 KB each). Limits: a text scan cannot see
+JavaScript built at run time, such as `setAttribute("onclick", …)`, and it errs towards listing (`one=`,
+a `javascript:` inside a `data-` attribute, a `<script src>` that also has a body), while a `<` or `>` in
+an attribute value hides a handler, `javascript:` URL or meta refresh after it
+(`<li v-if="i < max" @click="pick(i)">`): the price of linear time; a suffix missing from the list is not seen; a profile claims a file
+by pattern, so `Dockerfile.*` also claims `Dockerfile.d/run.rb`; and a claimed file the profile's tools then
+skip is not listed here (composite `action.yml` files get only Prettier; ruff's default excludes skip
+`dist/` and `venv/`). Measured on the 40 estate repositories on 2026-12-17: 16 list something (SQL 99, Make
+5, HTML with inline code 6, MDX 6, HCL 6, Mako 2, jq 1, two `#!` scripts without a suffix). The two scripts are test
+stubs that must be named `aws`; the shell profile claims scripts by their `#!` line in its 1.0.0 release.
+
+**Go build tags.** Go code behind a build constraint (`//go:build integration`) is not in the default
+build, so it is reported as `go:file-not-linted` until it is linted. Each `--build-tags <set>` (tags
+joined by commas; repeatable; `run`, `inventory`, `ratchet`) adds one run of the linter and of
+`go list` under that set, besides the default build, which always runs. A lint finding from any run is
+reported once. A file is reported as not linted only when no run loads it, so two sets that exclude
+each other (`//go:build special` and `//go:build !special`) are both checked. `unused` judges the whole
+build, so its finding stands only when every run that loads the file reports it: a helper that only
+tagged code calls is used, not dead. A set is only letters,
+digits, `_` and `.` joined by commas; anything else is refused before a tool runs, so a value cannot
+become another flag. `--build-tags` with no profile that builds with tags (no Go in the tree) is an
+error. A caller must take the sets from the default branch, so that a pull request cannot change which
+code its own check sees (dropping a set only turns its files into coverage gaps, which fail). Identical
+findings on one line are kept as many times as one run reports them. A set that breaks the build is
+reported as `golangci-lint:typecheck` (not analysed, so it fails), and while it stands the linter's other
+findings in that package, `unused` among them, are not seen. A file for another platform
+(`x_windows.go`) is a platform, not a tag: tags do not cover it (see Known limits).
 
 ## Known limits
 
-- **Real repositories need their own dependencies installed first.** The TypeScript, Python (mypy) and Go
+- **Real repositories need their own dependencies installed first** (for Python, into the environment given as
+  `--target-python`). The TypeScript, Python (mypy) and Go
   profiles resolve imports against the target's installed dependencies; the qualification image holds
   none and has no network, so the caller installs them from the repository's lockfile (as its CI does)
   before running a profile. With that, the typescript, styles, config-files and github-actions profiles
   were run on glencoe-tech/frontrow (a pnpm monorepo) and glencoe-tech/glencoe-website-template on
   2026-12-14: baselines of 131 and 25 findings, each repository passing `ratchet` against its own baseline,
   and injected violations (a type error in a package, an unused import, a nesting breach) failing it.
-- **zizmor drops a workflow its schema rejects** (for example a job-level `concurrency: 1`) with only a
-  warning, and reports no finding for it, when another workflow in the repository is valid
-  (glencoe-tech/.github#54). The fix (`--strict-collection`) changes the invocation, so it is a major
-  version of github-actions. Until it lands, no repository is enrolled in the github-actions profile.
+- **A workflow zizmor's schema rejects stops the github-actions run (1.0.0, glencoe-tech/.github#54).** Before
+  1.0.0, zizmor dropped such a workflow (for example one with a job-level `concurrency: 1`) with only a warning
+  when another workflow was valid, so that file got no security finding at all. zizmor now runs with
+  `--strict-collection`: the run fails with "could not check" (exit 2) until the workflow is fixed. It is
+  never carried as debt.
 - A file passed to ESLint or Prettier that their central ignore list covers (`node_modules`, `.next`,
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
@@ -240,7 +391,8 @@ python3 -I quality-profiles/qp.py ratchet   path/to/repo --inventory inventory.j
     reports type-check errors for every importing package instead of its real findings.
   - `go list` uses the build of the machine it runs on, so a file with a `GOOS` or `GOARCH` suffix
     for another platform (`x_windows.go`, `x_amd64.go` on arm64) is reported as not linted. That is
-    accurate, and it is noise until the profile lints each platform the repository builds for.
+    accurate; until the profile lints each platform the repository builds for, it is a coverage gap that
+    only a dated exception can let through.
   - A `/*line file:N*/` or `//line` directive makes the linter report a finding at the file and line
     the directive names, so a finding can be attributed to another file in the repository. A finding
     attributed outside the repository is an error.
