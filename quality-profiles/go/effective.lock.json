@@ -61,6 +61,9 @@
         "// Code generated ",
         "// Created by cgo - DO NOT EDIT"
       ],
+      "loads": [
+        "*.go"
+      ],
       "parser": "golangci-json",
       "tool": "golangci-lint",
       "whole_build": {
@@ -131,12 +134,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "897260816ab65e58f21c46a1e598d1978d0300b0c0f53a4c8a51767c4478de21"
+    "profile.json": "78570948d6f503880c5a56c51991816ce77cf873a32343a87b591267649ba54e"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "b43f79bd4e4312a2404d57e7db4905daf6861152a671c5f1bb4f4e106f0ed8e1",
+  "digest": "b9021a26f748945729aeb7aeec745975026fe536eba5575b4a2237521ac599f4",
   "effective_sources": [
     {
       "argv": [

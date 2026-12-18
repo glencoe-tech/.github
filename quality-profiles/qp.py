@@ -953,7 +953,11 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
     findings: list[dict[str, Any]] = list(unchecked)
     env = overlay_env(profile, files if files is not None else listed)
     markers = sorted({marker for check in profile["checks"] for marker in check.get("generated_header_markers", [])})
-    with _tool_tree(directory, listed, markers) as tool_dir:
+    # golangci-lint loads Go files by itself (`./...`), including ones the listing leaves out (`node_modules/`
+    # when Git cannot list the tree), so every Go file under the directory is rewritten, listed or not.
+    loads = sorted({pattern for check in profile["checks"] if check.get("generated_header_markers")
+                    for pattern in check.get("loads") or []})
+    with _tool_tree(directory, sorted(set(listed) | set(_tree_files(directory, loads))), markers) as tool_dir:
         for check in profile["checks"]:
             where = tool_dir if check.get("generated_header_markers") else directory
             found = run_check(profile, check, where, listed, env)
@@ -964,23 +968,84 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
     return sorted(findings, key=lambda f: (f["path"], f["line"], f["rule"]))
 
 
+def _go_comments(text: str) -> list[tuple[int, int]]:
+    """Where Go's scanner finds comments: `//` to the end of the line and `/*` to the first `*/`, never inside a
+    string, raw string or rune literal. Only adjacent characters open one: `a /\r*p` is a division."""
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif c == "/" and text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] not in (c, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            i = min(j + 1, n)
+            continue
+        elif c == "`":
+            end = text.find("`", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        else:
+            i += 1
+            continue
+        spans.append((i, end))
+        i = end
+    return spans
+
+
 def hide_generated_header(text: str, markers: Sequence[str]) -> str | None:
-    """The text with no generated-code header left for a tool to read, or None when it has none.
+    """The Go source with no generated-code header left for a linter to read, or None when it has none.
 
     A generated-code header is free text, so anyone can write it on a hand-written file. Some linters skip
     such a file by their own design, with no setting to stop them (revive, ineffassign, unused and some
-    staticcheck checks). So no linter is shown one: each marker gets `(qp) ` after its `// `, and a
-    file is generated or hand-written alike. Go drops every carriage return inside a comment before it reads one
-    (`// Code gen\rerated ...` is a header to Go), so a file holding a marker loses its carriage returns
-    first. Lines are unchanged, so every finding keeps its line."""
-    plain = text.replace("\r", "")
-    if not any(marker in plain for marker in markers):
+    staticcheck checks). So no linter is shown one. In a comment that holds a marker as Go reads it (Go drops
+    every carriage return inside a comment, so `// Code gen\rerated ...` is a header), exactly one byte per
+    marker changes: the last letter of its second word changes case (`// Code generateD `), which every
+    reader of the header compares exactly. Nothing else moves or changes: no carriage return, comment boundary
+    or directive (`//line\r...` stays an ordinary comment), no code or string, no line or column, and a comment
+    still starts with the same word, so a rule that reads a doc comment's form (revive's `exported`) reports
+    what it would on the repository itself.
+
+    staticcheck also reads raw lines, strings included. A line still starting with a marker after this can
+    only be inside a raw string; qp refuses the file rather than change what the string holds."""
+    if not any(marker in text.replace("\r", "") for marker in markers):
         return None
-    for marker in markers:
-        plain = plain.replace(marker, marker.replace("// ", "// (qp) ", 1))
-    if any(marker in plain for marker in markers):
-        raise QualityError("a generated-code header survived hiding")  # a marker the replacement cannot break
-    return plain
+    out = list(text)
+    for start, end in _go_comments(text):
+        raw = [i for i in range(start, end) if text[i] != "\r"]  # where each character Go reads sits
+        view = [text[i] for i in raw]
+        for marker in markers:
+            first = marker.index(" ", 3)
+            flip = marker.index(" ", first + 1) - 1  # the last letter of the marker's second word
+            at = "".join(view).find(marker)
+            while at >= 0:
+                view[at + flip] = view[at + flip].swapcase()
+                out[raw[at + flip]] = view[at + flip]
+                at = "".join(view).find(marker, at + 1)
+    hidden = "".join(out)
+    for number, line in enumerate(hidden.split("\n"), start=1):
+        if any(line.removesuffix("\r").startswith(marker) for marker in markers):
+            raise QualityError(f"line {number} reads as a generated-code header to staticcheck but is not a comment "
+                               "(a raw string); qp cannot hide it without changing the string, so the file cannot be checked")
+    return hidden if hidden != text else None
+
+
+def _tree_files(directory: Path, patterns: Sequence[str]) -> list[str]:
+    """Every file under `directory` matching a name pattern, whatever the listing kept out; `.git` is skipped
+    and symbolic links to directories are not followed (Go does not follow them either)."""
+    found: list[str] = []
+    for top, dirs, names in os.walk(directory) if patterns else []:
+        dirs[:] = [name for name in dirs if name != ".git"]
+        for name in names:
+            if any(fnmatch(name, pattern) for pattern in patterns):
+                found.append(Path(os.path.relpath(os.path.join(top, name), directory)).as_posix())
+    return found
 
 
 @contextlib.contextmanager
@@ -996,7 +1061,10 @@ def _tool_tree(directory: Path, files: Sequence[str], markers: Sequence[str]) ->
             text = (directory / path).read_bytes().decode("utf-8", errors="surrogateescape")
         except OSError:
             continue  # a file that cannot be read is the tools' own error to report
-        rewritten = hide_generated_header(text, markers)
+        try:
+            rewritten = hide_generated_header(text, markers)
+        except QualityError as error:
+            raise QualityError(f"{path}: {error}") from error
         if rewritten is not None:
             hidden[path] = rewritten
     if not hidden:

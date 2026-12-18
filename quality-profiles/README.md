@@ -75,16 +75,27 @@ estate's Go code, measured 2026-12-17: only the `nolint` directives already repo
 **A generated-code header hides nothing** (CTO, 2026-12-17: hand-written code must not escape analysis by
 declaring itself generated). The header is free text, and some linters skip a file that carries it by their own
 design, with no setting to stop them (revive, ineffassign, unused, some staticcheck checks); the profile already
-turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file holds
-`// Code generated ` or `// Created by cgo - DO NOT EDIT` anywhere, golangci-lint runs on a copy of the tree
-(without `.git`) where that file's carriage returns are removed (Go drops them inside a comment before reading a
-header) and each marker reads `// (qp) Code generated `. Lines and paths are unchanged, and the repository is
-never written. gofmt, `go list` and the directive scan read the repository's own bytes. Real generated code is
-checked like any other: on the estate's sqlc output (4 files in the Go template, 4 in backline) it added no
-finding, measured 2026-12-17. A test writes the header six ways (plain, CRLF, a carriage return inside it, after
-the package clause, in a block comment, the old cgo form) on files with an unused helper and an ineffectual
-assignment, and every one is reported; its control shows the plain header hiding them when the linter reads the
-repository itself.
+turns golangci-lint's own generated-file filter off. So no linter is shown one. When a checked Go file has a
+comment holding `// Code generated ` or `// Created by cgo - DO NOT EDIT` as Go reads it (Go drops carriage
+returns inside a comment), golangci-lint runs on a copy of the tree (without `.git`) where exactly one byte per
+marker changes: the last letter of its second word changes case (`// Code generateD `, `// Created bY cgo`),
+which every reader of the header compares exactly. A comment still starts with the same word, so a rule that reads
+a doc comment's form (revive's `exported`) reports what it reports on the repository. Every Go file under the
+directory is rewritten, listed or not, because golangci-lint loads Go files by itself (`./...`), `node_modules/`
+included when Git cannot list the tree. No carriage return, comment
+boundary or directive changes (`//line\r...` stays an ordinary comment, as Go reads it in the repository), and no
+code, string, line or column, so every finding keeps its place; the repository is never written. staticcheck
+also reads raw lines, strings included: a raw string's line that starts with a marker cannot be hidden without
+changing the string, so qp refuses that file (exit 2). In the estate's 120 Go files, 9 are rewritten (the sqlc
+output and qp's own fixture) and none is refused, measured 2026-12-17. gofmt, `go list` and the directive scan read the
+repository's own bytes. Real generated code is checked like any other: on the estate's sqlc output (4 files in the
+Go template, 4 in backline) it added no finding, measured 2026-12-17. Tests write the header seven ways (plain,
+CRLF, a carriage return inside it, after the package clause, in a block comment, after a byte-order mark, the old
+cgo form); each file's unused helper and ineffectual assignment is reported, and a control shows each form hiding
+at least one of them when the linter reads the repository itself. Two more tests come from independent reviews:
+a division written `a /\r*p` stays a division, and `//line\r...` holding a marker stays an ordinary comment, so
+the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
+so a cgo file is `go:file-not-linted`, never read through its generated output.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
