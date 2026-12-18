@@ -3,8 +3,9 @@
     "squawk"
   ],
   "applies": [
-    "migrations/*.sql",
-    "*/migrations/*.sql"
+    "*.sql",
+    "*.psql",
+    "*.pgsql"
   ],
   "checks": {
     "migrations": {
@@ -15,7 +16,33 @@
         "json",
         "{files}"
       ],
+      "files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
       "parser": "squawk-json",
+      "reader": "sql",
+      "tool": "squawk"
+    },
+    "sql": {
+      "argv": [
+        "--config",
+        "{profile}/squawk-sql.toml",
+        "--reporter",
+        "json",
+        "{files}"
+      ],
+      "files": [
+        "*.sql",
+        "*.psql",
+        "*.pgsql"
+      ],
+      "not_files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
+      "parser": "squawk-json",
+      "reader": "psql",
       "tool": "squawk"
     },
     "suppressions": {
@@ -30,13 +57,18 @@
     }
   },
   "configuration": {
-    "profile.json": "917aa55b2e009e3673f6dde03000f84cd127274c6751b90ff2aa26cdbb817a19",
+    "profile.json": "5c2002b3af1279738d50f0b897c3f1a88d8da4c0e66fa6982666defada549ca9",
+    "squawk-sql.toml": "db26018798655819dd0efdf9f22734f81252303cca3820b82fa44a5edd3e3fc6",
     "squawk.toml": "b21d02b0bb5e11bec3a6e93c8b3027faa8b9d6dde4f6a4dcef9685db944ef45e"
   },
-  "digest": "54d8c46d3cf39caf6a7d58500001502ac235e6018d9f298f29fba5ec374c1a73",
+  "digest": "dce7605e6e238acae8c896725a6c90c8a57e6d4df99aa2503d8da85938a2a92f",
   "effective_sources": [
     {
       "file": "squawk.toml",
+      "kind": "toml"
+    },
+    {
+      "file": "squawk-sql.toml",
       "kind": "toml"
     }
   ],
@@ -45,6 +77,7 @@
     "gecq:suppression-squawk-ignore",
     "squawk:adding-required-field",
     "squawk:ban-drop-column",
+    "squawk:prefer-robust-stmts",
     "squawk:require-concurrent-index-creation",
     "squawk:require-timeout-settings"
   ],
@@ -55,6 +88,15 @@
   "profile": "sql-postgres",
   "rules": {},
   "settings": {
+    "squawk-sql.toml": {
+      "assume_in_transaction": false,
+      "excluded_rules": [
+        "require-timeout-settings",
+        "transaction-nesting",
+        "ban-uncommitted-transaction"
+      ],
+      "pg_version": "15.0"
+    },
     "squawk.toml": {
       "assume_in_transaction": true,
       "pg_version": "15.0"
@@ -75,5 +117,5 @@
   "tools": {
     "squawk": "2.43.0"
   },
-  "version": "0.3.0"
+  "version": "1.0.0"
 }

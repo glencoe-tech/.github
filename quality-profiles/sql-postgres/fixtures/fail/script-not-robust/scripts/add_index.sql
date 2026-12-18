@@ -1,0 +1,2 @@
+\set ON_ERROR_STOP on
+CREATE TABLE audit_note (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body text NOT NULL);

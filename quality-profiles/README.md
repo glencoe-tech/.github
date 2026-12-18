@@ -20,7 +20,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
-| PostgreSQL migrations | `sql-postgres` | squawk 2.43.0 | 5 |
+| PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -96,6 +96,68 @@ at least one of them when the linter reads the repository itself. Two more tests
 a division written `a /\r*p` stays a division, and `//line\r...` holding a marker stays an ordinary comment, so
 the errors after each are still reported on their own lines. The toolchain image has no C compiler (`CGO_ENABLED=0`),
 so a cgo file is `go:file-not-linted`, never read through its generated output.
+
+**sql-postgres 1.0.0: every `*.sql`, `*.psql` and `*.pgsql` file, read as PostgreSQL** (CTO, 2026-12-17: extend
+SQL coverage using the appropriate dialect). Migrations (`migrations/*.sql`, `*/migrations/*.sql`) keep the
+`migrations` check, every squawk rule on. Every other SQL file (pgTAP tests, seeds, sqlc queries, operator
+scripts) gets the `sql` check: squawk with `squawk-sql.toml`, which leaves out three rules, each with its measured
+reason in that file (`require-timeout-settings` 168 hits; `transaction-nesting` 9 and `ban-uncommitted-transaction`
+1, all false). Stated limit: an operational script's DDL is not held to lock timeouts, and an operator script that
+leaves a transaction open or commits early is not reported.
+
+Most of these files are psql scripts, so the check reads each as psql runs it (`psql_as_sql`), and wherever qp
+cannot tell what psql would send, the run stops (exit 2) instead of guessing. qp reads only the meta-commands the
+estate's scripts use (`\echo`, `\qecho`, `\warn`, `\pset`, `\timing`, `\t`, `\x`, `\a`, `\q`,
+`\if`/`\elif`/`\else`/`\endif`, `\set`, `\unset`, `\gset`, `\g`, `\gx`, `\gdesc`, and `\i`/`\ir` of a SQL file in the
+repository); any other stops the run, among them `\!`, `\o`, `\gexec`, a backtick, `\g` with a target, an include of
+an absolute path or one through `..` (a file the script may have written with `COPY ... TO`), and every `\copy`:
+psql opens its file from its own working directory, which qp cannot know (`dev/fd/0` run from `/` is the script
+itself when it is piped to psql). A meta-command's arguments end, as in psql, at any backslash
+outside quotes: the next meta-command is read, and after `\\` SQL resumes and is read. The `\g` family ends the
+statement before it; `\;` and `\:` are SQL. A variable sent quoted or tested is safe whatever it holds (`:'v'` a
+string, `:"v"` an identifier, `:{?v}` a boolean; `::type` is a cast). A bare `:v` is sent as SQL, so it is read only
+when a `\set` in the script gives it a value qp read (psql reads the value as SQL, and so does qp). The run stops where qp cannot know what would be sent as SQL:
+- any COPY that names `stdin` (a variable sent as the `COPY` keyword included): psql runs the "data" lines as SQL
+  when the server refuses the COPY;
+- a `\set` value holding another variable (psql expands it) or a backslash escape (`\x0a` is a line break);
+- a variable name that is not ASCII letters, digits and `_` starting with a letter or `_` (psql also accepts digits
+  and other letters first, and `[1:2]` would then be a variable), and a command name psql rejects (`\set'v'`);
+- a variable set inside an `\if` branch and then sent as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is
+  fine);
+- any other bare `:v`: psql also sets variables from `psql -v`, from a `\gset` query (which keeps the old value when
+  the query fails or returns no row, and whose quote functions may be the script's own) and by itself
+  (`LAST_ERROR_MESSAGE` holds the script's own error text). Send such a value quoted (`SELECT id AS v ... \gset`, then
+  `:'v'`), which psql quotes for you;
+- a bare `:v` after psql may have changed it, even when a `\set` gave it a value: after an included file (`\i`,
+  `\ir`), for a variable psql sets itself (`LAST_ERROR_MESSAGE`, `ROW_COUNT`, `SQLSTATE` and the rest its
+  documentation lists, `_PSQL_SETS` in qp.py; a later psql may add more), and after a `\gset` that could set it. A
+  `\gset` names its variables for certain only when every column ends in `AS <name>`; otherwise the server names
+  them (`btrim` for `TRIM`, `int4` for a cast, every column of a `*`; after `\;`, the last query's; with a variable
+  in a column name, whatever it holds), and qp forgets every variable with its prefix;
+- a bare `:v` whose value is more than one token (a word, a number or a plain string), or that touches what is next
+  to it: psql reads a value apart from its neighbours and the server reads them joined, so with `m` set to `-`,
+  `:m-` is a comment to the server only. Set it off with spaces or punctuation (`id = :v`, `(:v)`, `:v::int`);
+- a carriage return not followed by a line feed, migrations included: it ends a `--` comment for psql but not for
+  squawk;
+- a quote after a backslash in a standard string, migrations included. Only there do the server's two ways of
+  reading strings (`standard_conforming_strings` on or off) disagree on where a string ends, and the setting can come
+  from any spelling or from outside the file.
+
+psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in every branch is read. Nothing
+inside quotes, comments or dollar-quoted bodies changes, and lines never move. Strings are found as PostgreSQL finds
+them: `$` continues an identifier (`x$$$` opens no string), and a dollar tag takes any non-ASCII character. On the estate's 10 SQL repositories this stops 6 pgTAP test files in
+peeps-bravo, which build a `\gset` value with `quote_literal` and send it bare (132 uses); each becomes `:'v'` (glencoe-delivery/peeps-bravo#222). squawk runs on a copy holding the
+rewritten files; the repository is never written. Stated limit: a script run by a role that may write server files
+(`pg_write_server_files`) on the machine holding the repository could write an SQL file there and then include it;
+qp checks the file as the repository holds it, so such scripts must run with a role that cannot write server files. Eight independent reviews, checking against psql 14, 15 and 17 themselves,
+found more than twenty ways earlier readers hid SQL or a shell command; each is a test.
+
+A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
+repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)
+reports 10,905, all in SQL that is not PostgreSQL as squawk reads it: Cloudflare D1 (SQLite) migrations in vendro
+(2,825), ClickHouse migrations in axentra-core, and an axentra-core schema whose statements are separated by a
+`-- >>>AXSTMT<<<` marker instead of semicolons (7,713). Those repositories cannot pass this profile until their
+SQL is checked in its own dialect or written as PostgreSQL scripts.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
@@ -371,7 +433,7 @@ submodule, a link out of the repository). It exits 1 when it lists any, 0 when n
 not check: a missing or empty directory, or not exactly one directory. Code is:
 
 - source in a language without a profile (`UNPROFILED_SUFFIXES` in qp.py: Ruby, Rust, Java, C, PHP, MDX,
-  notebooks, SQL outside `migrations/`, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
+  notebooks, HCL such as `*.tftest.hcl` (format-checked by `tofu fmt`, not
   linted), templates that render code such as `.erb` and `.mako`, and others);
 - a build or start-up file whose content is code (`BUILD.bazel`, `CMakeLists.txt`, `.envrc`, `.bashrc`, a hook
   under `.husky/` or `.githooks/`). A Makefile (`Makefile`, `GNUmakefile`, `*.mk`) is build configuration

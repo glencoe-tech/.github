@@ -1,10 +1,13 @@
 {
   "name": "sql-postgres",
-  "version": "0.3.0",
-  "not_analysed": ["squawk:syntax-error"],
+  "version": "1.0.0",
+  "not_analysed": [
+    "squawk:syntax-error"
+  ],
   "applies": [
-    "migrations/*.sql",
-    "*/migrations/*.sql"
+    "*.sql",
+    "*.psql",
+    "*.pgsql"
   ],
   "tools": {
     "squawk": {
@@ -32,6 +35,33 @@
         "--reporter",
         "json",
         "{files}"
+      ],
+      "files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
+      "reader": "sql"
+    },
+    {
+      "id": "sql",
+      "tool": "squawk",
+      "parser": "squawk-json",
+      "files": [
+        "*.sql",
+        "*.psql",
+        "*.pgsql"
+      ],
+      "not_files": [
+        "migrations/*.sql",
+        "*/migrations/*.sql"
+      ],
+      "reader": "psql",
+      "argv": [
+        "--config",
+        "{profile}/squawk-sql.toml",
+        "--reporter",
+        "json",
+        "{files}"
       ]
     },
     {
@@ -50,6 +80,10 @@
     {
       "kind": "toml",
       "file": "squawk.toml"
+    },
+    {
+      "kind": "toml",
+      "file": "squawk-sql.toml"
     }
   ],
   "exclusions": [],
@@ -74,6 +108,10 @@
     {
       "rule": "gecq:suppression-squawk-ignore",
       "fixture": "suppressed"
+    },
+    {
+      "rule": "squawk:prefer-robust-stmts",
+      "fixture": "script-not-robust"
     }
   ]
 }
