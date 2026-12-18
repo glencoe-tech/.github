@@ -81,6 +81,9 @@
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ],
+      "loads": [
+        "*.go"
+      ],
       "generated_header_markers": [
         "// Code generated ",
         "// Created by cgo - DO NOT EDIT"
