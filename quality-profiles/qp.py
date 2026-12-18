@@ -1067,25 +1067,24 @@ _PSQL_READ = {"echo", "qecho", "warn", "pset", "timing", "t", "x", "a", "q", "qu
               "set", "unset", "gset", "g", "gx", "gdesc", "copy"} | _PSQL_INCLUDES
 _PSQL_VARIABLE = re.compile(r":(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\{\?([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_]\w*)?\$")
-_PSQL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[+S]*|[^A-Za-z_\s]")
+_PSQL_NAME = re.compile(r"[A-Za-z_][^\s\\]*|[^A-Za-z_\s]")  # psql: a name runs to whitespace or a backslash
 _RELATION = r"(?:only\s+)?[\w$\"]+(?:\s*\.\s*[\w$\"]+)*(?:\s*\([^()]*\))?"
-_COPY_FROM_STDIN = re.compile(rf"(?:^|;)\s*copy\s+{_RELATION}\s+from\s+stdin\b", re.IGNORECASE)
+_COPY_FROM_STDIN = re.compile(r"(?:^|;)\s*copy\b[^;]*\bstdin\b", re.IGNORECASE)
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_ANY_VARIABLE = re.compile(r":(\w+)")  # psql's names also start with a digit or a non-ASCII letter
 # A variable inside a value: psql expands it when the value is sent as SQL (`::` is a cast).
 _HOLDS_VARIABLE = re.compile(r"(?<!:):(?!:)(?:['\"]?[A-Za-z_]|\{\?)")
-# A `\gset` column built with a quote function holds a literal or an identifier, never SQL.
-_QUOTED_COLUMN = re.compile(r"quote_(literal|nullable|ident)\s*\((?:[^()]|\([^()]*\))*\)\s*(?:as\s+)?([A-Za-z_]\w*)",
-                            re.IGNORECASE)
 _SQL_FILES = (".sql", ".psql", ".pgsql")
 _PSQL_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "r": "\r", "f": "\f"}
 
 
-def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[str], int, bool]:
+def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[str], int, bool, bool]:
     """A meta-command's arguments as psql reads them, where they end, and whether they use a variable. They end
     at a backslash outside quotes (the next meta-command, or SQL after `\\`) or at the end of the line. Single
     quotes are removed (`''` is a quote, `\n` and the like are escapes); double quotes are kept, as psql keeps
-    them. A backtick runs a shell command: refused."""
+    them. A backtick runs a shell command: refused. The last value says whether a quoted backslash escape was used."""
     words: list[str] = []
-    word, quote, i, variable = None, "", start, False
+    word, quote, i, variable, escaped = None, "", start, False, False
     while i < end:
         c = text[i]
         if quote == "'":
@@ -1097,6 +1096,7 @@ def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[st
                 quote = ""
             elif c == "\\" and i + 1 < end:
                 word += _PSQL_ESCAPES.get(text[i + 1], text[i + 1])
+                escaped = True
                 i += 1
             else:
                 word += c
@@ -1118,7 +1118,7 @@ def _psql_arguments(text: str, start: int, end: int, line: int) -> tuple[list[st
         i += 1
     if word is not None:
         words.append(word)
-    return words, i, variable
+    return words, i, variable, escaped
 
 
 def _strings_read_one_way(text: str) -> None:
@@ -1126,6 +1126,10 @@ def _strings_read_one_way(text: str) -> None:
     where the server's two ways of reading strings (standard_conforming_strings on or off) disagree on where
     a string ends, and the setting can come from anywhere (a SET in any spelling, a variable, the role or the
     database), so qp refuses the text instead of guessing: SQL the server runs would otherwise read as a string."""
+    alone = re.search(r"\r(?!\n)", text)
+    if alone:  # psql ends a `--` comment there, squawk does not: what follows could run unread
+        raise QualityError(f"line {text.count(chr(10), 0, alone.start()) + 1}: a carriage return not followed by a "
+                           "line feed ends a comment for psql but not for squawk")
     i, n, state, depth, dollar = 0, len(text), "", 0, ""
     while i < n:
         c = text[i]
@@ -1183,6 +1187,50 @@ def _strings_read_one_way(text: str) -> None:
         i += 1
 
 
+def _gset_columns(statement: str) -> tuple[dict[str, str], set[str]] | None:
+    """What a `\\gset` of `statement` (outside quotes, as `psql_as_sql` keeps it) sets: the columns a quote function
+    builds (`quote_literal(...) AS name`, plain and distinct), with their kind, and every other name a column
+    could have (each identifier in its expression, a superset). None when the names cannot be told: not one
+    SELECT list, a quoted identifier (`"q"` here), or `*`."""
+    head = re.match(r"\s*select\s", statement, re.IGNORECASE)
+    if not head:
+        return None
+    items, depth, start, i = [], 0, head.end(), head.end()
+    while i < len(statement):
+        c = statement[i]
+        depth += 1 if c == "(" else -1 if c == ")" else 0
+        at_word = depth == 0 and (i == 0 or not (statement[i - 1].isalnum() or statement[i - 1] == "_"))
+        if at_word and re.match(r"(?:union|intersect|except)\b", statement[i:], re.IGNORECASE):
+            return None  # the one row could come from another SELECT
+        if depth == 0 and (c == "," or (at_word and re.match(r"from\b", statement[i:], re.IGNORECASE))):
+            items.append(statement[start:i])
+            if c != ",":
+                break
+            start = i + 1
+        i += 1
+    else:
+        items.append(statement[start:])
+    quoted: dict[str, str] = {}
+    others: set[str] = set()
+    for item in items:
+        if '"q"' in item or re.search(r"(?:^|[\s.])\*\s*$", item):
+            return None
+        call = re.match(r"\s*quote_(literal|nullable|ident)\s*\(", item, re.IGNORECASE)
+        level, j = 1, call.end() if call else 0
+        while call and j < len(item) and level:
+            level += 1 if item[j] == "(" else -1 if item[j] == ")" else 0
+            j += 1
+        alias = re.fullmatch(r"\s+(?:as\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*", item[j:], re.IGNORECASE) if call and not level else None
+        name = alias.group(1).lower() if alias else None
+        if name and name != "from" and name not in quoted and name not in others:
+            quoted[name] = '"x"' if call.group(1).lower() == "ident" else "'x'"
+        else:
+            others |= {word.lower() for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", item)}
+    for name in others & set(quoted):
+        del quoted[name]
+    return quoted, others
+
+
 def plain_sql(text: str) -> str | None:
     """Migrations are read as they are, once their strings read one way (see `_strings_read_one_way`)."""
     _strings_read_one_way(text)
@@ -1210,7 +1258,8 @@ def psql_as_sql(text: str) -> str | None:
     original, out, branches = text, [], 0
     undecided: set[str] = set()  # variables set inside a `\\if` branch
     quoted: dict[str, str] = {}  # variables a `\\gset` query builds with a quote function: their kind
-    from_query = False  # a `\\gset` ran: any other variable may hold SQL a query built
+    from_query = False  # a `\\gset` ran whose names qp cannot tell: any other variable may hold SQL a query built
+    built: set[str] = set()  # variables a `\\gset` may have set to what its query built
     i, n, state, dollar, depth = 0, len(text), "", "", 0
     statement = ""  # the statement so far, outside quotes
     variables: dict[str, str] = {}
@@ -1226,17 +1275,22 @@ def psql_as_sql(text: str) -> str | None:
                 end = text.find("\n", i)
                 end = n if end < 0 else end
                 out.append(text[i:end])
+                statement += " "  # a comment separates words, as in SQL
                 i = end
                 continue
             if text.startswith("/*", i):
                 state, depth = "block", 1
                 out.append("/*")
+                statement += " "
                 i += 2
                 continue
             if c == ";":
                 _no_copy_data(statement, line)
                 statement = ""
-            elif c == "'":
+                out.append(c)
+                i += 1
+                continue
+            if c == "'":
                 escaped = i > 0 and text[i - 1] in "eE" and not (i > 1 and (text[i - 2].isalnum() or text[i - 2] == "_"))
                 state = "escape" if escaped else "single"
                 statement += "''"
@@ -1273,24 +1327,28 @@ def psql_as_sql(text: str) -> str | None:
                 if name not in _PSQL_READ:
                     raise QualityError(f"line {line}: qp does not read psql's \\{name}, so the script cannot be checked")
                 if name == "copy":  # its argument is the rest of the line
-                    args, stop, words, variable = text[after:end], end, [], ":" in text[after:end]
+                    args, stop, words, variable, escaped = text[after:end], end, [], ":" in text[after:end], False
                     if (variable or not re.match(rf"^\s*{_RELATION}\s+from\s", args, re.IGNORECASE)
                             or re.search(r"\b(?:program|stdin)\b", args, re.IGNORECASE)):
                         raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script "
                                            "cannot be checked")
                 else:
-                    words, stop, variable = _psql_arguments(text, after, end, line)
+                    words, stop, variable, escaped = _psql_arguments(text, after, end, line)
+                if name in ("set", "unset", "gset") and words and not _IDENTIFIER.match(words[0]):
+                    raise QualityError(f"line {line}: qp reads only variable names of ASCII letters, digits and `_` "
+                                       "starting with a letter or `_`")
                 if name in ("g", "gx") and words:
                     raise QualityError(f"line {line}: \\{name} with arguments sends output elsewhere, which qp does not read")
                 if name in _PSQL_INCLUDES and (variable or not (words and words[0].lower().endswith(_SQL_FILES))):
                     raise QualityError(f"line {line}: psql runs an included file that is not SQL, which no profile checks")
-                if name == "set" and words and (variable or _HOLDS_VARIABLE.search("".join(words[1:]))
+                if name == "set" and words and (variable or escaped or _HOLDS_VARIABLE.search("".join(words[1:]))
                                                 or any("\n" in word or "\r" in word for word in words[1:])):
-                    raise QualityError(f"line {line}: a \\set value holding a variable or a line break cannot be "
-                                       "read in place")
+                    raise QualityError(f"line {line}: a \\set value holding a variable, an escape or a line break "
+                                       "cannot be read in place")
                 if name in ("set", "unset") and words:
                     variables.pop(words[0], None)
                     quoted.pop(words[0], None)
+                    built.discard(words[0])
                     if branches:  # set on one branch only: its value is psql's choice (see the variable below)
                         undecided.add(words[0])
                     else:
@@ -1298,11 +1356,21 @@ def psql_as_sql(text: str) -> str | None:
                         if name == "set":
                             variables[words[0]] = "".join(words[1:])
                 if name == "gset":
-                    from_query, prefix = True, words[0] if words else ""
-                    for found in _QUOTED_COLUMN.finditer(statement):
-                        quoted[prefix + found.group(2)] = '"x"' if found.group(1).lower() == "ident" else "'x'"
-                    for known in [known for known in variables if re.search(rf"\b{re.escape(known)}\b", statement)]:
-                        variables.pop(known)  # the query may set it
+                    prefix, columns = (words[0] if words else ""), _gset_columns(statement)
+                    if columns is None:  # any variable may now hold what the query built
+                        from_query = True
+                        variables.clear()
+                        quoted.clear()
+                    else:
+                        for column, kind in columns[0].items():
+                            variables.pop(prefix + column, None)
+                            undecided.discard(prefix + column)
+                            built.discard(prefix + column)
+                            quoted[prefix + column] = kind
+                        for column in columns[1]:  # may hold what the query built
+                            variables.pop(prefix + column, None)
+                            quoted.pop(prefix + column, None)
+                            built.add(prefix + column)
                 branches += 1 if name == "if" else -1 if name == "endif" and branches else 0
                 # `\\` is part of the meta-command and SQL resumes after it; a single backslash starts the next one.
                 stop = stop + 2 if text.startswith("\\\\", stop) else stop
@@ -1313,7 +1381,15 @@ def psql_as_sql(text: str) -> str | None:
                     statement = ""
                 i = stop
                 continue
-            elif c == ":" and i >= plain_until and not text.startswith("::", i) and not (i > 0 and text[i - 1] == ":"):
+            elif c == ":" and text.startswith("::", i):  # a cast, read as psql reads it: `:::a` is `::` then `:a`
+                out.append("::")
+                statement += "::"
+                i += 2
+                continue
+            elif c == ":" and i >= plain_until:
+                other = _ANY_VARIABLE.match(text, i)
+                if other and from_query and not _PSQL_VARIABLE.match(text, i):
+                    raise QualityError(f"line {line}: :{other.group(1)} may be a variable a \\gset query set, sent as SQL")
                 found = _PSQL_VARIABLE.match(text, i)
                 bare = found.group(4) if found else None
                 if bare in undecided:
@@ -1324,7 +1400,7 @@ def psql_as_sql(text: str) -> str | None:
                     text = text[:i] + value + text[found.end():]  # psql reads the value as SQL
                     n, plain_until = len(text), i + len(value)
                     continue
-                if bare and bare not in quoted and from_query:
+                if bare and bare not in quoted and (from_query or bare in built):
                     raise QualityError(f"line {line}: :{bare} is sent as SQL and may hold what a \\gset query built; "
                                        "build it with quote_literal, quote_nullable or quote_ident")
                 if found:

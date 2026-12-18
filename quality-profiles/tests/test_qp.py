@@ -1185,10 +1185,11 @@ class PsqlScripts(unittest.TestCase):
         a table loaded from a file is fine."""
         for text in ("COPY t FROM STDIN WITH (FORMAT bogus);\nCREATE INDEX i ON t (c);\n\\.\n",
                      "COPY public.t (a, b)\nFROM stdin;\n1\n\\.\n", "SELECT 1 \; COPY t FROM STDIN \\g\n",
-                     "\\copy t from stdin\n1\n\\.\n", "\\copy t from program 'curl x'\n"):
+                     "\\copy t from stdin\n1\n\\.\n", "\\copy t from program 'curl x'\n",
+                     "COPY (SELECT 1 FROM stdin) TO STDOUT;\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "COPY|copy"):
                 qp.psql_as_sql(text)
-        for text in ("COPY (SELECT 1 FROM stdin) TO STDOUT;\n", "\\copy t from 'seed.csv' csv\n", "\\copy t from pstdin\n"):
+        for text in ("\\copy t from 'seed.csv' csv\n", "\\copy t from pstdin\n"):
             with self.subTest(text=text):
                 qp.psql_as_sql(text)
 
@@ -1199,7 +1200,6 @@ class PsqlScripts(unittest.TestCase):
             "\\echo starting \\\\ " + index + "\n": index,  # SQL after `\\` is sent
             "COMMENT ON TABLE t IS 'rows loaded from stdin';\n" + index + "\n": index,  # a string is not COPY
             "SELECT count(*) FROM stdin;\n" + index + "\n": index,  # a table named stdin is not COPY
-            "COPY (SELECT 1 FROM stdin) TO STDOUT;\n" + index + "\n": index,
             "\\copy t from pstdin\n" + index + "\n": index,  # pstdin: psql's own input, not the script
             "SELECT 1 \\; " + index + "\n": index,  # `\\;` is a semicolon psql sends
             "\\set extra 'true; " + index[:-1] + "'\nSELECT 1 WHERE :extra;\n": "WHERE true; " + index[:-1] + ";",
@@ -1244,6 +1244,38 @@ class PsqlScripts(unittest.TestCase):
                              "SELECT * FROM t WHERE id = :lead AND :col = 1 AND x = :'other';\n")
         self.assertEqual(sql.splitlines()[1], "SELECT * FROM t WHERE id = 'x' AND \"x\" = 1 AND x = 'x';")
         self.assertIn("SELECT NULL;", qp.psql_as_sql("SELECT :from_the_command_line;\n"))  # psql -v: stated limit
+
+    def test_obfuscated_scripts_stop_rather_than_pass(self) -> None:
+        """The fourth review's escapes, each run under psql 14 and 17: psql sent the SQL or ran the shell command
+        while qp passed. qp now stops: names that are not ASCII identifiers, a command name psql rejects, escapes
+        in a \\set value, `\\gset` columns it cannot attribute, COPY spelled around a comment, and a lone carriage
+        return, which ends a `--` comment for psql but not for squawk (migrations included)."""
+        payload = "2]; CREATE INDEX i ON t (c); SELECT ARRAY[1"
+        for text in ("\\set 2 '" + payload + "'\nSELECT (ARRAY[1,2])[1:2];\n",
+                     "\\set é '" + payload + "'\nSELECT (ARRAY[1,2])[1:é];\n",
+                     "\\set v 'true; CREATE INDEX i ON t (c); SELECT 1'\n\\set'v' '1'\nSELECT 1 WHERE :v = 1;\n",
+                     "\\set v 'x'\n\\unset'v'\nSELECT :v;\n",
+                     "\\set v '1 -- \\x0a; CREATE INDEX i ON t (c); SELECT 1'\nSELECT :v\n;\n",
+                     "\\set v '\\x3a'\n",
+                     "SELECT quote_literal('a') AS x, 'true; CREATE INDEX i ON t (c); SELECT 1' AS x \\gset\nSELECT 1 WHERE :x;\n",
+                     "SELECT '' AS x FROM (SELECT quote_literal('a') AS x) s \\gset\nSELECT 1 WHERE :x;\n",
+                     "\\set v 1\nSELECT 'sql' AS \"v\" \\gset\nSELECT 1 WHERE :v = 1;\n",
+                     "\\set pv 1\nSELECT 'sql' AS v \\gset p\nSELECT 1 WHERE :pv = 1;\n",
+                     "SELECT 'sql' AS \"2\" \\gset\nSELECT (ARRAY[1,2])[1:2];\n",
+                     "SELECT quote_literal('a') AS x UNION SELECT 'sql' \\gset\nSELECT :x;\n",
+                     "COPY/**/t FROM STDIN;\nSELECT '\n\\.\nCREATE INDEX i ON t (c);\nSELECT 1; -- '\n",
+                     "COPY t FROM/**/STDIN;\n", "COPY U&\"t\" FROM STDIN;\n",
+                     "SELECT 1; -- x\rCREATE INDEX i ON t (c);\n", "SELECT 1; -- x\r\\! touch /tmp/x\n"):
+            with self.subTest(text=text), self.assertRaises(qp.QualityError):
+                qp.psql_as_sql(text)
+        with self.assertRaisesRegex(qp.QualityError, "line 1: a carriage return"):
+            qp.plain_sql("SELECT 1; -- x\rCREATE INDEX i ON t (c);\n")
+        # What still reads: CRLF lines, casts and slices, and a \gset whose columns are all quoted and named.
+        self.assertIsNone(qp.plain_sql("SELECT 1;\r\nSELECT x::int;\r\n"))
+        self.assertEqual(qp.psql_as_sql("SELECT x:::v;\n"), "SELECT x::NULL;\n")  # psql: `::` then `:v`
+        self.assertIsNone(qp.psql_as_sql("SELECT (ARRAY[1,2])[1:2];\n"))
+        sql = qp.psql_as_sql("SELECT quote_literal(a) AS a1, quote_nullable(b) AS b1 FROM t \\gset p_\nSELECT :p_a1, :p_b1;\n")
+        self.assertEqual(sql.splitlines()[1], "SELECT 'x', 'x';")
 
     def test_what_only_one_branch_would_do_is_refused(self) -> None:
         """psql skips a false `\\if` branch. A COPY there would make qp read the next lines as data, and a `\\set`

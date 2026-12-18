@@ -116,11 +116,18 @@ statement before it; `\;` and `\:` are SQL. A variable becomes what psql sends: 
 SQL, as psql reads it); a literal or identifier where a `\gset` query builds it with `quote_literal`,
 `quote_nullable` or `quote_ident`; otherwise a value of its kind (`:'v'` a string, `:"v"` an identifier, `:{?v}` a
 boolean, `:v` NULL; `::type` is a cast). The run stops where qp cannot know what would be sent as SQL:
-- COPY data in the script, because psql runs those lines as SQL when the server refuses the COPY;
-- a `\set` value holding another variable, which psql expands;
+- any COPY that names `stdin`, and `\copy ... from stdin`: psql runs the "data" lines as SQL when the server
+  refuses the COPY;
+- a `\set` value holding another variable (psql expands it) or a backslash escape (`\x0a` is a line break);
+- a variable name that is not ASCII letters, digits and `_` starting with a letter or `_` (psql also accepts digits
+  and other letters first, and `[1:2]` would then be a variable), and a command name psql rejects (`\set'v'`);
 - a variable set inside an `\if` branch and then sent as SQL (`:v`; quoting it, `:'v'`, or testing it, `:{?v}`, is
   fine);
-- in a script that uses `\gset`, a variable sent as SQL that no quote function built;
+- a variable a `\gset` may have set, sent as SQL, unless its query builds it with a quote function under a plain,
+  distinct alias. qp reads the query's one SELECT list (with any prefix); when it cannot tell the column names
+  (`*`, a quoted alias, a UNION), every variable sent as SQL after it stops the run;
+- a carriage return not followed by a line feed, migrations included: it ends a `--` comment for psql but not for
+  squawk;
 - a quote after a backslash in a standard string, migrations included. Only there do the server's two ways of
   reading strings (`standard_conforming_strings` on or off) disagree on where a string ends, and the setting can come
   from any spelling or from outside the file.
@@ -129,8 +136,8 @@ psql skips a false `\if` branch, and qp cannot tell which branch runs, so SQL in
 inside quotes, comments or dollar-quoted bodies changes, and lines never move. Stated limit: a variable given on the
 command line (`psql -v`) is read as NULL. On the estate's 10 SQL repositories none of these stops a run, and the 132
 `\gset` variables the pgTAP tests send as SQL are all built with `quote_literal`. squawk runs on a copy holding the
-rewritten files; the repository is never written. Three independent reviews, checking against psql itself, found
-fourteen ways earlier readers hid SQL or a shell command; each is a test.
+rewritten files; the repository is never written. Four independent reviews, checking against psql 14 and 17 themselves,
+found more than twenty ways earlier readers hid SQL or a shell command; each is a test.
 
 A file squawk cannot parse is `squawk:syntax-error`, which cannot be inventoried. Measured on the estate's 10 SQL
 repositories, 2026-12-17: the `sql` check reports no syntax error. The `migrations` check (unchanged from 0.3.0)
