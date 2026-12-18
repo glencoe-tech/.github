@@ -40,10 +40,13 @@ class RealProfiles(Repository):
         test_policy.git(self.dir, "branch", "-f", "base")
 
     def commit(self, message="change"):
-        # The fixture's JSON as the repository's own formatter writes it: config-files checks it like any file.
+        # The fixture's JSON formatted as config-files requires: the profile checks it like any file.
         if os.path.isdir(os.path.join(self.dir, ".github", "policy")):
-            done = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{self.dir}:/src", "-w", "/src", IMAGE,
-                                   "/opt/qp/node/node_modules/.bin/prettier", "--log-level", "warn", "--write", ".github/policy"],
+            # With the config-files profile's own settings, exactly as its check reads them.
+            config = "/policy/quality-profiles/config-files/prettier.config.mjs"
+            done = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{self.dir}:/src",
+                                   "-v", f"{ROOT}:/policy:ro", "-w", "/src", IMAGE, "/opt/qp/node/node_modules/.bin/prettier",
+                                   "--config", config, "--no-editorconfig", "--log-level", "warn", "--write", ".github/policy"],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             self.assertEqual(done.returncode, 0, done.stdout)
         super().commit(message)
