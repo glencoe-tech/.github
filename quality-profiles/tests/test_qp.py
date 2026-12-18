@@ -984,6 +984,18 @@ class Census(unittest.TestCase):
             self.assertEqual(found, {"templates/script.py.mako": "mako", "page.mako": "mako"})
             self.assertEqual(qp.census(sorted(qp.listing(repo)[0]), ROOT), ["python"])
 
+    def test_a_script_named_like_build_configuration_is_still_listed(self) -> None:
+        """An independent review's case: the build-configuration names were skipped before the first line was
+        read, so a Python script named `deploy.mk` or a shell script named `Makefile` went unlisted."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {"tools/deploy.mk": "#!/usr/bin/env python3\nprint(1)\n",
+                                          "Makefile": "\ufeff\n#!/bin/bash\nrm -rf /tmp/x\n",
+                                          "migrations/env.py": "X = 1\n",
+                                          "migrations/script.py.mako": "#!/bin/sh\necho\n", "build/ok.mk": "x:\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"tools/deploy.mk": "script (python3)", "Makefile": "script (bash)",
+                                 "migrations/script.py.mako": "script (sh)"})
+
     def test_a_template_is_listed_by_what_it_renders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
