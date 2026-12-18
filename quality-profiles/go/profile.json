@@ -1,6 +1,6 @@
 {
   "name": "go",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "not_analysed": ["golangci-lint:typecheck"],
   "coverage_gaps": ["go:file-not-linted"],
   "applies": [
@@ -8,7 +8,7 @@
   ],
   "tools": {
     "golangci-lint": {
-      "version": "2.12.2",
+      "version": "2.16.0",
       "argv": [
         "golangci-lint"
       ],
@@ -18,7 +18,7 @@
       ]
     },
     "gofmt": {
-      "version": "go1.26.5",
+      "version": "go1.27.5",
       "argv": [
         "gofmt"
       ],
@@ -28,7 +28,7 @@
       ]
     },
     "go": {
-      "version": "go1.26.5",
+      "version": "go1.27.5",
       "argv": [
         "go"
       ],
@@ -68,10 +68,25 @@
         "stdout",
         "--output.text.path",
         "/dev/null",
+        "--build-tags={build_tags}",
         "./..."
       ],
+      "across_tag_sets": "any",
+      "whole_build": {
+        "rules": [
+          "unused"
+        ],
+        "loaded_by": "coverage"
+      },
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
+      ],
+      "loads": [
+        "*.go"
+      ],
+      "generated_header_markers": [
+        "// Code generated ",
+        "// Created by cgo - DO NOT EDIT"
       ]
     },
     {
@@ -79,7 +94,7 @@
       "tool": "go",
       "parser": "go-list",
       "rule": "file-not-linted",
-      "message": "this file is not in any package the linter loads (a build constraint, a nested module, a testdata or underscore directory); it is not checked",
+      "message": "this file is not in any package the linter loads (a build constraint no --build-tags set satisfies, a nested module, a testdata or underscore directory); it is not checked",
       "files": [
         "*.go"
       ],
@@ -88,8 +103,10 @@
         1
       ],
       "exit_without_findings_ok": true,
+      "across_tag_sets": "every",
       "argv": [
         "list",
+        "-tags={build_tags}",
         "-e",
         "-json=Dir,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles",
         "./..."
@@ -104,8 +121,53 @@
       "rules": [
         {
           "rule": "suppression-nolint",
-          "pattern": "//\\s*nolint\\b",
+          "pattern": "//[/\\s]*nolint\\b",
           "message": "a nolint directive is a finding; relief is a dated exception"
+        },
+        {
+          "rule": "suppression-nosec",
+          "pattern": "#nosec",
+          "message": "a #nosec directive silences gosec; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gosec-disable",
+          "pattern": "gosec:disable\\b",
+          "message": "a gosec:disable directive silences gosec; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-bodyclose-handled",
+          "pattern": "bodyclose:handled\\b",
+          "message": "a bodyclose:handled directive silences bodyclose at every call of the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-revive-disable",
+          "pattern": "revive:disable",
+          "message": "a revive:disable directive silences revive; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-exhaustive-ignore",
+          "pattern": "exhaustive:ignore\\b",
+          "message": "an exhaustive:ignore directive silences exhaustive; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gocyclo-ignore",
+          "pattern": "gocyclo:\\s*ignore",
+          "message": "a gocyclo:ignore directive silences gocyclo for the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-gocognit-ignore",
+          "pattern": "gocognit:ignore",
+          "message": "a gocognit:ignore directive silences gocognit for the function; it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-lint-ignore",
+          "pattern": "//lint:(?:file-)?ignore\\b",
+          "message": "a lint:ignore or lint:file-ignore directive silences unused (U1000); it is a finding, and relief is a dated exception"
+        },
+        {
+          "rule": "suppression-line-directive",
+          "pattern": "//line |/\\*line ",
+          "message": "a line directive can move a finding to another file or drop it; it is a finding, and relief is a dated exception"
         }
       ]
     }
@@ -163,6 +225,42 @@
     {
       "rule": "gecq:suppression-nolint",
       "fixture": "suppressed"
+    },
+    {
+      "rule": "gecq:suppression-nosec",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gosec-disable",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-bodyclose-handled",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-revive-disable",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-exhaustive-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gocyclo-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-gocognit-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-lint-ignore",
+      "fixture": "suppressed-directives"
+    },
+    {
+      "rule": "gecq:suppression-line-directive",
+      "fixture": "suppressed-directives"
     },
     {
       "rule": "go:file-not-linted",

@@ -21,6 +21,7 @@ import sys
 import sysconfig
 import tempfile
 from types import SimpleNamespace
+from typing import Any, Mapping
 import unittest
 from unittest import mock
 
@@ -231,6 +232,101 @@ class Tree(unittest.TestCase):
         check = {"id": "suppressions", "rules": [{"rule": "r", "pattern": "x", "message": "m"}]}
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "cannot read missing.py"):
             qp._scan(check, Path(directory), ["missing.py"])
+
+    def test_a_directive_split_by_a_character_go_does_not_end_a_line_at_is_still_found(self) -> None:
+        """Go ends a line only at "\n" and deletes "\r" in a comment; a linter trims \f, \v, U+0085, U+2028 and
+        U+2029 inside a directive. The scan reads lines the same way, so none of them hides a directive."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        separators = ["\f", "\v", "\x85", "\u2028", "\u2029"]
+        source = "package p\n\n/* F is complex. */\n" + "".join(f"//gocyclo:{sep}ignore\nfunc F{n}() {{}}\n" for n, sep in enumerate(separators))
+        source += "var a = 1 // #no\rsec\nvar b = 2 //\fnolint:contextcheck\nvar c = 3 //lint:\rignore U1000 r\n"
+        source += "// a loglint:ignore comment is not staticcheck's\n"
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+            found = [(f["rule"], f["line"]) for f in qp._scan(check, Path(directory), ["p.go"])]
+        # Reported where each directive starts, in the `splitlines` numbering fingerprints read: each separator
+        # is a line break there, so every split directive adds a line.
+        self.assertEqual(found, [("gecq:suppression-gocyclo-ignore", 4 + 3 * n) for n in range(len(separators))]
+                         + [("gecq:suppression-nosec", 19), ("gecq:suppression-nolint", 21), ("gecq:suppression-lint-ignore", 23)])
+
+    def test_a_directive_after_a_lone_carriage_return_is_still_found(self) -> None:
+        """Python, JavaScript and YAML end a line at a lone "\r" (or at \f for Python's indentation), so the
+        scan's Go-style reading must not be the only one: each of these was hidden by it in a review."""
+        cases = [("python", "t.py", 'import pytest\rpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "u.py", 'import pytest\n\fpytest.skip("x", allow_module_level=True)\n', "gecq:unconditional-skip"),
+                 ("python", "v.py", "import typing\r\r\r@typing.no_type_check\rdef f(x: int) -> int:\n    return x\n", None),
+                 ("typescript", "w.test.ts", "const x = 1;\rit.only('a', () => {});\n", None)]
+        for profile, name, source, expected in cases:
+            checks = [c for c in qp.load_profile(profile, ROOT)["checks"] if c.get("parser") == "scan"]
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / name).write_text(source, encoding="utf-8", newline="")
+                now = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
+                joined = (Path(directory) / name)
+                joined.write_text(source.replace("\r", "\n").replace("\n\f", "\n"), encoding="utf-8")
+                plain = sorted(f["rule"] for c in checks for f in qp._scan(c, Path(directory), [name]))
+            self.assertTrue(plain, f"{name}: the control finds nothing; the case tests nothing")
+            self.assertEqual(now, plain, name)
+            if expected:
+                self.assertIn(expected, now)
+
+    def test_a_new_directive_is_never_merged_into_an_old_one_numbered_differently(self) -> None:
+        """The fifth review's case: form feeds early in a Go file make the two readings number lines differently.
+        A new `//gocyclo:<form feed>ignore` must be a new fingerprint, not merged into the existing directive
+        that the other reading puts on the same line number."""
+        check = next(c for c in qp.load_profile("go", ROOT)["checks"] if c["id"] == "suppressions")
+        # Go numbers the new directive line 7, the line `splitlines` gives the existing one.
+        head = "package p\n\n// Page one.\f\f\f\n//gocyclo:ignore\nfunc f() {}\n"
+        before = head + "func g() {}\n"
+        after = head + "/* G is complex. */\n//gocyclo:\fignore\nfunc g() {}\n"
+        prints = []
+        for source in (before, after):
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "p.go").write_text(source, encoding="utf-8", newline="")
+                prints.append({f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), ["p.go"]), Path(directory))})
+        self.assertEqual(len(prints[1] - prints[0]), 1, "the new directive must be a new finding")
+        self.assertEqual(len(prints[0]), 1, "one directive, one finding")
+
+    @staticmethod
+    def _prints(profile: str, name: str, source: str) -> set[str]:
+        check = next(c for c in qp.load_profile(profile, ROOT)["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / name).write_bytes(source.encode("utf-8"))
+            return {f["fingerprint"] for f in qp.fingerprints(qp._scan(check, Path(directory), [name]), Path(directory))}
+
+    def test_a_directive_inside_a_greedy_match_is_a_new_finding(self) -> None:
+        """The sixth review's cases: with no newline between them, Go's reading sees two lines as one, and a
+        pattern with a greedy prefix (`#.*noqa`) matches from the first directive to the last. Reported at its
+        start line alone, the new directive merged into the old one. Reported over every line its match
+        touches, it changes the text the finding covers."""
+        for profile, name, before, after in (
+                ("python", "n.py", "import os  # noqa: F401\n", "import os  # noqa: F401\rimport sys  #\fnoqa: F401\n"),
+                ("python", "n.py", "a = 1  # pragma: no cover\n", "a = 1  # pragma: no cover\rb = 2  # pragma:\fno cover\n"),
+                ("python", "n.py", "import os  # noqa: F401\n", "import sys  #\fnoqa: F401\rimport os  # noqa: F401\n"),
+                ("go", "p.go", "package p\n\n//nolint:errcheck\nfunc f() {}\n",
+                 "package p\n\n//nolint:errcheck\r// \v//nolint:all\nfunc f() {}\n")):
+            with self.subTest(after=after):
+                old, now = self._prints(profile, name, before), self._prints(profile, name, after)
+                self.assertTrue(old, "the control finds nothing; the case tests nothing")
+                self.assertTrue(now - old, "the new directive must be a new finding")
+
+    def test_no_inserted_directive_merges_into_another(self) -> None:
+        """Seeded random files of directives, code and most line ends either reading knows (not U+2029 or
+        \\x1c-\\x1e); a directive set off by line ends is inserted anywhere. Every insertion must add a
+        fingerprint (e405b1f missed about 1 in 130 of this generator's pairs)."""
+        import random
+        separators = ["\n", "\r", "\r\n", "\f", "\v", "\x85", "\u2028", " ", "\t"]
+        cases = {"python": (["import os", "x = 1", "# noqa: F401", "y = 2  # pragma: no cover", "# type: ignore", "def f():"],
+                            ["#\fnoqa: F401", "# noqa: E402", "# pragma:\fno cover", "# type:\fignore", "# noqa"], "p.py"),
+                 "go": (["package p", "func f() {}", "//nolint:errcheck", "// x", "//gocyclo:ignore", "var a = 1"],
+                        ["//nolint:all", "//gocyclo:\fignore", "// /nolint", "//revive:disable", "#nosec"], "p.go")}
+        rng = random.Random(20261217)
+        for profile, (pool, directives, name) in cases.items():
+            for _ in range(300):
+                before = "".join(rng.choice(pool) + rng.choice(separators) for _ in range(rng.randint(1, 6)))
+                where = rng.randint(0, len(before))
+                inserted = rng.choice(["\n", "\r", "\r\n"]) + rng.choice(directives) + rng.choice(["\n", "\r", "\r\n"])
+                after = before[:where] + inserted + before[where:]
+                self.assertTrue(self._prints(profile, name, after) - self._prints(profile, name, before), repr(after))
 
     def test_a_file_no_tool_can_check_is_reported_once_whatever_it_holds(self) -> None:
         check = {"id": "suppressions", "rules": [{"rule": "tofu-file-not-linted", "every_file": ["*.tofu"], "message": "m"},
@@ -698,6 +794,343 @@ class TargetPython(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(qp.main(["run", "shell", directory, "--target-python", sys.executable]), 2)
         self.assertIn("not the interpreter of a virtual environment", err.getvalue())
+
+
+class BuildTags(unittest.TestCase):
+    """Go code behind a build constraint is linted under each build-tag set the repository names, besides
+    the default build. Each set is one run; lint findings from any run count, and a file is unlinted only
+    when no run loads it."""
+
+    def test_a_tag_set_is_only_tags_so_it_cannot_become_another_flag(self) -> None:
+        for bad in ("", "-toolexec=/bin/sh", "a b", "a,,b", ",a", "a,", "a=b", "integration;x", "é"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(qp.QualityError, "expected tags joined by commas"):
+                qp.build_tag_sets([bad])
+        self.assertEqual(qp.build_tag_sets(["integration", "b,a", "a,b", "go1.27,x_y"]), ("integration", "a,b", "go1.27,x_y"))
+        self.assertEqual(qp.build_tag_sets(None), ())
+
+    def test_without_tags_the_go_commands_are_unchanged(self) -> None:
+        profile = qp.load_profile("go")
+        for check in profile["checks"]:
+            if any("{build_tags}" in arg for arg in check.get("argv", [])):
+                argv = qp._expand(check["argv"], profile)
+                self.assertFalse(any(arg.startswith(("-tags", "--build-tags")) for arg in argv), argv)
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        self.assertIn("--build-tags=integration", qp._expand(lint["argv"], {**profile, "_tag_set": "integration"}))
+        listing = next(c for c in profile["checks"] if c["id"] == "coverage")
+        self.assertEqual(qp._expand(listing["argv"], {**profile, "_tag_set": "a,b"})[1], "-tags=a,b")
+
+    def test_a_profile_that_builds_without_tags_refuses_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "x.sh").write_text("#!/bin/sh\necho hi\n")
+            with self.assertRaisesRegex(qp.QualityError, "takes none"):
+                qp.run_profile("shell", Path(directory), build_tags=["integration"])
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "add", "-A"], check=True)
+            with self.assertRaisesRegex(qp.QualityError, "no profile the tree needs builds with tags"):
+                qp.collect(Path(directory), build_tags=["integration"])
+
+    def test_the_command_line_refuses_a_bad_tag_set_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as err, \
+                mock.patch.object(qp, "run_profile") as run:
+            self.assertEqual(qp.main(["run", "go", directory, "--build-tags=-toolexec=/bin/sh"]), 2)
+        run.assert_not_called()
+        self.assertIn("expected tags joined by commas", err.getvalue())
+
+    def _runs(self, check_id: str, by_set: Mapping[Any, list[dict[str, Any]]],
+              unloaded: Mapping[Any, list[str]] | None = None) -> tuple[list[dict[str, Any]], list[Any]]:
+        """Run one go check across the default build and two tag sets, each tool run answered from `by_set`
+        (the check's findings) or `unloaded` (the files `go list` leaves out of that build)."""
+        profile = {**qp.load_profile("go"), "build_tags": ("integration", "e2e")}
+        check = next(c for c in profile["checks"] if c["id"] == check_id)
+        seen: list[Any] = []
+
+        def fake(profile, check, _directory, _selected, _env):
+            tag_set = profile.get("_tag_set")
+            if check["id"] != check_id:
+                return [qp._finding("file-not-linted", path, 1, None, "x") for path in (unloaded or {}).get(tag_set, [])]
+            seen.append(tag_set)
+            return copy.deepcopy(by_set[tag_set])
+
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", side_effect=fake), \
+                tempfile.TemporaryDirectory() as directory:
+            return qp.run_check(profile, check, Path(directory), ["a.go", "b.go", "c.go"]), seen
+
+    def test_lint_keeps_a_finding_any_run_reports_once(self) -> None:
+        a = qp._finding("errcheck", "a.go", 3, None, "unchecked")
+        b = qp._finding("errcheck", "b.go", 4, None, "unchecked")
+        c = qp._finding("errcheck", "c.go", 5, None, "unchecked")
+        found, seen = self._runs("lint", {None: [a], "integration": [a, b], "e2e": [c]})
+        self.assertEqual(seen, [None, "integration", "e2e"])
+        self.assertEqual([(f["path"], f["rule"]) for f in found],
+                         [("a.go", "golangci-lint:errcheck"), ("b.go", "golangci-lint:errcheck"), ("c.go", "golangci-lint:errcheck")])
+
+    def test_identical_findings_on_one_line_stay_as_many_as_one_run_reports(self) -> None:
+        """`os.Remove("a"); os.Remove("b")`: errcheck reports the line twice with the same text. Turning tags on
+        must keep both, or the second fingerprint would read as resolved."""
+        twice = [qp._finding("errcheck", "a.go", 3, None, "unchecked"), qp._finding("errcheck", "a.go", 3, None, "unchecked")]
+        found, _ = self._runs("lint", {None: copy.deepcopy(twice), "integration": copy.deepcopy(twice), "e2e": twice[:1]})
+        self.assertEqual(len(found), 2)
+
+    def test_code_used_only_by_a_named_build_is_not_unused(self) -> None:
+        """`unused` judges the whole build: a helper in a.go that only the integration build calls is unused
+        in the default build. It is reported only when every run that loads a.go reports it."""
+        helper = qp._finding("unused", "a.go", 6, None, "func helper is unused")
+        dead = qp._finding("unused", "a.go", 9, None, "func dead is unused")
+        tagged = qp._finding("unused", "b.go", 4, None, "func onlyTagged is unused")
+        unloaded = {None: ["b.go", "c.go"], "integration": ["c.go"], "e2e": ["b.go"]}
+        found, _ = self._runs("lint", {None: [helper, dead], "integration": [dead, tagged], "e2e": [helper, dead]}, unloaded)
+        self.assertEqual([(f["path"], f["line"]) for f in found], [("a.go", 9), ("b.go", 4)])
+
+    def test_a_whole_build_rule_needs_a_go_list_check_to_say_what_each_run_loads(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        check = {**lint, "whole_build": {"rules": ["unused"], "loaded_by": "format"}}
+        with mock.patch.object(qp, "tool_version"), mock.patch.object(qp, "_run_tool", return_value=[]), \
+                tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(qp.QualityError, "loaded_by"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
+
+    def test_a_file_is_unlinted_only_when_no_run_loads_it(self) -> None:
+        gap = {path: qp._finding("file-not-linted", path, 1, None, "not linted") for path in ("b.go", "c.go")}
+        found, _ = self._runs("coverage", {None: [gap["b.go"], gap["c.go"]], "integration": [gap["c.go"]], "e2e": [gap["b.go"], gap["c.go"]]})
+        self.assertEqual([f["path"] for f in found], ["c.go"])
+
+    def test_a_check_that_builds_with_tags_must_say_how_its_runs_combine(self) -> None:
+        profile = {**qp.load_profile("go"), "build_tags": ("integration",)}
+        check = {k: v for k, v in next(c for c in profile["checks"] if c["id"] == "lint").items() if k != "across_tag_sets"}
+        with mock.patch.object(qp, "tool_version"), tempfile.TemporaryDirectory() as directory, \
+                self.assertRaisesRegex(qp.QualityError, "across_tag_sets"):
+            qp.run_check(profile, check, Path(directory), ["a.go"])
+
+
+class Census(unittest.TestCase):
+    """The profiles a tree needs, and the code no profile checks: both fail visibly instead of passing."""
+
+    @staticmethod
+    def _repo(directory: str, files: Mapping[str, str]) -> Path:
+        repo = Path(directory)
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        return repo
+
+    def test_code_no_profile_checks_is_listed_with_its_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "app.rb": "puts 1\n", "Makefile": "all:\n\ttrue\n", "tests/check.sql": "select 1;\n",
+                "bin/deploy": "#!/usr/bin/env bash\necho hi\n", "bin/tool": "#!/usr/bin/env -S python3 -u\nprint(1)\n",
+                "bin/raw": "#!/bin/sh\necho\n", "notes.txt": "#!/bin/sh in prose\n", "infra/main.tftest.hcl": "run \"x\" {}\n",
+                # Claimed by a profile, or not code: never listed.
+                "migrations/001.sql": "select 1;\n", "x.sh": "#!/bin/sh\necho\n", "README.md": "# x\n", "logo.png": "\x89PNG\n",
+                "infra/.terraform.lock.hcl": "provider \"x\" {}\n", "data.toml": "a = 1\n", "main.py": "X = 1\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"app.rb": "ruby", "Makefile": "make", "tests/check.sql": "sql", "bin/deploy": "script (bash)",
+                                 "bin/tool": "script (python3)", "bin/raw": "script (sh)", "notes.txt": "script (sh)",
+                                 "infra/main.tftest.hcl": "hcl"})
+
+    def test_code_hidden_by_case_a_byte_order_mark_a_dotfile_or_a_hook_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {
+                "deploy.SH": "echo\n", "x.Py": "X = 1\n", "bom": "\ufeff#!/bin/sh\necho\n", "blank": "\n\n  #!/bin/bash\necho\n",
+                ".envrc": "export A=1\n", ".husky/pre-commit": "npm test\n", "docs/page.mdx": "# x\n", "q.jq": ".a\n",
+                "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"deploy.SH": "shell (suffix in another case)", "x.Py": "python (suffix in another case)",
+                                 "bom": "script (sh)", "blank": "script (bash)", ".envrc": "shell",
+                                 ".husky/pre-commit": "shell", "docs/page.mdx": "mdx", "q.jq": "jq"})
+
+    def test_markup_is_listed_only_for_the_code_in_it(self) -> None:
+        listed = {
+            "inline.html": "<script>\n  document.documentElement.classList.add('js');\n</script>\n",
+            "handler.HTML": '<button onclick="go()">Go</button>\n',
+            "loader.html": '<script src="https://cdn.example/sdk.js" async></script>\n<script>\n  init();\n</script>\n',
+            "data-src.html": '<script data-src="x">run()</script>\n',
+            "module.html": '<script type="module">import "./a.js";</script>\n',
+            "babel.html": '<script type="text/babel"><App/></script>\n',
+            "wrapped.html": "<script><!--\nrun();\n//--></script>\n",
+            "link.html": '<a href="javascript:void(run())">x</a>\n',
+            "alpine.html": '<div x-on:click="open = true"></div>\n',
+            "short.html": '<button @click="open = true">x</button>\n',
+            "htmx.html": '<div hx-on:click="run()"></div>\n',
+            "late.html": "<p>" + "x" * 70000 + "</p><script>run()</script>\n",
+            "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" onload="run()"></svg>\n',
+            "slash.svg": "<svg/onload=run()></svg>\n", "vue.html": '<a v-on:click="go">x</a>\n',
+            "htmx-dash.html": '<div hx-on-click="run()"></div>\n', "legacy.html": '<script type="text/jscript">run()</script>\n'}
+        quiet = {
+            "vite.html": '<div id="root"></div><script type="module" src="/src/main.tsx"></script>\n',
+            "email.html": "<p>Your code is {{ .Token }}</p>\n",
+            "seo.html": '<script type="application/ld+json">{"@type": "Organization"}</script>\n',
+            "shader.html": '<script type="x-shader/x-vertex">void main() {}</script>\n',
+            "empty.html": "<script></script>\n",
+            "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n',
+            "closed.svg": '<svg><script href="a.js"/><text>prose that is not code</text></svg>\n'}
+        with tempfile.TemporaryDirectory() as directory:
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(self._repo(directory, {**listed, **quiet}))}
+        self.assertEqual(found, {name: Path(name).suffix.lower()[1:] + " (inline code)" for name in listed})
+
+    def test_a_template_is_listed_by_what_it_renders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self._repo(directory, {"run.py.j2": "print({{ x }})\n", "app.rb.tpl": "puts 1\n",
+                                          "copier.yml.jinja": "a: 1\n", "cloud-init.yaml.tftpl": "#cloud-config\n",
+                                          ".githooks/pre-push": "make test\n", ".zshenv": "export A=1\n",
+                                          "Makefile.j2": "all:\n\ttrue\n", "page.html.j2": "<script>run()</script>\n",
+                                          "page2.html.j2": "<p>{{ x }}</p>\n"})
+            found = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+        self.assertEqual(found, {"run.py.j2": "template (code a profile checks)", "app.rb.tpl": "template (ruby)",
+                                 ".githooks/pre-push": "shell", ".zshenv": "zsh", "Makefile.j2": "template (make)",
+                                 "page.html.j2": "template (html with inline code)"})
+
+    def test_reading_markup_takes_linear_time_whatever_it_holds(self) -> None:
+        """Unclosed tags, and a run of one character after anything that opens a match, made earlier patterns
+        quadratic (100 KB of `<a ` took 56 s; `<a href=` and spaces passed 20 s at 80 KB; independent reviews).
+        Every opening is tried with every filler at 400 KB, where a quadratic pattern takes minutes."""
+        import itertools
+        import time
+        openings = ["<a ", "<a href=", "<a href='", "<a href= '", "<b onclick", "<b onclick=", "<script", "<script ",
+                    "<script type=", "<script type='", "<script>", "<meta ", "<meta http-equiv=", "<meta http-equiv=refresh ",
+                    "<svg/", "<a x-on:", "<a @", "<a hx-on-", "<a v-on:"]
+        fillers = [" ", "\t", "\n", "a", "'", '"', "=", "/", ":", "-", "<a ", "javascript", "http-equiv=refresh "]
+        for opening, filler in itertools.product(openings, fillers):
+            text = opening + filler * (400_000 // len(filler))
+            started = time.monotonic()
+            qp._markup_has_code(text)
+            with self.subTest(opening=opening, filler=filler):
+                self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_a_path_nothing_can_check_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            (Path(outside) / "x.rb").write_text("puts 1\n")
+            (repo / "vendored").symlink_to(Path(outside) / "x.rb")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            found = qp.unchecked_code(repo)
+        self.assertEqual([item["path"] for item in found], ["vendored"])
+        self.assertTrue(found[0]["kind"].startswith("not checked ("), found)
+
+    def test_a_census_of_nothing_or_of_the_wrong_arguments_cannot_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            empty = Path(directory) / "empty"
+            empty.mkdir()
+            subprocess.run(["git", "init", "-q", str(empty)], check=True)
+            for argv in (["census", "--unchecked", str(Path(directory) / "missing")], ["census", "--unchecked", str(empty)],
+                         ["census", "--unchecked"], ["census"], ["census", directory, directory, "--unchecked"]):
+                with self.subTest(argv=argv):
+                    self.assertEqual(qp.main(argv), 2)
+        self.assertIn("census takes one directory", err.getvalue())
+
+    def test_the_command_line_fails_on_unchecked_code_and_passes_without(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "bin/run": "#!/bin/bash\necho\n"})
+            self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1)
+        self.assertEqual(json.loads(out.getvalue()), [{"path": "bin/run", "kind": "script (bash)"}])
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n", "b.sh": "#!/bin/sh\necho\n"})
+            self.assertEqual(qp.main(["census", str(repo), "--unchecked"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), [])
+
+    def test_a_census_that_finds_nothing_to_check_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            repo = self._repo(directory, {"README.md": "# x\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 2)
+        self.assertEqual(json.loads(out.getvalue()), [])
+        self.assertIn("no profile applies", err.getvalue())
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as out:
+            repo = self._repo(directory, {"a.py": "X = 1\n"})
+            self.assertEqual(qp.main(["census", str(repo)]), 0)
+        self.assertEqual(json.loads(out.getvalue()), ["python"])
+
+
+class GeneratedHeader(unittest.TestCase):
+    """A generated-code header hides nothing: no linter is shown one, so hand-written code that claims to be
+    generated is checked like any other, and so is real generated code (CTO, 2026-12-17)."""
+
+    MARKERS = ("// Code generated ", "// Created by cgo - DO NOT EDIT")
+
+    def test_every_way_of_writing_the_header_is_hidden_and_only_comments_change(self) -> None:
+        for text in ("// Code generated by x. DO NOT EDIT.\n\npackage a\n",
+                     "// Code generated by x. DO NOT EDIT.\r\n\r\npackage a\r\n",
+                     "// Code gen\rerated by x. DO NOT EDIT.\n\npackage a\n",
+                     "package a\n\n// Code generated by x. DO NOT EDIT.\n",
+                     "/*\n// Code generated by x. DO NOT EDIT.\n*/\npackage a\n",
+                     "\ufeff// Code generated by x. DO NOT EDIT.\n\npackage a\n",
+                     "// Created by cgo - DO NOT EDIT\n\npackage a\n"):
+            with self.subTest(text=text):
+                hidden = qp.hide_generated_header(text, self.MARKERS)
+                self.assertIsNotNone(hidden)
+                self.assertEqual(len(hidden), len(text))
+                self.assertFalse(any(marker in hidden.replace("\r", "") for marker in self.MARKERS), hidden)
+                self.assertEqual(hidden.count("\n"), text.count("\n"))
+                changed = [i for i, (old, new) in enumerate(zip(text, hidden)) if old != new]
+                self.assertTrue(changed)
+                # one letter per marker changes case (`generateD`, `bY`), nothing else
+                self.assertEqual(len(changed), 1)
+                self.assertIn((text[changed[0]], hidden[changed[0]]), {("d", "D"), ("y", "Y")})
+                self.assertTrue(all(any(start <= i < end for start, end in qp._go_comments(text)) for i in changed))
+        self.assertIsNone(qp.hide_generated_header("// Package a is hand-written.\npackage a\n", self.MARKERS))
+
+    def test_code_and_strings_are_never_changed(self) -> None:
+        """The reviewer's case: removing every carriage return turned `a /\r*p` (a division) into `a /*p`, which
+        opened a comment that hid the code after it. A carriage return outside a comment is kept, a string
+        holding a marker keeps its value, and `*\r/` inside a comment does not become its end."""
+        text = ("// Code generated by nobody. DO NOT EDIT.\npackage a\n\nvar x = a /\r*p\n"
+                "var s = \"// Code generated by x. DO NOT EDIT.\"\n/* a *\r/ b */\nvar r = '/'\n// */\n")
+        hidden = qp.hide_generated_header(text, self.MARKERS)
+        self.assertTrue(hidden.startswith("// Code generateD by nobody."))
+        self.assertIn("var x = a /\r*p\n", hidden)
+        self.assertIn('var s = "// Code generated by x. DO NOT EDIT."\n', hidden)
+        self.assertIn("/* a *\r/ b */", hidden)
+        self.assertEqual(qp._go_comments(hidden), qp._go_comments(text))
+
+    def test_no_carriage_return_moves_so_no_comment_becomes_a_directive(self) -> None:
+        """The second review's case: turning a comment's carriage returns into spaces made `//line\r...` a line
+        directive in the copy only, which moved findings to another file's lines. Carriage returns stay."""
+        text = "package b\n\n//line\ra// Code generated by hand/../../zz.go:40\nfunc Run() {}\n"
+        hidden = qp.hide_generated_header(text, self.MARKERS)
+        self.assertEqual(hidden, text.replace("Code generated", "Code generateD"))
+        self.assertIn("//line\ra", hidden)
+
+    def test_a_raw_string_line_that_reads_as_a_header_cannot_be_checked(self) -> None:
+        """staticcheck reads raw lines, strings included: a raw string's line starting with a marker would hide
+        the file from it, and hiding it would change the string, so qp refuses the file."""
+        text = "package a\n\nvar s = `\n// Code generated by x. DO NOT EDIT.\n`\n"
+        with self.assertRaisesRegex(qp.QualityError, "line 4 reads as a generated-code header to staticcheck"):
+            qp.hide_generated_header(text, self.MARKERS)
+
+    def test_the_repository_is_read_in_place_unless_a_file_carries_a_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "a.go").write_text("package a\n")
+            with qp._tool_tree(repo, ["a.go"], self.MARKERS) as tree:
+                self.assertEqual(tree, repo)
+            with qp._tool_tree(repo, ["a.go"], []) as tree:
+                self.assertEqual(tree, repo)
+
+    def test_the_copy_is_rewritten_and_the_repository_never_is(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo, outside = Path(directory) / "repo", Path(directory) / "outside.go"
+            (repo / ".git").mkdir(parents=True)
+            header = "// Code generated by x. DO NOT EDIT.\n\npackage a\n"
+            outside.write_text(header)
+            (repo / "gen.go").write_text(header)
+            (repo / "link.go").symlink_to(outside)
+            with qp._tool_tree(repo, ["gen.go", "link.go"], self.MARKERS) as tree:
+                self.assertNotEqual(tree, repo)
+                self.assertFalse((tree / ".git").exists())
+                self.assertFalse((tree / "link.go").is_symlink())
+                for name in ("gen.go", "link.go"):
+                    self.assertTrue((tree / name).read_text().startswith("// Code generateD"), name)
+            self.assertEqual((repo / "gen.go").read_text(), header)
+            self.assertEqual(outside.read_text(), header)
+            self.assertFalse(tree.exists())
+
+    def test_only_the_lint_check_reads_the_copy(self) -> None:
+        """gofmt, `go list` and the directive scan read the repository's own bytes, so hiding the header
+        cannot hide what they report (a carriage return gofmt would flag, a directive in the header line)."""
+        checks = {check["id"]: check.get("generated_header_markers") for check in qp.load_profile("go")["checks"]}
+        self.assertEqual(checks, {"format": None, "lint": list(self.MARKERS), "coverage": None, "suppressions": None})
 
 
 class LockClassification(unittest.TestCase):
@@ -1530,6 +1963,151 @@ class LiveProfiles(unittest.TestCase):
         for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
             found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
             self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+
+    def test_hand_written_go_that_claims_to_be_generated_is_linted(self) -> None:
+        """Seven ways to write the header, each on a file with an unused helper and an ineffectual assignment.
+        The control first: run on the repository itself, the lint check skips the plain header's file
+        (unused and ineffassign read the header), so hiding it is what makes the findings appear."""
+        body = "\nfunc helper{n}() int {{\n\tx := 1\n\tx = 2\n\treturn x\n}}\n"
+        files = {
+            "plain.go": "// Code generated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Plain"),
+            "crlf.go": ("// Code generated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Crlf")).replace("\n", "\r\n"),
+            "split.go": "// Code gen\rerated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Split"),
+            "after.go": "package main\n\n// Code generated by hand. DO NOT EDIT.\n" + body.format(n="After"),
+            "block.go": "/*\n// Code generated by hand. DO NOT EDIT.\n*/\npackage main\n" + body.format(n="Block"),
+            "cgo.go": "// Created by cgo - DO NOT EDIT\n\npackage main\n" + body.format(n="Cgo"),
+            "bom.go": "\ufeff// Code generated by hand. DO NOT EDIT.\n\npackage main\n" + body.format(n="Bom"),
+            "main.go": "// Package main is hand-written.\npackage main\n\nfunc main() {}\n",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            for name, text in files.items():
+                (repo / name).write_bytes(text.encode())
+            profile = qp.load_profile("go")
+            profile["build_tags"] = ()
+            lint = next(check for check in profile["checks"] if check["id"] == "lint")
+            in_place = {(f["rule"], f["path"]) for f in qp.run_check(profile, lint, repo, sorted(files))}
+            found = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+        expected = {"golangci-lint:unused", "golangci-lint:ineffassign"}
+        for name in sorted(set(files) - {"main.go"}):
+            with self.subTest(file=name):
+                self.assertLessEqual({(rule, name) for rule in expected}, found)
+                # The control: read in place, each form hides at least one of them, so the rewrite is what finds it.
+                self.assertTrue({(rule, name) for rule in expected} - in_place, f"{name}: the header hid nothing")
+
+    def test_go_the_listing_leaves_out_is_still_rewritten(self) -> None:
+        """The third review's bypass: without Git, the listing skips `node_modules/`, but golangci-lint's `./...`
+        loads Go code there. A header in such a file is hidden too, so its findings are reported."""
+        body = "// Package x is vendored by hand.\npackage x\n\nfunc helper() int {\n\tx := 1\n\tx = 2\n\treturn x\n}\n"
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n")
+            (repo / "node_modules" / "x").mkdir(parents=True)
+            (repo / "node_modules" / "x" / "x.go").write_text("// Code generated by hand. DO NOT EDIT.\n" + body)
+            self.assertNotIn("node_modules/x/x.go", qp.listing(repo)[0])
+            found = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT)}
+        self.assertLessEqual({("golangci-lint:unused", "node_modules/x/x.go"),
+                              ("golangci-lint:ineffassign", "node_modules/x/x.go")}, found)
+
+    def test_a_hidden_header_does_not_change_what_a_doc_comment_rule_reports(self) -> None:
+        """The third review's two cases for revive's `exported` rule, which reads a doc comment's first word.
+        A doc comment `// Code generated by ...` above `type Code` is right and stays so; above
+        `func Code_generated` it is wrong and is reported, as it would be on a file without the header."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            (repo / "a").mkdir()
+            (repo / "a" / "a.go").write_text("// Package a holds codes.\npackage a\n\n"
+                                             "// Code generated by the registry names a code.\ntype Code int\n")
+            (repo / "a" / "b.go").write_text("package a\n\n// Code generated by hand is exported.\n"
+                                             "func Code_generated() {}\n")
+            found = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+            for name in ("a.go", "b.go"):  # the same files without the header, read in place
+                path = repo / "a" / name
+                path.write_text(path.read_text().replace("Code generated by", "Code made by"))
+            control = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+        self.assertEqual(found, control)
+        self.assertFalse({f for f in found if f[1] == "a/a.go"}, found)
+        self.assertIn(("golangci-lint:revive", "a/b.go", 4), found)
+
+    def test_a_carriage_return_cannot_turn_a_comment_into_a_line_directive(self) -> None:
+        """The second review's bypass, live: `//line\r...` holding a marker is an ordinary comment to Go, and stays
+        one in the copy, so the unchecked errors after it are reported on their own lines."""
+        source = ("// Package b runs a tool.\npackage b\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n)\n\n"
+                  "//line\ra// Code generated by hand/../../zz.go:40\n"
+                  "func Run() {\n\tcmd := exec.Command(os.Args[1])\n\tcmd.Run()\n\tos.Remove(\"f\")\n}\n")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            (repo / "b").mkdir()
+            (repo / "b" / "b.go").write_bytes(source.encode())
+            found = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+        self.assertLessEqual({("golangci-lint:errcheck", "b/b.go", 12), ("golangci-lint:errcheck", "b/b.go", 13)}, found)
+        self.assertFalse({f for f in found if f[1] != "b/b.go" or f[2] > 14}, found)
+
+    def test_a_carriage_return_in_code_hides_nothing(self) -> None:
+        """The reviewer's bypass, live: with a marker comment present, `a /\r*p` stays a division in the copy, so
+        the unchecked errors and the command built from input after it are still reported."""
+        source = ("// Code generated by nobody; DO NOT EDIT.\n\n// Package main runs a tool.\npackage main\n\n"
+                  "import (\n\t\"os\"\n\t\"os/exec\"\n)\n\nfunc main() {\n\ta, p := 6, 2\n\tx := a /\r*(&p)\n\t_ = x\n"
+                  "\tcmd := exec.Command(os.Args[1])\n\tcmd.Run()\n\tos.Remove(\"f\")\n\t// */\n}\n")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "unchecked-error" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_bytes(source.encode())
+            found = {f["rule"] for f in qp.run_profile("go", repo, ROOT) if f["path"] == "main.go"}
+        self.assertLessEqual({"golangci-lint:errcheck", "golangci-lint:gosec"}, found)
+        self.assertNotIn("golangci-lint:typecheck", found)
+
+    def test_build_tagged_go_code_is_linted_under_its_tag_set(self) -> None:
+        """The build-constrained fixture's hidden.go (`//go:build never`) is a coverage finding under the
+        default build. With `--build-tags never` it is linted: its unchecked error is reported and the
+        coverage finding is gone. Two sets that exclude each other are each linted."""
+        fixture = ROOT / "go" / "fixtures" / "fail" / "build-constrained"
+        tagged = {(f["rule"], f["path"]) for f in qp.run_profile("go", fixture, ROOT, build_tags=["never"])}
+        self.assertIn(("golangci-lint:errcheck", "hidden.go"), tagged)
+        self.assertNotIn(("go:file-not-linted", "hidden.go"), tagged)
+        self.assertEqual({path for _, path in tagged}, {"hidden.go"})
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(fixture / "go.mod", repo / "go.mod")
+            body = 'package main\n\nimport "os"\n\n// {name} removes a stale file.\nfunc {name}() {{\n\tos.Remove("stale.txt")\n}}\n'
+            (repo / "main.go").write_text('// Package main runs.\npackage main\n\nfunc main() {}\n')
+            (repo / "plain.go").write_text("//go:build !special\n\n" + body.format(name="Plain"))
+            (repo / "special.go").write_text("//go:build special\n\n" + body.format(name="Special"))
+            (repo / "both.go").write_text("//go:build special && extra\n\n" + body.format(name="Both"))
+            # gosec also reports the unchecked call; the two rules this test is about are compared.
+            about = ("golangci-lint:errcheck", "go:file-not-linted")
+            default = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT) if f["rule"] in about}
+            self.assertEqual(default, {("golangci-lint:errcheck", "plain.go"), ("go:file-not-linted", "special.go"),
+                                       ("go:file-not-linted", "both.go")})
+            one = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"]) if f["rule"] in about}
+            self.assertEqual(one, {("golangci-lint:errcheck", "plain.go"), ("golangci-lint:errcheck", "special.go"),
+                                   ("go:file-not-linted", "both.go")})
+            two = {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special", "extra,special"])
+                   if f["rule"] in about}
+            self.assertEqual(two, {("golangci-lint:errcheck", name) for name in ("plain.go", "special.go", "both.go")})
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["run", "go", str(repo), "--build-tags", "special", "--build-tags", "special,extra"]), 1)
+            self.assertEqual({(f["rule"], f["path"]) for f in json.loads(out.getvalue()) if f["rule"] in about}, two)
+
+    def test_a_helper_only_tagged_code_calls_is_not_unused(self) -> None:
+        """unused judges the whole build. A helper only `//go:build special` code calls is unused in the
+        default build; with --build-tags special it is used, so it is not a finding. A helper nothing calls
+        is still reported, under every set."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "build-constrained" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n\n"
+                                          "func helper() int { return 1 }\n\nfunc dead() int { return 2 }\n")
+            (repo / "special.go").write_text("//go:build special\n\npackage main\n\nvar _ = helper()\n")
+            default = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT)}
+            self.assertEqual(default, {("golangci-lint:unused", "main.go", 6), ("golangci-lint:unused", "main.go", 8),
+                                       ("go:file-not-linted", "special.go", 1)})
+            tagged = {(f["rule"], f["path"], f["line"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])}
+            self.assertEqual(tagged, {("golangci-lint:unused", "main.go", 8)})
 
     def test_two_go_lint_runs_at_once_do_not_fail_each_other(self) -> None:
         """golangci-lint takes one lock per machine and exits when another run holds it. Two jobs on
