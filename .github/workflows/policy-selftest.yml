@@ -18,7 +18,7 @@ jobs:
   tests:
     name: policy self-test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,8 +30,16 @@ jobs:
         run: |
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy/requirements.txt
           policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
+      - name: the qualified toolchain image, from this commit
+        # The same build as policy.yml's profiles job, so test_profiles_real.py runs the real qp.
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          docker build -q -f quality-profiles/toolchain/Dockerfile -t policy-qp-toolchain quality-profiles
       - name: unit tests
         env:
+          POLICY_QP_IMAGE: policy-qp-toolchain
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-anonymous
           POLICY_GITLEAKS: ${{ runner.temp }}/policy-bin/gitleaks
           POLICY_ZIZMOR: ${{ runner.temp }}/policy-bin/zizmor
           POLICY_OSV_SCANNER: ${{ runner.temp }}/policy-bin/osv-scanner

@@ -9,7 +9,8 @@ name: policy
 # No job holds a secret or write permission. `security` and `gate` never execute the repository's
 # code and run on fresh GitHub-hosted machines, so code from another job cannot reach them. `quality`
 # runs the repository's code, so it trusts nothing that code could change: its contract and commands
-# come from the protected base branch. `gate` fails unless both ran and succeeded.
+# come from the protected base branch. `profiles` runs the stack quality profiles the same way, in the
+# toolchain image with no network. `gate` fails unless all three ran and succeeded.
 # No concurrency group: another workflow joining it could cancel these runs.
 
 on:
@@ -116,10 +117,58 @@ jobs:
           BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
         run: python3 -I policy-source/policy/policy.py quality source --base "$BASE"
 
+  profiles:
+    name: policy profiles
+    # policy-v3: the stack quality profiles (quality-profiles/), clean-only or no-regressions per the base's
+    # contract. It runs the repository's own dependencies, so it runs on a fresh hosted machine (forge-ci-k8s
+    # is not yet accepted for untrusted code), with no credential, inside the toolchain image the profiles
+    # are qualified in, built here from this policy revision. Every check runs with no network.
+    if: github.repository != 'glencoe-tech/.github'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: the policy is the pinned one
+        env:
+          POLICY: ${{ job.workflow_repository }}@${{ job.workflow_sha }}
+        run: |
+          [[ "$POLICY" =~ ^glencoe-tech/\.github@[0-9a-f]{40}$ ]] || { echo "::error::unexpected policy source $POLICY"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: |
+          python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
+      - name: the qualified toolchain image, from this policy revision
+        # The base image is pinned by digest and every tool by SHA-256, so the build needs no login: an
+        # empty Docker configuration keeps the hosted image's own registry entries out of it.
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          docker build -q -f policy-source/quality-profiles/toolchain/Dockerfile -t policy-qp-toolchain policy-source/quality-profiles
+      - name: the quality profiles
+        env:
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          python3 -I policy-source/policy/policy.py profiles source --base "$BASE" --policy-root policy-source --image policy-qp-toolchain --scratch "$RUNNER_TEMP"
+
   gate:
     name: policy gate
     if: ${{ always() && github.repository != 'glencoe-tech/.github' }}
-    needs: [security, quality]
+    needs: [security, quality, profiles]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -127,6 +176,7 @@ jobs:
         env:
           SECURITY: ${{ needs.security.result }}
           QUALITY: ${{ needs.quality.result }}
+          PROFILES: ${{ needs.profiles.result }}
         run: |
-          echo "security=$SECURITY quality=$QUALITY"
-          [[ "$SECURITY" == success && "$QUALITY" == success ]] || { echo "::error::a policy job did not succeed"; exit 1; }
+          echo "security=$SECURITY quality=$QUALITY profiles=$PROFILES"
+          [[ "$SECURITY" == success && "$QUALITY" == success && "$PROFILES" == success ]] || { echo "::error::a policy job did not succeed"; exit 1; }
