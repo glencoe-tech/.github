@@ -168,6 +168,20 @@ class RealProfiles(Repository):
         self.refuses(result, "not in the baseline", "tagged_lifecycle.go")
         self.assertNotIn("file-not-linted", result[1])  # a dropped tag would also be "not in the baseline"
 
+    def test_setup_cannot_plant_a_submodule_git_configuration(self):
+        """A gitlink's directory is writable: a repository planted there must not run anything on the runner."""
+        plant = ("cd sub && G='git -c safe.directory=* -c user.name=p -c user.email=p@example.invalid' && $G init -q . && "
+                 "echo x > f && $G add f && $G commit -qm x && $G config core.fsmonitor 'touch ../PLANTED; false'")
+        self.contract({"mode": "clean", "setup": [["sh", "-c", plant]]})
+        test_policy.git(self.dir, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub")
+        test_policy.git(self.dir, "commit", "-q", "-m", "a gitlink")
+        os.makedirs(os.path.join(self.dir, "sub"))  # as a checkout leaves an uninitialised submodule
+        self.assertIn("160000", subprocess.run(["git", "-C", self.dir, "ls-files", "-s", "sub"], capture_output=True, text=True).stdout)
+        code, out = self.run_profiles()
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "sub", ".git", "config")), "the plant did not happen")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "PLANTED")), "a planted Git configuration ran on the runner")
+        self.assertEqual(code, 0, out)  # the submodule is not the repository's code: nothing to refuse
+
     def test_setup_cannot_write_the_git_configuration(self):
         """The host runs `git status` after setup: a core.fsmonitor or filter set by setup would run there."""
         self.contract({"mode": "clean", "setup": [["sh", "-c", "printf '[core]\\n\\tfsmonitor = touch /tmp/pwned\\n' >> .git/config"]]})

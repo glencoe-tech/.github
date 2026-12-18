@@ -1021,7 +1021,9 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
             argv = [a.replace("{python_env}", VENV) for a in command]
             if tools.run(argv, network=True, capture=False).returncode:
                 return out + [f"profiles setup failed: {' '.join(command)}"]
-        if git(source, "status", "--porcelain", "--untracked-files=no"):
+        # Setup could plant a repository (with a core.fsmonitor command) in a gitlink's writable directory:
+        # submodules are not looked into, and no fsmonitor runs.
+        if git(source, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
             return out + ["profiles setup changed tracked files; it may only install dependencies"]
         target = ["--target-python", f"{VENV}/bin/python"] if python else []
 
