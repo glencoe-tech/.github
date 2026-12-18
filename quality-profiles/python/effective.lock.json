@@ -98,6 +98,8 @@
         "--no-incremental",
         "--cache-dir=/dev/null",
         "--explicit-package-bases",
+        "--python-executable",
+        "{target_python}",
         "{files}"
       ],
       "parser": "regex-lines",
@@ -110,10 +112,13 @@
   },
   "configuration": {
     "mypy.ini": "985a11b02ab73407712cbe136275dbc22ed01b47ab12fa73cf23d726ef6735ef",
-    "profile.json": "e8b486866a6c4eb72fdbede729964eb4aecb1f6da67db7d09517f3b86b1d4240",
+    "profile.json": "3e30a72e90705f62802f3b1c4f3e6fe59da697f0e50832568cdfb85a8ff69201",
     "ruff.toml": "800060cea0949ede18bfce4b2a9faec9545278b9bf340964d7f7981c1757712d"
   },
-  "digest": "14e02e52673aec2d376eb16d6516c7b010c10af0d1cb108dafde9c3078655b83",
+  "coverage_gaps": [
+    "mypy:import-not-found"
+  ],
+  "digest": "db7f8ee7fdc01cb50da6f94137c5302f10ef3a5cf2af75ae8c9e345d1f96c0ac",
   "effective_sources": [
     {
       "argv": [
@@ -1774,5 +1779,5 @@
     "mypy": "2.2.0",
     "ruff": "0.15.20"
   },
-  "version": "2.0.0"
+  "version": "3.0.0"
 }

@@ -32,6 +32,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -150,9 +151,75 @@ def _expand(argv: Sequence[str], profile: Mapping[str, Any], files: Sequence[str
     for arg in argv:
         if arg == "{files}":
             out.extend(files)
-        else:
-            out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
+            continue
+        if "{target_python}" in arg:
+            if not profile.get("target_python"):
+                raise QualityError(f"{profile['name']}: the repository's own Python environment is needed, so that its "
+                                   "imports are checked: pass --target-python <its interpreter>")
+            arg = arg.replace("{target_python}", profile["target_python"])
+        out.append(arg.replace("{profile}", profile["dir"]).replace("{root}", profile.get("root", str(ROOT))))
     return out
+
+
+# The self-test's environment: its fixtures import nothing outside the standard library.
+STDLIB_ONLY = object()
+
+
+def target_environment(path: str | os.PathLike[str]) -> list[str]:
+    """Where mypy finds the repository's installed packages, read from its virtual environment without running
+    anything in it. Running the environment's interpreter would run its dependencies' code (a `.pth` file's
+    `import` line runs at every start), which could change what is being checked. So the interpreter must
+    belong to a virtual environment (a `pyvenv.cfg` beside its `bin` directory), its one `site-packages`
+    directory is searched, and of each `.pth` file only the lines that name a directory are followed, as
+    Python 3.12's `site` would add them (it skips a `.pth` whose name starts with a dot or that is marked
+    hidden, and reads it as UTF-8); an `import` line is never run. A `.pth` that is not UTF-8 is not
+    followed (Python would fall back to the locale's encoding): its imports then fail as coverage gaps."""
+    given = os.path.abspath(path)
+    if not os.path.isfile(given) or not os.access(given, os.X_OK):
+        raise QualityError(f"--target-python {path}: not an executable file")
+    root = Path(given).parent.parent
+    if not (root / "pyvenv.cfg").is_file():
+        raise QualityError(f"--target-python {path}: not the interpreter of a virtual environment (no pyvenv.cfg in {root})")
+    sites = sorted(root.glob("lib/python3*/site-packages"))
+    if len(sites) != 1:
+        raise QualityError(f"--target-python {path}: expected one lib/python3.*/site-packages in {root}, found {len(sites)}")
+    site_dir = sites[0]
+    dirs = [str(site_dir)]
+    for name in sorted(n for n in os.listdir(site_dir) if n.endswith(".pth") and not n.startswith(".")):
+        pth = site_dir / name
+        try:
+            if getattr(os.lstat(pth), "st_flags", 0) & stat.UF_HIDDEN:
+                continue
+            text = pth.read_bytes().decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in text.splitlines():
+            if line.startswith("#") or not line.strip() or line.startswith(("import ", "import\t")):
+                continue
+            entry = os.path.abspath(os.path.join(site_dir, line.rstrip()))
+            if os.path.isdir(entry) and entry not in dirs:
+                dirs.append(entry)
+    return dirs
+
+
+def _search_shim(directory: Path, dirs: Sequence[str]) -> str:
+    """An interpreter for mypy's `--python-executable`. mypy starts it once, as `<it> pyinfo.py getsearchdirs`,
+    and reads back `(sys_path, site_packages)`. The shim prints that answer, worked out here, and does nothing
+    else: it is the toolchain's own Python, isolated (`-I`) and without `site` (`-S`), and it neither imports
+    from nor puts on its path any directory of the repository's environment. (Running mypy's `pyinfo.py`
+    with those directories on the path would import `sysconfig` from them, which is code the environment
+    supplies.) Any other request is refused, so a change in how mypy asks fails loudly."""
+    # What mypy's pyinfo reports for the environment's own interpreter: its path (site-packages, then the
+    # `.pth` directories) and its site-packages. ASCII escapes, so no output encoding can change it.
+    answer = ascii((list(dirs), list(dirs[:1])))
+    shim = directory / "python"
+    shim.write_text(f"#!{sys.executable} -IS\n"
+                    "import sys\n"
+                    "if sys.argv[-1] != 'getsearchdirs':\n"
+                    "    sys.exit('qp: this interpreter only answers getsearchdirs for mypy')\n"
+                    f"sys.stdout.write({answer!r} + '\\n')\n", encoding="utf-8")
+    shim.chmod(0o700)
+    return str(shim)
 
 
 def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, str]:
@@ -166,9 +233,21 @@ def overlay_env(profile: Mapping[str, Any], files: Sequence[str]) -> dict[str, s
     return env
 
 
+def tool_environment(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment a tool starts with: the given one (or the process's) without any `PYTHON*` variable.
+    Those change what a Python tool imports at start (`PYTHONUSERBASE` pointed at the repository's
+    environment made the toolchain's mypy run that environment's `.pth` code, in an independent review),
+    and nothing a tool needs comes from them. User site-packages are off and no bytecode is written."""
+    clean = {key: value for key, value in (os.environ if env is None else env).items() if not key.startswith("PYTHON")}
+    clean.update(PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
+    return clean
+
+
 def _run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[str]:
     """Run a tool. A tool that cannot be started (missing, or an argument or environment too large for the
-    system) is an error exit (2), never a traceback that reads as findings (1)."""
+    system) is an error exit (2), never a traceback that reads as findings (1). Every tool starts with
+    `tool_environment`."""
+    options["env"] = tool_environment(options.get("env"))
     try:
         return subprocess.run(list(argv), capture_output=True, text=True, check=False, **options)
     except OSError as error:
@@ -599,8 +678,18 @@ PARSERS = {
 }
 
 
-def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None) -> list[dict[str, Any]]:
+def run_profile(name: str, directory: Path, root: Path = ROOT, files: Sequence[str] | None = None,
+                target_python: str | object | None = None) -> list[dict[str, Any]]:
     profile = load_profile(name, root)
+    if target_python is None or not any("{target_python}" in arg for check in profile["checks"] for arg in check.get("argv", [])):
+        # Without an environment, `_expand` refuses any check that needs one, once there are files to check.
+        return _run_profile({**profile, "target_python": None}, name, directory, files)
+    dirs = [] if target_python is STDLIB_ONLY else target_environment(str(target_python))
+    with tempfile.TemporaryDirectory(prefix="qp-python-") as shim_dir:
+        return _run_profile({**profile, "target_python": _search_shim(Path(shim_dir), dirs)}, name, directory, files)
+
+
+def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: Sequence[str] | None) -> list[dict[str, Any]]:
     # When this function lists the tree itself, the paths Git lists but that cannot be checked are
     # part of the result: a run that left them out would report a clean tree it never read.
     everything, unchecked = (list(files), []) if files is not None else listing(directory)
@@ -929,7 +1018,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
     if not passing:
         failures.append("no pass fixture: a profile must show it accepts correct code")
     for fixture in passing:
-        found = run_profile(name, fixture, root)
+        found = run_profile(name, fixture, root, target_python=STDLIB_ONLY)
         if found:
             failures.append(f"pass/{fixture.name}: expected no finding, got {sorted({f['rule'] for f in found})}")
     covered: set[str] = set()
@@ -939,7 +1028,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         if not fixture.is_dir():
             failures.append(f"material rule {item['rule']}: fixture fail/{item['fixture']} is missing")
             continue
-        found = run_profile(name, fixture, root)
+        found = run_profile(name, fixture, root, target_python=STDLIB_ONLY)
         produced.extend(found)
         rules = {f["rule"] for f in found}
         if item["rule"] not in rules:
@@ -947,7 +1036,7 @@ def selftest(name: str, root: Path = ROOT) -> list[str]:
         covered.add(item["fixture"])
     extra = sorted(p.name for p in (fixtures / "fail").iterdir() if p.is_dir() and p.name not in covered) if (fixtures / "fail").is_dir() else []
     for fixture in extra:
-        found = run_profile(name, fixtures / "fail" / fixture, root)
+        found = run_profile(name, fixtures / "fail" / fixture, root, target_python=STDLIB_ONLY)
         produced.extend(found)
         if not found:
             failures.append(f"fail/{fixture}: expected a finding, got none")
@@ -1157,13 +1246,15 @@ def coverage_gap_entries(root: Path = ROOT) -> list[tuple[str, re.Pattern[str] |
 def refuse_not_analysed(findings: Iterable[Mapping[str, Any]], where: str, root: Path = ROOT) -> None:
     """A file a tool could not analyse, or that nothing checked, is a gap, never debt to carry: no inventory
     may hold one."""
-    matchers = [*not_analysed_entries(root), *coverage_gap_entries(root)]
-    gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in findings if is_not_analysed(item, matchers)})
+    analysed, covered = not_analysed_entries(root), coverage_gap_entries(root)
+    refused = [item for item in findings if is_not_analysed(item, analysed) or is_not_analysed(item, covered)]
+    gaps = sorted({f"{item.get('rule', '?')} {item.get('path', '?')}" for item in refused})
+    route = (" (a coverage gap a tool's limit causes may instead be named by a dated, approved exception, given with "
+             "--exceptions)" if any(not is_not_analysed(item, analysed) for item in refused) else "")
     if gaps:
         shown = "; ".join(gaps[:10]) + (f"; and {len(gaps) - 10} more" if len(gaps) > 10 else "")
         raise QualityError(f"{where}: {len(gaps)} file(s) were not analysed or not checked and cannot be inventoried as debt; "
-                           f"fix them first (a coverage gap a tool's limit causes may instead be named by a dated, "
-                           f"approved exception, given with --exceptions): {shown}")
+                           f"fix them first{route}: {shown}")
 
 
 def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], exceptions: Mapping[str, Any] | None = None,
@@ -1245,13 +1336,13 @@ def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -
     return {**inventory, "findings": [entry for entry in inventory.get("findings", []) if entry["fingerprint"] in present]}
 
 
-def collect(directory: Path, root: Path = ROOT) -> list[dict[str, Any]]:
+def collect(directory: Path, root: Path = ROOT, target_python: str | None = None) -> list[dict[str, Any]]:
     files, findings = listing(directory)
     names = census(files, root)
     if not names:
         raise QualityError(f"{directory}: no profile applies; nothing was checked")
     for name in names:
-        findings.extend(run_profile(name, directory, root, files))
+        findings.extend(run_profile(name, directory, root, files, target_python))
     return fingerprints(findings, directory)
 
 
@@ -1264,6 +1355,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--exceptions", type=Path)
+    # The repository's own Python environment (outside the checkout), for the python profile's mypy.
+    parser.add_argument("--target-python")
     options = parser.parse_args(argv)
     try:
         return _dispatch(options)
@@ -1274,6 +1367,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _dispatch(options: argparse.Namespace) -> int:
     args = options.args
+    if options.target_python:
+        target_environment(options.target_python)  # refused before anything runs, whatever the tree holds
     if options.command == "qualify":
         record = qualify()
         text = json.dumps(record, indent=2)
@@ -1285,7 +1380,7 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(census(tree(Path(args[0])))))
         return 0
     if options.command == "run":
-        found = run_profile(args[0], Path(args[1]).resolve())
+        found = run_profile(args[0], Path(args[1]).resolve(), target_python=options.target_python)
         print(json.dumps(found, indent=2))
         return int(bool(found))
     if options.command == "lock":
@@ -1314,7 +1409,7 @@ def _dispatch(options: argparse.Namespace) -> int:
         print(json.dumps(verdict, indent=2))
         return int(not verdict["allowed"])
     directory = Path(args[0]).resolve()
-    current = collect(directory)
+    current = collect(directory, target_python=options.target_python)
     if options.command == "inventory":
         # A coverage gap a live, approved exception names stays out of the inventory (the exception, not the
         # inventory, lets it through). Every other gap is refused: it is never historical debt.
