@@ -31,7 +31,7 @@ from fnmatch import fnmatch, fnmatchcase
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
@@ -810,9 +810,18 @@ def _regex_lines(done, check):
 _LINE_BREAK = re.compile("\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
+def _names_file(path: str, pattern: str) -> bool:
+    """`name/*` is a directory of that name anywhere above the file; any other pattern is the file's own name,
+    so `*.test.*` never matches a directory (`src/api.test.v2/client.ts` is not a test file)."""
+    parts = PurePosixPath(path).parts
+    if pattern.endswith("/*"):
+        return pattern[:-2] in parts[:-1]
+    return fnmatch(parts[-1], pattern)
+
+
 def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
     """Directives that silence a tool are findings themselves: nothing is suppressed to get green."""
-    rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in check["rules"] if rule.get("pattern")]
+    patterned = [rule for rule in check["rules"] if rule.get("pattern")]
     out = []
     for path in files:
         try:
@@ -820,6 +829,10 @@ def _scan(check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> li
             text = (directory / path).read_bytes().decode("utf-8", errors="replace")
         except OSError as error:
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
+        # A rule can leave out files where its directive is necessary rather than a suppression
+        # (`except_files`: `@ts-expect-error` in a test asserts a type error).
+        rules = [(rule["rule"], re.compile(rule["pattern"]), rule["message"]) for rule in patterned
+                 if not any(_names_file(path, pattern) for pattern in rule.get("except_files", []))]
         for item in check["rules"]:
             # A file the profile's tools cannot check at all is reported once, whatever it contains.
             if item.get("every_file") and any(fnmatch(path, pattern) for pattern in item["every_file"]):

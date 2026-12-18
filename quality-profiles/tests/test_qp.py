@@ -379,8 +379,8 @@ class TypeSuppressions(unittest.TestCase):
             lines = ["// @TS-NOCHECK", "//@Ts-Nocheck", "// @ts-nocheck", "// @TS-IGNORE", "/* @Ts-Expect-Error */"]
             (Path(directory) / "a.tsx").write_text("\n".join(lines) + "\n")
             found = qp._scan(check, Path(directory), ["a.tsx"])
-        self.assertEqual([(f["rule"], f["line"]) for f in found if f["rule"] == "gecq:suppression-ts-ignore"],
-                         [("gecq:suppression-ts-ignore", n) for n in range(1, 6)])
+        self.assertEqual([(f["rule"], f["line"]) for f in found if f["rule"].startswith("gecq:suppression-ts-")],
+                         [*(("gecq:suppression-ts-ignore", n) for n in range(1, 5)), ("gecq:suppression-ts-expect-error", 5)])
 
 
 class Nesting(unittest.TestCase):
@@ -1041,6 +1041,69 @@ class Census(unittest.TestCase):
             repo = self._repo(directory, {"a.py": "X = 1\n"})
             self.assertEqual(qp.main(["census", str(repo)]), 0)
         self.assertEqual(json.loads(out.getvalue()), ["python"])
+
+
+class SuppressionCalibration(unittest.TestCase):
+    """Directives a tool needs are not suppressions (CTO, 2026-12-17: "distinguish actual suppression from
+    necessary compiler, test and build directives"). Each case was measured on the estate's repositories;
+    each exemption has a case that must still be reported beside it."""
+
+    @staticmethod
+    def _rules(profile: str, files: Mapping[str, str]) -> set[tuple[str, str]]:
+        check = next(c for c in qp.load_profile(profile, ROOT)["checks"] if c["id"] == "suppressions")
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in files.items():
+                (Path(directory) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(directory) / name).write_text(text)
+            return {(f["rule"], f["path"]) for f in qp._scan(check, Path(directory), list(files))}
+
+    def test_a_focused_or_skipped_test_is_a_test_call_not_any_function_of_that_name(self) -> None:
+        """Reported: a test call, whatever its title is (a literal, a call, an index) when a test body follows it,
+        and any call left open at the end of a line (its arguments are on the next lines). Not reported: a
+        function that happens to be named `fit`, and Playwright's conditional `test.skip(condition, reason)`."""
+        reported = ['fit("adds", () => {})', "fdescribe('suite', function () {})", "fit(`t`, async () => {})",
+                    "fit(title, () => {})", "fit(makeName(), () => {})", "fit(", "it.only(name, async () => {})",
+                    'test.only("x", () => {})', "test.only (\"x\", fn)", "it.only.each(rows)('a', () => {})",
+                    "it.concurrent.only('a', async () => {})", 'it.skip("adds", () => {})', "test.skip()",
+                    "test.skip(true, 'not yet')", "describe.skip(`s`, () => {})", "it.skip(title, function () {})",
+                    "it.skip(name(), () => {})", "test.skip(titles[0], fn)", "it.skip(String(x), () => {})",
+                    "test.skip(title, myTestFn)", 'test.skip(/* flaky */ "x", fn)', "test.skip(", "it.skip(title,",
+                    "fit(title,",
+                    "test.describe.skip('s', () => {})", "it.concurrent.skip('a', async () => {})",
+                    "it.skip.each(rows)('a', () => {})", "test.fixme('broken', async () => {})", "test.fixme()",
+                    "xit('a', () => {})", "it.todo('a')"]
+        allowed = ["const size = fit({ width, height });", "fit(urgentCard)", "// where fit() cut a list", "function fit(given: Card, box: Box) {",
+                   "export const fit = (a, b) => a;", "test.skip(browserName === 'webkit', 'no webkit support');",
+                   "test.skip(isMobile, 'desktop only');", "test.skip(!process.env.CI, 'CI only');",
+                   "test.fixme(isMobile, 'layout breaks on mobile');", "it.skipIf(flaky)('a', () => {});",
+                   "test.skip(({ browserName }) => browserName === 'webkit');", "fit(bounds, padding)",
+                   "fit(a, b.c)", "model.fit(xs, ys)", "this.fit(a, b)", "map.fit(bounds, (z) => z)"]
+        for line in reported:
+            with self.subTest(line=line):
+                self.assertTrue(self._rules("typescript", {"a.test.ts": line + "\n"}), "must be reported")
+        for line in allowed:
+            with self.subTest(line=line):
+                self.assertEqual(self._rules("typescript", {"a.test.ts": line + "\n"}), set(), "not a focused or skipped test")
+
+    def test_ts_expect_error_asserts_a_type_error_in_a_test_file_and_hides_one_elsewhere(self) -> None:
+        line = "// @ts-expect-error the call is invalid on purpose\n"
+        for name in ("src/a.test.ts", "src/a.spec.tsx", "src/types.test-d.ts", "__tests__/a.ts", "src/__tests__/deep/b.ts"):
+            with self.subTest(name=name):
+                self.assertEqual(self._rules("typescript", {name: line}), set())
+        for name in ("src/a.ts", "worker.ts", "src/testing.ts", "src/api.test.v2/client.ts", "src/a.spec.d/x.ts",
+                     "src/my__tests__/x.ts"):
+            with self.subTest(name=name):
+                self.assertEqual(self._rules("typescript", {name: line}), {("gecq:suppression-ts-expect-error", name)})
+        for name in ("src/a.test.ts", "src/a.ts"):
+            with self.subTest(name=name):
+                self.assertEqual(self._rules("typescript", {name: "// @ts-ignore\n// @ts-nocheck\n"}),
+                                 {("gecq:suppression-ts-ignore", name)})
+
+    def test_go_reports_a_line_directive_even_under_a_generated_header(self) -> None:
+        """A `// Code generated … DO NOT EDIT.` header is free text anyone can write: with it, a `//line`
+        directive silently moved an errcheck finding away (independent review, 2026-12-17)."""
+        text = "// Code generated by hand. DO NOT EDIT.\n\npackage p\n\n//line elsewhere.y:1\nvar a = 1\n"
+        self.assertEqual(self._rules("go", {"p.go": text}), {("gecq:suppression-line-directive", "p.go")})
 
 
 class GeneratedHeader(unittest.TestCase):

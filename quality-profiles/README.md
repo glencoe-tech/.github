@@ -184,6 +184,30 @@ toolchain/               the pinned image every tool is qualified in
   `continue-on-error: true`, `|| true` and `@no_type_check` are reported whether or not the tool
   honoured them. So are unconditional skips (`@skip(`, `pytestmark = pytest.mark.skip`, `xit(`,
   `it.todo(`) and focused tests.
+- **A directive a tool needs is not a suppression** (CTO, 2026-12-17). A scan rule can leave out files where
+  its directive is necessary (`except_files`: a file-name pattern, or `dir/*` for a directory of that name
+  anywhere above the file), and each case has a test beside one that is still reported. Measured on the 40
+  estate repositories:
+  - `@ts-expect-error` in a test file (`*.test.*`, `*.spec.*`, `*.test-d.*`, under `__tests__/`) asserts
+    that a call is a type error, and TypeScript fails it if the error goes away. Everywhere else it is
+    `suppression-ts-expect-error`. `@ts-ignore` and `@ts-nocheck` stay findings in every file. Limit: a
+    shipped file named like a test (`charge.test.ts`) is exempt; the scan cannot see what imports it.
+  - A focused or skipped test is a test call: a literal title, a call left open at the end of a line (or
+    after its first argument), or a title followed by a test body (`it.skip(name(), () => …)`), including
+    `.concurrent`, `.each` and Playwright's `test.fixme`. `fit({ width })`, `fit(urgentCard)`,
+    `fit(bounds, padding)` and a method named `fit` (`model.fit(xs, ys)`) are not focused tests, and
+    Playwright's conditional `test.skip(browserName === "webkit", "reason")` (18 in the estate) is not a skip.
+    Limits of a one-line text scan: a title is read through one level of parentheses, so
+    `it.skip(name(a(b)), fn)`, a generic `t<A, B>(…)`, `` prefix + `a, b` `` and `[a, b].join()` titles, and a
+    body that is itself a call (`makeTest()`) are not seen; neither are `describe.todo`, `test.skip.failing`
+    or `context.only`. A condition that is always true (`test.skip(1 === 1, "…")`) reads as a condition,
+    `fit(x, y => y)` reads as a focused test, `fit(title, fn)` (a name for both title and body) does not, a
+    call left open after its first argument (`fit(bounds,` or `test.skip(isMobile,` continued on the next line)
+    is reported, and `test.skip()` written in prose inside a comment is reported (2 in the estate).
+  - Not changed, because they are suppressions the repository's own tools obey: `# noqa` (ruff without
+    `--ignore-noqa`), `# pragma: no cover` on `if __name__ == "__main__":` (coverage can be measured by
+    running the module), and Go's `//line` in a file with a generated header (the header is free text: with
+    it, `//line` moved an errcheck finding away).
 - **Fail closed.** A missing tool, a tool at another version (matched as a whole token, so a
   pre-release is another version, and the version command must succeed; every tool the profile
   names is verified on every run, not only the one a check starts), an unexpected exit status, an empty or misshapen report, an output
