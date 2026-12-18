@@ -1252,10 +1252,15 @@ class PsqlScripts(unittest.TestCase):
                      "COPY (SELECT 1 FROM stdin) TO STDOUT;\n",
                      # The eighth review's cases (psql 15): pstdin is the script itself under `psql < script`, and a
                      # variable sent as the COPY keyword still makes a COPY.
-                     "\\copy t from pstdin\n", "\\set c COPY\n:c d FROM STDIN;\nSELECT '\n\\.\nCREATE INDEX i ON t (c);\n-- ';\n"):
+                     "\\copy t from pstdin\n", "\\set c COPY\n:c d FROM STDIN;\nSELECT '\n\\.\nCREATE INDEX i ON t (c);\n-- ';\n",
+                     # The ninth review's: psql's own input through a device path, piped (`cat script | psql`).
+                     "\\copy d from /dev/fd/0\n", "\\copy d from '/proc/self/fd/0'\n", "\\copy d from ../x.csv\n",
+                     "\\copy d from ~/x.csv\n"):
             with self.subTest(text=text), self.assertRaisesRegex(qp.QualityError, "COPY|copy"):
                 qp.psql_as_sql(text)
-        qp.psql_as_sql("\\copy t from 'seed.csv' csv\n")
+        for text in ("\\copy t from 'seed.csv' csv\n", "\\copy t (a, b) from data/seed.csv with (format csv)\n"):
+            with self.subTest(text=text):
+                qp.psql_as_sql(text)
 
     def test_sql_the_review_found_hidden_reaches_the_reader(self) -> None:
         """An independent review's escapes: each line's CREATE INDEX was blanked, so squawk never saw it."""
@@ -1267,6 +1272,7 @@ class PsqlScripts(unittest.TestCase):
             "\\copy t from 'seed.csv'\n" + index + "\n": index,  # a file's rows are data, not the script's lines
             "SELECT 1 AS x$$$;\nCOPY d FROM 'f';\n" + index + "\n-- $$\n": index,  # `$` continues an identifier
             "SELECT $a·$ \\echo $a·$ ; " + index + "\n": index,  # a non-ASCII dollar tag is a string, not \echo
+            "SELECT $$a$$$$ \\echo $$; " + index + "\n": index,  # a `$` right after a closing tag opens a string
             "SELECT 1 \\; " + index + "\n": index,  # `\\;` is a semicolon psql sends
             "\\\\ " + index + "\n": index,  # no command: only the backslashes go
         }

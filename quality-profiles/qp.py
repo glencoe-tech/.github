@@ -1156,6 +1156,7 @@ def _strings_read_one_way(text: str) -> None:
         raise QualityError(f"line {text.count(chr(10), 0, alone.start()) + 1}: a carriage return not followed by a "
                            "line feed ends a comment for psql but not for squawk")
     i, n, state, depth, dollar = 0, len(text), "", 0, ""
+    closed = -1  # where a dollar-quoted string just ended: a `$` there opens the next one
     while i < n:
         c = text[i]
         if state == "":
@@ -1171,7 +1172,7 @@ def _strings_read_one_way(text: str) -> None:
                 state = "escape" if escaped else "single"
             elif c == '"':
                 state = "double"
-            elif c == "$" and not (i > 0 and _in_word(text[i - 1])):
+            elif c == "$" and not (i > 0 and i != closed and _in_word(text[i - 1])):
                 found = _DOLLAR_QUOTE.match(text, i)
                 if found:
                     state, dollar, i = "dollar", found.group(0), found.end()
@@ -1187,6 +1188,7 @@ def _strings_read_one_way(text: str) -> None:
         elif state == "dollar":
             if text.startswith(dollar, i):
                 state, i = "", i + len(dollar)
+                closed = i
                 continue
         elif state == "escape":
             if c == "\\":
@@ -1274,6 +1276,7 @@ def psql_as_sql(text: str) -> str | None:
     queried = False  # a `\\gset` ran: psql may have set a variable of any name, digits first included
     i, n, state, dollar, depth = 0, len(text), "", "", 0
     statement = ""  # the statement so far, outside quotes; NUL marks where a variable was sent
+    closed = -1  # where a dollar-quoted string just ended: a `$` there opens the next one
     variables: dict[str, str] = {}
     plain_until = 0  # psql does not expand a variable inside its own value; values holding one are refused
     counted = [0, 1]  # a position and its line: a substituted value holds no line break, so lines never move
@@ -1309,7 +1312,7 @@ def psql_as_sql(text: str) -> str | None:
             elif c == '"':
                 state = "double"
                 statement += '"q"'
-            elif c == "$" and not (i > 0 and _in_word(text[i - 1])):
+            elif c == "$" and not (i > 0 and i != closed and _in_word(text[i - 1])):
                 found = _DOLLAR_QUOTE.match(text, i)
                 if found:
                     state, dollar = "dollar", found.group(0)
@@ -1340,8 +1343,11 @@ def psql_as_sql(text: str) -> str | None:
                     raise QualityError(f"line {line}: qp does not read psql's \\{name}, so the script cannot be checked")
                 if name == "copy":  # its argument is the rest of the line
                     args, stop, words, variable, escaped = text[after:end], end, [], ":" in text[after:end], False
-                    if (variable or not re.match(rf"^\s*{_RELATION}\s+from\s", args, re.IGNORECASE)
-                            or re.search(r"\b(?:program|p?stdin)\b", args, re.IGNORECASE)):
+                    source = re.match(rf"^\s*{_RELATION}\s+from\s+('(?:[^']|'')*'|\S+)", args, re.IGNORECASE)
+                    path = source.group(1).strip("'") if source else ""
+                    # A file in the repository only: psql's own input (pstdin, /dev/stdin, /dev/fd/0) is the script.
+                    if (variable or not source or re.search(r"\b(?:program|p?stdin)\b", args, re.IGNORECASE)
+                            or path.startswith(("/", "~", "\\")) or re.search(r"(?:^|[/\\])\.\.(?:[/\\]|$)", path)):
                         raise QualityError(f"line {line}: qp reads only `\\copy <table> from <file>`, so the script "
                                            "cannot be checked")
                 else:
@@ -1448,7 +1454,7 @@ def psql_as_sql(text: str) -> str | None:
             if text.startswith(dollar, i):
                 out.append(dollar)
                 i += len(dollar)
-                state = ""
+                state, closed = "", i
                 continue
         elif state == "escape" and c == "\\" and i + 1 < n:
             out.append(text[i:i + 2])
