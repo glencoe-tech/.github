@@ -1657,8 +1657,10 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     gap of either kind: a gap is never historical debt. A coverage gap can come from a tool's limit the
     repository cannot change (a build tag, a `.tofu` file, a submodule), so a dated, approved exception
     may name one, and the run then reports PASS WITH EXCEPTIONS, never PASS.
-    resolved: inventory entries no longer found. `shrink` (the CLI's `ratchet --write`) removes them;
-    once the shrunk inventory is committed they cannot return.
+    resolved: inventory entries no longer found. These fail too (`stale` names each one): an entry
+    left in the inventory after its finding is fixed would let the same finding come back unnoticed, so
+    the change that fixes a finding removes its entry (`shrink`, the CLI's `ratchet --write`), and the
+    inventory can only shrink.
     """
     today = today or dt.date.today()
     matchers = not_analysed_entries() if not_analysed is None else _gap_matchers(not_analysed)
@@ -1682,11 +1684,15 @@ def ratchet(current: Sequence[Mapping[str, Any]], inventory: Mapping[str, Any], 
     used_live = [entry for entry in used if entry["_expires"] >= today]
     # A finding let through by an exception is an override, attributable to whoever approved it. It
     # is reported as such and never as a clean pass.
-    result = "FAIL" if new else "PASS WITH EXCEPTIONS" if used_live else "PASS"
+    resolved = sorted(known - found)
+    result = "FAIL" if new or resolved else "PASS WITH EXCEPTIONS" if used_live else "PASS"
     return {
         "result": result,
         "new": new,
-        "resolved": sorted(known - found),
+        "resolved": resolved,
+        "stale": [{"fingerprint": entry["fingerprint"], "rule": entry.get("rule"), "path": entry.get("path")}
+                  for entry in sorted(inventory.get("findings", []), key=lambda entry: entry["fingerprint"])
+                  if entry["fingerprint"] in set(resolved)],
         "remaining": len(known & found),
         "excepted": len(live & (present | excepted_gaps)),
         "exceptions_used": [{key: entry[key] for key in EXCEPTION_FIELDS} for entry in used_live],
@@ -1840,14 +1846,19 @@ def _dispatch(options: argparse.Namespace) -> int:
     inventory = json.loads(options.inventory.read_text()) if options.inventory else {"findings": []}
     refuse_not_analysed(inventory.get("findings", []), f"inventory {options.inventory}")
     exceptions = json.loads(options.exceptions.read_text()) if options.exceptions else None
-    verdict = ratchet(current, inventory, exceptions)
     if options.write:
-        # The inventory after this run: it only loses entries. Committing it is what stops a resolved
-        # finding from returning, so the gate's caller writes it back on the default branch.
+        # The inventory after this run: it only loses entries. Committing it with the fix is what stops a
+        # resolved finding from returning; the verdict is then the shrunk inventory's.
         if not options.inventory:
             raise QualityError("ratchet --write needs --inventory")
-        options.inventory.write_text(json.dumps(shrink(inventory, current), indent=2) + "\n", encoding="utf-8")
+        inventory = shrink(inventory, current)
+        options.inventory.write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
+    verdict = ratchet(current, inventory, exceptions)
+    if options.write:
         verdict["inventory_written"] = str(options.inventory)
+    if verdict["stale"]:
+        sys.stderr.write(f"ratchet: remove {len(verdict['stale'])} resolved inventory entries (their findings are fixed): "
+                         + ", ".join(entry["fingerprint"] for entry in verdict["stale"]) + "\n")
     print(json.dumps(verdict, indent=2))
     return int(verdict["result"] == "FAIL")
 

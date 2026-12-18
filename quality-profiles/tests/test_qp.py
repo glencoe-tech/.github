@@ -1431,6 +1431,20 @@ class Ratchet(unittest.TestCase):
         verdict = qp.ratchet(current, self.inventory(current))
         self.assertEqual((verdict["result"], verdict["remaining"], verdict["resolved"]), ("PASS", 2, []))
 
+    def test_a_stale_inventory_fails_so_a_fixed_finding_cannot_come_back(self) -> None:
+        """An entry whose finding is fixed fails until the same change removes it. Left in place it would let
+        the finding come back later as known debt, so the inventory only shrinks (CTO, 2026-12-17)."""
+        current = self.findings(self.SOURCE)
+        inventory = self.inventory(current)
+        fixed, kept = current[0], current[1:]
+        verdict = qp.ratchet(kept, inventory)
+        self.assertEqual((verdict["result"], verdict["new"], verdict["resolved"]), ("FAIL", [], [fixed["fingerprint"]]))
+        self.assertEqual(verdict["stale"], [{"fingerprint": fixed["fingerprint"], "rule": fixed["rule"], "path": fixed["path"]}])
+        shrunk = qp.shrink(inventory, kept)
+        self.assertEqual(qp.ratchet(kept, shrunk)["result"], "PASS")
+        returned = qp.ratchet(current, shrunk)
+        self.assertEqual((returned["result"], [f["fingerprint"] for f in returned["new"]]), ("FAIL", [fixed["fingerprint"]]))
+
     def test_fingerprints_survive_edits_elsewhere_in_the_file(self) -> None:
         before = {f["fingerprint"] for f in self.findings(self.SOURCE)}
         shifted = ["# a new header", "import sys", *self.SOURCE, "", "def fourth():", "    return 4"]
@@ -2607,8 +2621,10 @@ class CommandLine(unittest.TestCase):
             inventory = Path(directory) / "inventory.json"
             inventory.write_text(json.dumps({"findings": [{"fingerprint": "a" * 32, "rule": "ruff:S608", "path": "q.py"}]}))
             argv = ["ratchet", directory, "--inventory", str(inventory)]
-            with mock.patch.object(qp, "collect", return_value=[]), mock.patch("builtins.print"):
-                self.assertEqual(qp.main(argv), 0)                       # fixed; without --write the entry stays
+            with mock.patch.object(qp, "collect", return_value=[]), mock.patch("builtins.print"), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(qp.main(argv), 1)                       # fixed, but the entry is still there
+                self.assertIn("remove 1 resolved inventory entries (their findings are fixed): " + "a" * 32, err.getvalue())
                 self.assertEqual(len(json.loads(inventory.read_text())["findings"]), 1)
                 self.assertEqual(qp.main([*argv, "--write"]), 0)         # fixed, and written back
                 self.assertEqual(json.loads(inventory.read_text())["findings"], [])

@@ -255,9 +255,26 @@ and gives each finding a fingerprint: its rule, its file, the flagged text and t
 that enclose it (class, function). Line numbers and neighbouring statements are not part of it.
 
 `ratchet` compares fingerprints with a remediation inventory. A finding in neither the inventory nor
-a live exception is new and fails, whatever the totals are. `ratchet --write` writes the inventory
-back without the entries that are resolved; it never adds one. A resolved finding can return
-unnoticed until that shrunk inventory is committed, so the caller commits it on the default branch.
+a live exception is new and fails, whatever the totals are. An inventory entry whose finding is no
+longer found also fails (CTO, 2026-12-17): `stale` in the verdict names each one, and the message reads
+"remove N resolved inventory entries". Left in place, the entry would let the same finding come back as
+known debt, so the change that fixes a finding also removes its entry, and the inventory only shrinks.
+`ratchet --write` writes the inventory back without those entries (it never adds one) and gives the
+verdict for the shrunk inventory.
+
+The verdict, printed as JSON (exit 1 when `result` is `FAIL`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `result` | string | `PASS`, `PASS WITH EXCEPTIONS` or `FAIL` |
+| `new` | list of findings | not covered by the inventory or a live exception; each fails |
+| `resolved` | list of fingerprints | inventory entries no longer found; each fails |
+| `stale` | list of `{fingerprint, rule, path}` | the same entries, with where they were |
+| `remaining` | integer | inventory entries still found |
+| `excepted` | integer | findings a live exception lets through |
+| `exceptions_used` | list | the exceptions that did |
+| `expired_exceptions_in_use` | list of ids | exceptions past their date that a finding still needs |
+| `inventory_written` | string, with `--write` only | the inventory file written |
 
 Some findings say a tool did not analyse a file, or stopped part way through it: a parse error, a
 package that does not type-check, a shell ShellCheck does not support. Each profile lists them in
@@ -436,9 +453,9 @@ findings in that package, `unused` among them, are not seen. A file for another 
   and `-suffix` forms, `*.Dockerfile`, `*.dockerfile`, `*.Containerfile`, `*.containerfile`; for
   OpenTofu: `*.tf`, `*.tofu`, `*.tf.json`). A `*.tf.json` file is linted but not format-checked, and
   `*.tfvars` files are not selected.
-- `ratchet` stops a resolved finding from returning only when the caller commits the inventory that
-  `ratchet --write` produces. Run without `--write`, or with the result discarded, the old inventory
-  still admits the finding.
+- `ratchet` cannot see an inventory it is not given: a caller that ratchets against an older inventory
+  than the one the change commits (the base branch's, say) admits a finding the change's own inventory
+  has removed. The gate ratchets against the inventory in the change itself.
 
 - `tsc` checks the root `tsconfig.json` project, or, when there is none, every tracked `tsconfig.json`
   (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
