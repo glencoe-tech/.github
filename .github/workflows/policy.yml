@@ -57,12 +57,12 @@ jobs:
           policy-source/policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
       - name: workflow rules
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py workflows source --base "$BASE"
       - name: secrets
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py secrets source --base "$BASE" --gitleaks "$RUNNER_TEMP/policy-bin/gitleaks"
       - name: workflow audit
         if: ${{ !cancelled() }}
@@ -73,7 +73,7 @@ jobs:
       - name: dependency vulnerabilities
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py vulnerabilities source --base "$BASE" --osv-scanner "$RUNNER_TEMP/policy-bin/osv-scanner"
 
   quality:
@@ -114,7 +114,7 @@ jobs:
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
       - name: the contract's quality commands
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py quality source --base "$BASE"
 
   profiles:
@@ -160,7 +160,7 @@ jobs:
           docker build -q -f policy-source/quality-profiles/toolchain/Dockerfile -t policy-qp-toolchain policy-source/quality-profiles
       - name: the quality profiles
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: |
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
           python3 -I policy-source/policy/policy.py profiles source --base "$BASE" --policy-root policy-source --image policy-qp-toolchain --scratch "$RUNNER_TEMP"

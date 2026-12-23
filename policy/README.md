@@ -13,14 +13,21 @@ also refuses a revision that is not on this repository's `main`: that catches a 
 not a deliberate one, because a revision without the check skips it, and an older revision on `main`
 passes it.
 
-Status: GECI-001 pilot. Required on glencoe-hq-bot's throwaway `geci-pilot` branch only (stage 1);
-no default branch requires it yet.
+Status: required by organization ruleset on glencoe-website-template's default branch (policy-v3,
+since 2026-12-18) and on glencoe-hq-bot's `geci-pilot` branch. GECQ-001 rolls it out to the rest of
+glencoe-tech through one ruleset that targets the repository property `gecq_enforced=true`.
+
+**Callers.** Organizations without rulesets (GitHub Free) cannot require it, so a repository there
+calls it with `uses: glencoe-tech/.github/.github/workflows/policy.yml@<commit>`, pinned by SHA and
+listed in its contract's `locked`. That is a check that reports; it is not merge enforcement. A
+caller may also run on `schedule` to detect drift. The base is then the branch the run is on
+(`github.ref_name`), so the whole default branch is checked against its own contract.
 
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
 | `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding; a dependency vulnerability the pull request adds |
 | `policy quality` | Yes, with no credential | a failing contract command; a failed, skipped or todo test; fewer passing tests than the contract's floor |
-| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding from a mandatory profile outside its baseline (a 0.x profile's new findings are shown as warnings, as in clean-only), a fixed finding still in the baseline, a baseline that grows; past the cleanup deadline, every mandatory finding, as on a clean-only repository; an empty census; a source file no profile checks; setup that changes a tracked file |
+| `policy profiles` (policy-v3, draft) | Yes, inside the qualified toolchain image, with no credential and, for every check, no network | a finding from a mandatory profile (1.0.0 or later) on a clean-only repository; on a no-regressions repository, any finding from a mandatory profile outside its baseline (a 0.x profile's new findings are shown as warnings, as in clean-only), a fixed finding still in the baseline, a baseline that grows, a baseline holding a security finding (ruff `S`, gosec and its suppressions, the eval family: never debt, whatever the ratchet says); past the cleanup deadline, every mandatory finding, as on a clean-only repository; an empty census; a source file no profile checks; setup that changes a tracked file |
 | `policy gate` | Never (GitHub-hosted) | anything but success from all three. A skipped or cancelled job is not success |
 
 Exit code 2 means the policy could not check something. It fails the job like a refusal does.
@@ -53,7 +60,7 @@ the route for routine maintenance.
 | --- | --- |
 | `locked` | per workflow file, the digest, or a list of allowed digests during a change (`policy.py lock`) of every workflow that can reach a credential. The whole file is fixed; only the commit SHA (and its ` # v…` comment) of an action a step already pins may change |
 | `runners` | the only runner labels any job may use |
-| `profiles` | optional; absent means clean-only. `mode`: `clean` or `no-regressions`. `setup`: the commands that install the repository's dependencies (with a network, inside the image; `{python_env}` is the venv the python profile reads and never runs). `build_tags`: Go build-tag sets, each linted as well, in both modes. `baseline` (no-regressions only): `inventory` (a file in `.github/policy/`, a `qp.py inventory`), `owner`, `deadline` (after it the repository is held to clean-only until its contract says so). Any pull request may shrink the baseline, together with the fix, never grow it; a clean-only repository never returns to no-regressions; a contract change must also pass under the configuration it proposes |
+| `profiles` | optional; absent means clean-only. `mode`: `clean` or `no-regressions`. `setup`: the commands that install the repository's dependencies (with a network, inside the image; `{python_env}` is the venv the python profile reads and never runs). `build_tags`: Go build-tag sets, each linted as well, in both modes. `baseline` (no-regressions only): `inventory` (a file in `.github/policy/`, a `qp.py inventory`), `owner`, `deadline` (after it the repository is held to clean-only until its contract says so). Any pull request may shrink the baseline, together with the fix, never grow it, and never hold a security finding (`SECURITY_RULE` in policy.py); a clean-only repository never returns to no-regressions; a contract change must also pass under the configuration it proposes |
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report: when a command writes it, every test must pass, skipped and todo ones included) and, optionally, `min_tests`, a floor on passing tests |
 
 `.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
