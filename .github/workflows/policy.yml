@@ -105,10 +105,16 @@ jobs:
         with:
           python-version: "3.15"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        # Only for a repository that declares a Node version; other stacks bring their own tools.
+        # Only for a repository that declares a Node version (.nvmrc, then .node-version, as
+        # repo-minimum-gates); other stacks bring their own tools.
         if: hashFiles('source/.nvmrc') != ''
         with:
           node-version-file: source/.nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('source/.nvmrc') == '' && hashFiles('source/.node-version') != ''
+        with:
+          node-version-file: source/.node-version
           package-manager-cache: false
       - run: |
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
