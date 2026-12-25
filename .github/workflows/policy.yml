@@ -16,6 +16,15 @@ name: policy
 on:
   pull_request:
   workflow_call:
+    inputs:
+      base:
+        description: >-
+          The commit to check against, instead of the pull request's base or the branch itself: for a
+          deploy or release job that `needs` this policy, the commit last deployed or released (for a
+          push, `github.event.before`). A full SHA that is an earlier commit of this one; anything else fails.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -48,6 +57,15 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
+      - name: the base is an earlier commit of this one
+        if: inputs.base != ''
+        env:
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git -C source merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo "::error::base must be the full SHA of an earlier commit of this one, not '$BASE_SHA'"
+            exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -57,12 +75,12 @@ jobs:
           policy-source/policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
       - name: workflow rules
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
         run: python3 -I policy-source/policy/policy.py workflows source --base "$BASE"
       - name: secrets
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
         run: python3 -I policy-source/policy/policy.py secrets source --base "$BASE" --gitleaks "$RUNNER_TEMP/policy-bin/gitleaks"
       - name: workflow audit
         if: ${{ !cancelled() }}
@@ -73,7 +91,7 @@ jobs:
       - name: dependency vulnerabilities
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
         run: python3 -I policy-source/policy/policy.py vulnerabilities source --base "$BASE" --osv-scanner "$RUNNER_TEMP/policy-bin/osv-scanner"
 
   quality:
@@ -101,6 +119,15 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
+      - name: the base is an earlier commit of this one
+        if: inputs.base != ''
+        env:
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git -C source merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo "::error::base must be the full SHA of an earlier commit of this one, not '$BASE_SHA'"
+            exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -127,7 +154,7 @@ jobs:
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
       - name: the contract's quality commands
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
         run: python3 -I policy-source/policy/policy.py quality source --base "$BASE"
 
   profiles:
@@ -159,6 +186,15 @@ jobs:
           path: source
           fetch-depth: 0
           persist-credentials: false
+      - name: the base is an earlier commit of this one
+        if: inputs.base != ''
+        env:
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git -C source merge-base --is-ancestor "$BASE_SHA" HEAD; then
+            echo "::error::base must be the full SHA of an earlier commit of this one, not '$BASE_SHA'"
+            exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -173,7 +209,7 @@ jobs:
           docker build -q -f policy-source/quality-profiles/toolchain/Dockerfile -t policy-qp-toolchain policy-source/quality-profiles
       - name: the quality profiles
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
+          BASE: ${{ inputs.base || format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
         run: |
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
           python3 -I policy-source/policy/policy.py profiles source --base "$BASE" --policy-root policy-source --image policy-qp-toolchain --scratch "$RUNNER_TEMP"

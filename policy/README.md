@@ -23,6 +23,27 @@ listed in its contract's `locked`. That is a check that reports; it is not merge
 caller may also run on `schedule` to detect drift. The base is then the branch the run is on
 (`github.ref_name`), so the whole default branch is checked against its own contract.
 
+**Deploy and release gate.** In a GitHub Free organization nothing can stop a red pull request from
+merging, but a deploy or release job in GitHub Actions can refuse to ship it: call the policy as a job
+with `base` set to the commit last deployed or released, and make the deploy job need it.
+
+```yaml
+jobs:
+  policy:
+    uses: glencoe-tech/.github/.github/workflows/policy.yml@<commit> # policy-vN
+    with:
+      base: ${{ github.event.before }} # a push to the default branch: the previous head
+  deploy:
+    needs: policy # nothing ships unless every policy job passed on exactly what ships
+```
+
+The policy then checks everything between `base` and the commit being shipped, under `base`'s contract,
+as a pull request from one to the other. A `base` that is not the full SHA of an earlier commit fails
+the run (a new branch's all-zero `before`, a rewritten history). For a release workflow, `base` is the
+previous release's commit. This blocks the deploy, not the merge, and only where GitHub Actions does
+the deploying: a platform that builds and deploys from the branch itself (Cloudflare Workers Builds)
+does not wait for it, so there the caller's result is a detective control only.
+
 | Job | Runs the repository's code? | Refuses |
 | --- | --- | --- |
 | `policy security` | Never (GitHub-hosted) | a workflow that breaks the rules below; a secret gitleaks finds in the history; a medium or high zizmor finding; a dependency vulnerability the pull request adds |
