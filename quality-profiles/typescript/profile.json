@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "not_analysed": ["eslint:fatal"],
   "coverage_gaps": ["gecq:not-type-checked"],
   "applies": [
@@ -108,7 +108,7 @@
       "id": "types",
       "tool": "tsc",
       "parser": "regex-lines",
-      "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
+      "pattern": "^(?P<path>.+?)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
       "ok_exit": [
         0,
         1,
