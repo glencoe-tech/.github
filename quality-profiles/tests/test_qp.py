@@ -2634,12 +2634,49 @@ class LiveTypeCoverage(unittest.TestCase):
             self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}),
                              [("gecq:not-type-checked", "shared/s.ts", 1)])
 
-    def test_a_solution_style_root_reports_every_file(self) -> None:
+    def test_a_solution_style_root_checks_the_projects_it_references(self) -> None:
+        """`tsc -p` does not follow references; qp does, so the referenced projects' files are type-checked."""
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {
                 "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}]}\n',
                 "tsconfig.app.json": self.CONFIG.replace('"types": []', '"types": [], "composite": true'),
                 "src/a.ts": self.BAD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("tsc:TS2322", "src/a.ts", 1)])
+
+    def test_the_vite_layout_checks_app_and_node_projects(self) -> None:
+        """Vite's own layout: a commented solution root, an app project and a node project for vite.config.ts."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {
+                "tsconfig.json": '{\n  // solution\n  "files": [],\n  "references": [\n    { "path": "./tsconfig.app.json" },\n'
+                                 '    { "path": "./tsconfig.node.json" },\n  ],\n}\n',
+                "tsconfig.app.json": '{\n  /* app */ "compilerOptions": {"strict": true, "noEmit": true, "types": [], "jsx": "react-jsx"},\n'
+                                     '  "include": ["src"],\n}\n',
+                "tsconfig.node.json": self.CONFIG.replace('["src"]', '["vite.config.ts"]'),
+                "src/a.tsx": "export const A = (): number => 1;\n", "src/b.ts": self.BAD,
+                "vite.config.ts": self.BAD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}),
+                             [("tsc:TS2322", "src/b.ts", 1), ("tsc:TS2322", "vite.config.ts", 1)])
+
+    def test_a_solution_root_of_packages_checks_each_package(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {
+                "tsconfig.json": '{"files": [], "references": [{"path": "packages/a"}, {"path": "./packages/b/tsconfig.json"}]}\n',
+                "packages/a/tsconfig.json": self.CONFIG, "packages/a/src/a.ts": self.BAD,
+                "packages/b/tsconfig.json": self.CONFIG, "packages/b/src/b.ts": self.GOOD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("tsc:TS2322", "packages/a/src/a.ts", 1)])
+
+    def test_a_missing_or_outside_reference_leaves_its_files_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {
+                "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.gone.json"}, {"path": "../elsewhere"}]}\n',
+                "src/a.ts": self.GOOD})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "src/a.ts", 1)])
+            # a referenced project that does not include the file: still reported
+            (repo / "tsconfig.json").write_text('{"files": [], "references": [{"path": "./tsconfig.app.json"}]}\n')
+            (repo / "tsconfig.app.json").write_text(self.CONFIG.replace('["src"]', '["lib"]'))
+            (repo / "lib").mkdir()
+            (repo / "lib" / "b.ts").write_text(self.GOOD)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "src/a.ts", 1)])
 
     def test_an_excluded_file_is_reported_and_an_imported_one_is_checked(self) -> None:
@@ -2681,10 +2718,6 @@ class LiveTypeCoverage(unittest.TestCase):
 
     ASYNC = "export async function f(): Promise<number> {\n  return await Promise.resolve(1);\n}\n"
     LAYOUTS = {
-        "solution-style root": ({
-            "tsconfig.json": '{"files": [], "references": [{"path": "./tsconfig.app.json"}]}\n',
-            "tsconfig.app.json": CONFIG.replace('"types": []', '"types": [], "composite": true')},
-            "src/a.ts", ASYNC, "f();\n", "eslint:@typescript-eslint/no-floating-promises"),
         "package tsconfig under a root one": ({
             "tsconfig.json": CONFIG, "src/b.ts": GOOD, "packages/p/tsconfig.json": CONFIG},
             "packages/p/src/a.ts", ASYNC, "f();\n", "eslint:@typescript-eslint/no-floating-promises"),

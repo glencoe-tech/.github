@@ -525,8 +525,11 @@ findings in that package, `unused` among them, are not seen. A file for another 
   (outside `node_modules`) whose directory holds a TypeScript file: a monorepo's packages, each run from
   its own directory, with findings named from the repository root. A file none of those projects
   checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
-  directory with no TypeScript of its own, under a solution-style tsconfig (`"files": []` with
-  `references`, which `tsc -p` does not follow), or a declaration file (`.d.ts`) under `skipLibCheck`.
+  directory with no TypeScript of its own, or a declaration file (`.d.ts`) under `skipLibCheck`. A
+  solution-style tsconfig (`"files": []`, no `include`, with `references`) checks nothing itself and
+  `tsc -p` does not follow its references, so qp checks the projects it references instead, recursively
+  (Vite's `tsconfig.app.json` and `tsconfig.node.json`, or a monorepo's packages), each with `-p <file>`.
+  A reference that is missing or outside the repository leaves its files reported.
   Narrowing a tsconfig or setting `skipLibCheck` therefore adds `gecq:not-type-checked` findings, which
   the ratchet refuses as new. Linting is separate from this: ESLint types every file a tsconfig it finds
   includes (a solution-style root's references and a package's own tsconfig count), so a file `tsc` does

@@ -478,8 +478,9 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         # no project checks is the `tsc-coverage` check's finding.
         found: list[dict[str, Any]] = []
         earlier: set[tuple[Any, ...]] = set()
-        for sub in _project_dirs(directory, check["per_project"], selected):
+        for sub, project in _projects(directory, check["per_project"], selected):
             inner = {key: value for key, value in check.items() if key != "per_project"}
+            inner["argv"] = _on_project(check["argv"], project)
             prefix = f"{sub}/" if sub else ""
             items = run_check(profile, inner, directory / sub if sub else directory,
                               [path.removeprefix(prefix) for path in selected if path.startswith(prefix)], env,
@@ -622,6 +623,79 @@ def _project_dirs(directory: Path, name: str, selected: Sequence[str]) -> list[s
     return used or [""]
 
 
+def _jsonc(text: str) -> Any:
+    """A tsconfig as tsc reads it: JSON with comments and trailing commas. Strings are kept whole."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            i = text.find("\n", i) if "\n" in text[i:] else n
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            out.append(c)
+            i += 1
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
+
+
+def _projects(directory: Path, name: str, selected: Sequence[str]) -> list[tuple[str, str]]:
+    """The tsc projects to check, as (directory, project file in it). The directories are `_project_dirs`'s. A
+    solution-style tsconfig (`"files": []`, no `include`, and `references`) checks nothing itself and `tsc -p`
+    does not follow its references, so it is replaced by the projects it references, recursively: Vite's
+    `tsconfig.json` -> `tsconfig.app.json` + `tsconfig.node.json`, or a monorepo root -> its packages. A
+    reference outside the repository, or one that does not exist, is dropped: its files stay unchecked and
+    are reported by the coverage check. A tsconfig that cannot be parsed is run as it is, and tsc reports it."""
+    root = directory.resolve()
+    out: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+
+    def expand(config: Path) -> None:
+        if config in seen:
+            return
+        seen.add(config)
+        try:
+            data = _jsonc(config.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        references = data.get("references") if isinstance(data, dict) else None
+        if isinstance(data, dict) and data.get("files") == [] and "include" not in data and isinstance(references, list) and references:
+            for ref in references:
+                target = (config.parent / ref["path"]).resolve() if isinstance(ref, dict) and isinstance(ref.get("path"), str) else None
+                if target is None:
+                    continue
+                if target.is_dir():
+                    target = target / "tsconfig.json"
+                try:
+                    target.relative_to(root)
+                except ValueError:
+                    continue
+                if target.is_file():
+                    expand(target)
+            return
+        sub = config.parent.relative_to(root).as_posix()
+        out.append(("" if sub == "." else sub, config.name))
+
+    for sub in _project_dirs(directory, name, selected):
+        expand(((directory / sub) if sub else directory).resolve() / name)
+    return out
+
+
+def _on_project(argv: Sequence[str], project: str) -> list[str]:
+    """The check's arguments with `-p .` aimed at one project file."""
+    args = list(argv)
+    for i in range(len(args) - 1):
+        if args[i] == "-p" and args[i + 1] == ".":
+            args[i + 1] = project
+    return args
+
+
 # A declaration file as tsc names one: .d.ts, .d.mts, .d.cts, and .d.<ext>.ts (allowArbitraryExtensions).
 DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
 
@@ -638,19 +712,19 @@ def _tsc_output(profile: Mapping[str, Any], check: Mapping[str, Any], argv: Sequ
 def _tsc_covered(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
                  env: Mapping[str, str] | None) -> set[str]:
     """The selected files the type check really checks. The projects are the ones the `types` check runs
-    (`_project_dirs`); each lists its files (`tsc --listFilesOnly`, which follows `files`, `include`,
+    (`_projects`); each lists its files (`tsc --listFilesOnly`, which follows `files`, `include`,
     `exclude`, `extends` and imports) and shows its effective options (`tsc --showConfig`). Under
     `skipLibCheck` tsc checks no declaration file, so a listed `.d.ts` is not counted."""
     root = directory.resolve()
     covered: set[str] = set()
-    for sub in _project_dirs(directory, check["project"], files):
+    for sub, project in _projects(directory, check["project"], files):
         where = directory / sub if sub else directory
         try:
-            options = json.loads(_tsc_output(profile, check, check["config_argv"], where, env, sub)).get("compilerOptions", {})
+            options = json.loads(_tsc_output(profile, check, _on_project(check["config_argv"], project), where, env, sub)).get("compilerOptions", {})
         except ValueError as error:
             raise QualityError(f"{profile['name']}/{check['id']}: the options of {sub or '.'} could not be read ({error})") from error
         skip_declarations = bool(options.get("skipLibCheck"))
-        for line in _tsc_output(profile, check, check["argv"], where, env, sub).splitlines():
+        for line in _tsc_output(profile, check, _on_project(check["argv"], project), where, env, sub).splitlines():
             text = line.strip()
             if not text:
                 continue
@@ -670,8 +744,8 @@ def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], director
     """Every selected file must be one the type check actually checks (`_tsc_covered`).
 
     A file it does not check is a finding: outside every package, excluded, in a directory whose
-    tsconfig holds no file of its own, under a solution-style tsconfig (`"files": []` with
-    `references`, which `tsc -p` does not follow), or a declaration file under `skipLibCheck`. Narrowing
+    tsconfig holds no file of its own, left out by every project a solution-style tsconfig references
+    (`_projects`), or a declaration file under `skipLibCheck`. Narrowing
     a tsconfig therefore produces new findings. The linter types files on its own (`_untyped_retry`)."""
     covered = _tsc_covered(profile, check, directory, files, env)
     out = []
