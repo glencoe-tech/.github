@@ -846,6 +846,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM, "packages/b/package.json": self.NPM,
                                          "pnpm-lock.yaml": pnpm}, ["pnpm-lock.yaml"]), ["packages/b/package.json"])
         self.assertEqual(self.uncovered({"packages/a/package.json": self.NPM}, ["pnpm-lock.yaml"]), ["packages/a/package.json"])
+        # pnpm 11+ writes two YAML documents: pnpm's own configuration dependencies (importer `.` only), then the
+        # workspace. Both importers blocks count (glencoe-tech/mosaic, pnpm 12.8.0).
+        two = ("---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\npackages:\n\n"
+               "  pnpm@12.8.0:\n    resolution: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n"
+               "    devDependencies: {}\n\n  packages/next:\n    dependencies: {}\n\n  tests/consumer-ts6:\n"
+               "    dependencies: {}\n\npackages:\n\n  b@1.0.0:\n    resolution: {}\n")
+        self.assertEqual(self.uncovered({"packages/next/package.json": self.NPM, "tests/consumer-ts6/package.json": self.NPM,
+                                         "packages/other/package.json": self.NPM, "pnpm-lock.yaml": two},
+                                        ["pnpm-lock.yaml"]), ["packages/other/package.json"])
         self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "yarn.lock": ""}, ["yarn.lock"]), ["docs/package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["sub/package-lock.json"]), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["requirements.lock"]), ["package.json"])

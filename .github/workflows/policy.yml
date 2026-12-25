@@ -57,12 +57,12 @@ jobs:
           policy-source/policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
       - name: workflow rules
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py workflows source --base "$BASE"
       - name: secrets
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py secrets source --base "$BASE" --gitleaks "$RUNNER_TEMP/policy-bin/gitleaks"
       - name: workflow audit
         if: ${{ !cancelled() }}
@@ -73,7 +73,7 @@ jobs:
       - name: dependency vulnerabilities
         if: ${{ !cancelled() }}
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py vulnerabilities source --base "$BASE" --osv-scanner "$RUNNER_TEMP/policy-bin/osv-scanner"
 
   quality:
@@ -105,16 +105,22 @@ jobs:
         with:
           python-version: "3.15"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        # Only for a repository that declares a Node version; other stacks bring their own tools.
+        # Only for a repository that declares a Node version (.nvmrc, then .node-version, as
+        # repo-minimum-gates); other stacks bring their own tools.
         if: hashFiles('source/.nvmrc') != ''
         with:
           node-version-file: source/.nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('source/.nvmrc') == '' && hashFiles('source/.node-version') != ''
+        with:
+          node-version-file: source/.node-version
           package-manager-cache: false
       - run: |
           python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
       - name: the contract's quality commands
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: python3 -I policy-source/policy/policy.py quality source --base "$BASE"
 
   profiles:
@@ -160,7 +166,7 @@ jobs:
           docker build -q -f policy-source/quality-profiles/toolchain/Dockerfile -t policy-qp-toolchain policy-source/quality-profiles
       - name: the quality profiles
         env:
-          BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+          BASE: origin/${{ github.base_ref || github.event.repository.default_branch || github.ref_name }}
         run: |
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
           python3 -I policy-source/policy/policy.py profiles source --base "$BASE" --policy-root policy-source --image policy-qp-toolchain --scratch "$RUNNER_TEMP"

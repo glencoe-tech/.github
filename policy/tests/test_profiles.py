@@ -262,6 +262,24 @@ class Profiles(Repository):
         self.behave(census=["python"], run={}, ratchet=[0, self.verdict("PASS WITH EXCEPTIONS")])
         self.assertEqual(self.run_profiles()[0], 1)
 
+    def test_a_security_finding_is_never_baseline_debt(self):
+        """CTO, 2026-12-23: no grandfathering of blocking security findings. A baseline holding one is refused even
+        when the ratchet passes; ordinary debt beside it is not."""
+        for rule in ("ruff:S608", "golangci-lint:gosec", "gecq:suppression-nosec", "gecq:suppression-gosec-disable",
+                     "eslint:no-eval", "eslint:@typescript-eslint/no-implied-eval", "eslint:no-new-func"):
+            with self.subTest(rule=rule):
+                self.regressions([{"fingerprint": "f1", "rule": "ruff:E501", "path": "code.py"},
+                                  {"fingerprint": "f2", "rule": rule, "path": "code.py"}])
+                self.behave(census=["python"], run={}, ratchet=[0, self.verdict(remaining=2)])
+                self.refuses(self.run_profiles(), "1 security finding(s) in .github/policy/baseline.json",
+                             f"code.py: {rule}", "never baseline debt")
+        # Rules that only look alike stay ordinary debt.
+        self.regressions([{"fingerprint": "f1", "rule": "ruff:SIM108", "path": "code.py"},
+                          {"fingerprint": "f2", "rule": "eslint:no-evaluate", "path": "code.py"}])
+        self.behave(census=["python"], run={}, ratchet=[0, self.verdict(remaining=2)])
+        code, out = self.run_profiles()
+        self.assertEqual(code, 0, out)
+
     def test_fixed_findings_must_leave_the_baseline_in_the_same_pull_request(self):
         self.regressions([{"fingerprint": "f1", "rule": "E1", "path": "a"}, {"fingerprint": "f2", "rule": "E1", "path": "b"}])
         self.behave(census=["python"], run={}, ratchet=[0, self.verdict(resolved=["f2"], remaining=1)])

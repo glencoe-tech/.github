@@ -494,8 +494,10 @@ def members(root: str, lock: str) -> frozenset[str]:
             out = {k for k in json.loads(raw).get("packages", {}) if k and "node_modules" not in k.split("/")}
         elif name == "pnpm-lock.yaml":
             text = raw.decode()
-            block = re.search(r"^importers:\n((?:[ \t]+.*\n|\n)*)", text, re.M)
-            out = set(re.findall(r"^  ['\"]?([^'\"\s:][^'\"]*?)['\"]?:\s*$", block[1], re.M)) - {"."} if block else set()
+            # Every `importers:` block: pnpm 11 and later write the lockfile as two YAML documents, the first
+            # for pnpm's own configuration dependencies (importer `.` only), the second for the workspace.
+            out = {member for block in re.finditer(r"^importers:\n((?:[ \t]+.*\n|\n)*)", text, re.M)
+                   for member in re.findall(r"^  ['\"]?([^'\"\s:][^'\"]*?)['\"]?:\s*$", block[1], re.M)} - {"."}
         elif name == "uv.lock":
             for package in tomllib.loads(raw.decode()).get("package", []):
                 source = package.get("source") or {}
@@ -1065,10 +1067,32 @@ def profiles_under(source: str, base: str, spec: dict, policy_root: str, image: 
     return out
 
 
+# Findings that are security defects, not style or maintainability debt (CTO, GECQ-001 enforcement directive
+# 2026-12-23: "no grandfathering of blocking security findings"). A no-regressions baseline holding one is
+# refused, so a repository cannot enroll with, or keep, a known security finding as accepted debt: ruff's
+# flake8-bandit rules (S), gosec and the directives that silence it, and the eval family in TypeScript.
+SECURITY_RULE = re.compile(r"ruff:S\d+|golangci-lint:gosec(:.+)?|gecq:suppression-(gosec-disable|nosec)"
+                           r"|eslint:(@typescript-eslint/)?no-(implied-)?eval|eslint:no-new-func")
+
+
+def security_debt(inventory: dict) -> list[str]:
+    """The baseline entries that are security findings, as `path: rule`."""
+    return sorted(f"{f.get('path', '?')}: {f['rule']}" for f in inventory.get("findings", [])
+                  if isinstance(f, dict) and isinstance(f.get("rule"), str) and SECURITY_RULE.fullmatch(f["rule"]))
+
+
 def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str], policy_root: str) -> list[str]:
     """Transitional mode: nothing beyond the baseline, and the baseline only shrinks. The baseline read is the
-    pull request's own, already checked to be a subset of the base's. No exception file is ever passed."""
+    pull request's own, already checked to be a subset of the base's. No exception file is ever passed.
+    A baseline that holds a security finding is refused whatever the ratchet says."""
     baseline = spec["baseline"]
+    try:
+        held_findings = json.loads(git(source, "show", f"HEAD:{baseline['inventory']}"))
+    except json.JSONDecodeError as e:
+        raise Unverifiable(f"{baseline['inventory']} is not JSON: {e}") from e
+    if not isinstance(held_findings, dict):
+        raise Unverifiable(f"{baseline['inventory']} is not a quality-profiles inventory")
+    security = security_debt(held_findings)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(tools.venv)) as held:
         with open(os.path.join(held, "baseline.json"), "w", encoding="utf-8") as f:
             f.write(git(source, "show", f"HEAD:{baseline['inventory']}"))
@@ -1096,6 +1120,9 @@ def regressions(tools: Toolchain, source: str, spec: dict, extra: list[str], pol
         print(f"::warning title=advisory profiles::{len(warned)} new finding(s) from 0.x profiles "
               f"({', '.join(sorted(advisory))}), not enforced\n{show(warned)}")
     out = []
+    if security:
+        out.append(f"{len(security)} security finding(s) in {baseline['inventory']}: security findings are never "
+                   f"baseline debt; fix them: {', '.join(security[:5])}{' …' if len(security) > 5 else ''}")
     # qp's FAIL means new findings or resolved entries, both handled here; anything but PASS/FAIL is unexpected.
     if new or verdict["result"] not in ("PASS", "FAIL"):
         out.append(f"qp ratchet: {verdict['result']}; {len(new)} finding(s) not in the baseline\n{show(new)}")
