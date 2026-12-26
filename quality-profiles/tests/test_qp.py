@@ -517,6 +517,12 @@ class Parsers(unittest.TestCase):
         tsc = qp.load_profile("typescript", ROOT)["checks"][2]
         found = qp.PARSERS["regex-lines"](done("src/mod.ts(1,24): error TS7006: Parameter 'value' implicitly has an 'any' type.\n"), tsc)
         self.assertEqual((found[0]["rule"], found[0]["path"]), ("TS7006", "src/mod.ts"))
+        # A Next.js route group or dynamic segment puts parentheses and brackets in the path (CTO 2026-12-25 pilot:
+        # every tsc error in such a file was unreadable, so the whole profile could not check).
+        found = qp.PARSERS["regex-lines"](done("src/app/(site)/events/[slug]/page.tsx(64,7): error TS2379: Argument of type 'x'.\n"
+                                                "src/app/(a)(b)/c.ts(1,2): error TS18048: 'h' is possibly 'undefined'.\n"), tsc)
+        self.assertEqual([(f["path"], f["line"], f["rule"]) for f in found],
+                         [("src/app/(site)/events/[slug]/page.tsx", 64, "TS2379"), ("src/app/(a)(b)/c.ts", 1, "TS18048")])
 
     def test_suppression_directives_are_findings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -187,7 +187,7 @@
         2
       ],
       "parser": "regex-lines",
-      "pattern": "^(?P<path>[^(]+)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
+      "pattern": "^(?P<path>.+?)\\((?P<line>\\d+),\\d+\\): error (?P<rule>TS\\d+): (?P<message>.*)$",
       "per_project": "tsconfig.json",
       "tool": "tsc"
     }
@@ -198,13 +198,13 @@
     "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "dfbf36b58320f5f87ef866c5bdc209916aad2ba19ceaf49925c67e424753b145",
+    "profile.json": "835a8951f4f7259f27007935447e19a32bda5d09d4bbaccd02405b5ec23aad91",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
   "coverage_gaps": [
     "gecq:not-type-checked"
   ],
-  "digest": "cdd09842614f0bf1c9cddbe8f41104eb7bc7948048ca8686f5860fdc897a20bc",
+  "digest": "1cb04d1bf5b4869b6be88ddddbd345c4d5beb98b3e7af797dcb3cd7546e2ec88",
   "effective_sources": [
     {
       "argv": [
@@ -5318,5 +5318,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "2.0.0"
+  "version": "3.0.0"
 }
