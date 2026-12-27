@@ -2131,6 +2131,21 @@ class LiveProfiles(unittest.TestCase):
             self.assertIn("ruff:S608", rules)
             self.assertIn("gecq:suppression-noqa", rules)
 
+    def test_typescript_in_an_astro_component_is_parsed_without_the_repositorys_packages(self) -> None:
+        """eslint-plugin-astro looked for @typescript-eslint/parser from the linted repository, so a repository that
+        did not install it had `interface Props` refused as eslint:fatal (axentra-lumen, 2026-12-27). The repository
+        here is outside the profile tree and has no node_modules, as in a real run."""
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "src").mkdir()
+            (repo / "tsconfig.json").write_text('{"include": ["src"]}\n')
+            (repo / "src" / "index.ts").write_text("export const answer = 42;\n")
+            (repo / "src" / "Card.astro").write_text(
+                "---\ninterface Props {\n  title: string;\n}\n\nconst { title } = Astro.props;\n---\n\n<h2>{title}</h2>\n")
+            found = [f for f in qp.run_profile("typescript", repo, ROOT) if f["path"] == "src/Card.astro"]
+            self.assertEqual([f for f in found if f["rule"] == "eslint:fatal"], [], found)
+
     def test_gitignore_and_inline_switches_cannot_hide_a_finding(self) -> None:
         """The reviewer's list: a tracked file added to .gitignore, and directives that switch a tool off."""
         with tempfile.TemporaryDirectory() as directory:

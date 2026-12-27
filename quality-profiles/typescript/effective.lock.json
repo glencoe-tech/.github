@@ -195,16 +195,16 @@
   "configuration": {
     "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
-    "eslint.config.mjs": "7fe0999623e9bd7c08d386bf3c51c27305b079d7c858ec8e68a1601a824d6586",
+    "eslint.config.mjs": "dca1077814b3a5e25f0f358236a66d07a5c406e961ec9db2ba00825c0d195d8c",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
     "prettierignore": "50190ac28895fc0d038a86f58baf38537936b8774a418ab8e0a1d14321ebcb33",
-    "profile.json": "835a8951f4f7259f27007935447e19a32bda5d09d4bbaccd02405b5ec23aad91",
+    "profile.json": "04ff3d55dc31864260a5fd32592117d8637a6d87bc408aa7fbb5a81598956efb",
     "tsconfig.base.json": "98b6eefa58a65113222db0755ee77c2388edafaeb21cb314e796506e00efef74"
   },
   "coverage_gaps": [
     "gecq:not-type-checked"
   ],
-  "digest": "1cb04d1bf5b4869b6be88ddddbd345c4d5beb98b3e7af797dcb3cd7546e2ec88",
+  "digest": "a37b8e1f98ccabcd0834b7b8827afc5eba3aa77753b7ec8463af66bb661ffcec",
   "effective_sources": [
     {
       "argv": [
@@ -5318,5 +5318,5 @@
     "prettier": "3.10.2",
     "tsc": "5.9.3"
   },
-  "version": "3.0.0"
+  "version": "4.0.0"
 }
