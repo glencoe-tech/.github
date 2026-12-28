@@ -496,8 +496,10 @@ def members(root: str, lock: str) -> frozenset[str]:
             text = raw.decode()
             # Every `importers:` block: pnpm 11 and later write the lockfile as two YAML documents, the first
             # for pnpm's own configuration dependencies (importer `.` only), the second for the workspace.
+            # One importer per line: a member's name never crosses a line break, and an importer with nothing
+            # to install is written as an empty flow mapping (`packages/core: {}`), which still names it.
             out = {member for block in re.finditer(r"^importers:\n((?:[ \t]+.*\n|\n)*)", text, re.M)
-                   for member in re.findall(r"^  ['\"]?([^'\"\s:][^'\"]*?)['\"]?:\s*$", block[1], re.M)} - {"."}
+                   for member in re.findall(r"^  ['\"]?([^'\"\s:][^'\"\n]*?)['\"]?:(?:[ \t]*\{\})?[ \t]*$", block[1], re.M)} - {"."}
         elif name == "uv.lock":
             for package in tomllib.loads(raw.decode()).get("package", []):
                 source = package.get("source") or {}

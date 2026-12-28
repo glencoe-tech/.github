@@ -855,6 +855,13 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.uncovered({"packages/next/package.json": self.NPM, "tests/consumer-ts6/package.json": self.NPM,
                                          "packages/other/package.json": self.NPM, "pnpm-lock.yaml": two},
                                         ["pnpm-lock.yaml"]), ["packages/other/package.json"])
+        # An importer with nothing to install is `{}` on its own line. It must not swallow the importer after it
+        # (glencoe-tech/mosaic: `packages/core: {}` hid `packages/next`, so its scan was refused as uncovered).
+        empty = ("lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies: {}\n\n  packages/core: {}\n\n"
+                 "  packages/next:\n    dependencies: {}\n\n  'tests/quoted': {}\n\npackages:\n\n  b@1.0.0:\n    resolution: {}\n")
+        self.assertEqual(self.uncovered({"packages/core/package.json": self.NPM, "packages/next/package.json": self.NPM,
+                                         "tests/quoted/package.json": self.NPM, "packages/other/package.json": self.NPM,
+                                         "pnpm-lock.yaml": empty}, ["pnpm-lock.yaml"]), ["packages/other/package.json"])
         self.assertEqual(self.uncovered({"docs/package.json": self.NPM, "yarn.lock": ""}, ["yarn.lock"]), ["docs/package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["sub/package-lock.json"]), ["package.json"])
         self.assertEqual(self.uncovered({"package.json": self.NPM}, ["requirements.lock"]), ["package.json"])
