@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -441,11 +442,12 @@ class Quality(Repository):
 
     def test_the_toolchain_library_path_reaches_a_command(self):
         """setup-python's Python on a self-hosted runner loads libpython through LD_LIBRARY_PATH."""
-        os.environ["LD_LIBRARY_PATH"] = "/toolcache/Python/3.15.3/x64/lib"
-        self.addCleanup(os.environ.pop, "LD_LIBRARY_PATH")
-        check = "import os,sys; sys.exit(os.environ.get('LD_LIBRARY_PATH') != '/toolcache/Python/3.15.3/x64/lib')"
-        self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c", check]]))
-        self.assertEqual(self.check("quality")[0], 0)
+        # Prepended to the real value, which this interpreter itself may need, and restored afterwards.
+        path = os.pathsep.join(filter(None, ["/toolcache/Python/3.15.3/x64/lib", os.environ.get("LD_LIBRARY_PATH")]))
+        with unittest.mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": path}):
+            check = f"import os,sys; sys.exit(os.environ.get('LD_LIBRARY_PATH') != {path!r})"
+            self.rebase_contract(lambda c: c["quality"].update(commands=[[sys.executable, "-c", check]]))
+            self.assertEqual(self.check("quality")[0], 0)
 
     def test_test_counts(self):
         self.assertEqual(self.reporting({"numTotalTests": 5, "numPassedTests": 5}, 5)[0], 0)
