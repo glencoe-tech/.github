@@ -799,7 +799,10 @@ def quality_under(source: str, ref: str, declared: dict) -> list[str]:
         git(source, "archive", "--format=tar", "-o", tar, ref, POLICY_DIR)
         subprocess.run(["tar", "-xf", tar, "-C", scratch], check=True)
         report = os.path.join(scratch, "tests.json")
-        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "RUNNER_TEMP") if k in os.environ} | {"CI": "true"}
+        # LD_LIBRARY_PATH is the trusted job's own, set by setup-python: on a self-hosted runner its Python is
+        # linked against a libpython that only that path finds. No credential travels in it.
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "RUNNER_TEMP", "LD_LIBRARY_PATH")
+               if k in os.environ} | {"CI": "true"}
         for command in spec["commands"]:
             argv = [a.replace("{policy}", os.path.join(scratch, POLICY_DIR)).replace("{report}", report) for a in command]
             if run(argv, source, env):
