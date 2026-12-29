@@ -43,6 +43,15 @@ Repository instructions may be stricter; they may not weaken that standard.
   on a Worker, even in a pipeline: each deploys the last uploaded version. No change by hand, no
   dashboard edit. Builds Cloudflare runs from git (Workers Builds, Pages git builds, their previews)
   are exempt.
+- **Build on the templates.** A new service or site starts from the current release of its Glencoe
+  template (`glencoe-go-template`, `glencoe-fastapi-template`, `glencoe-website-template`) and takes
+  later releases (`copier update` for the backend templates). What a template already solves
+  (logging and redaction, metrics, tracing, request IDs, configuration and secrets, auth, probes,
+  lifecycle, HTTP hardening, CI gates) is taken from it, never rewritten; the service writes only its
+  own business logic. If the template lacks something or gets it wrong, fix the template first, then
+  take the release. A deliberate deviation is recorded in the repository with its reason. A client
+  repository whose contract makes template code background IP takes it only once scheduled;
+  until then it meets the same standard with its own code.
 - Preserve repository-specific architecture and conventions; standardize behavior, not filenames.
 - **Environment lifecycle is part of completion.** Use the declared Docker/container environment
   for dependency installation, builds, testing, and packaging. A necessary native/local fallback
