@@ -1,6 +1,6 @@
 {
   "name": "typescript",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "not_analysed": ["eslint:fatal"],
   "coverage_gaps": ["gecq:not-type-checked"],
   "applies": [

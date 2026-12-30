@@ -83,6 +83,11 @@ const config = [
   },
   // Astro components.
   ...astro.configs.recommended,
+  // The frontmatter and <script> blocks of an Astro component are TypeScript. eslint-plugin-astro picks a
+  // parser for them by looking for @typescript-eslint/parser from the repository being linted, so a
+  // repository without that package had `interface Props` refused as a parse error (eslint:fatal).
+  // Name the profile's own parser instead: the result no longer depends on the repository's packages.
+  { files: ["**/*.astro"], languageOptions: { parserOptions: { parser: tseslint.parser, extraFileExtensions: [".astro"] } } },
   { files: ["**/*.astro", "**/*.astro/*.ts", "**/*.astro/*.js"], ...tseslint.configs.disableTypeChecked },
   {
     files: TESTS,
