@@ -410,8 +410,14 @@ quality-profiles/toolchain/qualify.sh > qualification.json     # exit 0 only whe
 quality-profiles/toolchain/qualify.sh selftest                 # any other qp.py command
 ```
 
-No workflow runs this. Where the image runs in CI is the infrastructure owner's decision, and the
-required policy workflow that will call these profiles is GECI-001's.
+`.github/workflows/quality-profiles-check.yml` runs the release qualification on every pull request
+to `main` and every push to it, in the image built from the change's own Dockerfile for the runner's
+architecture. A Renovate update to a tool, a fixture or the Node pins therefore fails there when it
+leaves a lock stale or a fixture that no longer fails. The workflow has no `paths:` filter, so the
+check always reports: a pull request that changes nothing under `quality-profiles/` (or the workflow
+itself) succeeds in seconds with a notice saying it was skipped and why; the profiles do not read
+anything outside `quality-profiles/`. It runs on a standard GitHub-hosted runner, which costs nothing
+in this public repository; the estate's self-hosted runner group does not admit public repositories.
 
 ## Use
 
@@ -545,8 +551,9 @@ findings in that package, `unused` among them, are not seen. A file for another 
 - Container base images pinned by digest: hadolint has no rule for it.
 - The linux/arm64 image is qualified. The linux/amd64 image builds, but qualifying it needs a native
   x86_64 host: under emulation the Go toolchain crashes and the memory allocator in ruff prints a
-  warning into its output, so go and python fail. `.github/workflows/quality-profiles-qualify.yml`
-  (dispatch only) builds and qualifies it on a GitHub-hosted runner; the run is the record.
+  warning into its output, so go and python fail. `.github/workflows/quality-profiles-check.yml` qualifies
+  it natively on every pull request that changes the profiles, and `quality-profiles-qualify.yml`
+  (dispatch only) produces the release record on a GitHub-hosted runner; the run is the record.
 
 ## Changing a profile
 
@@ -555,4 +562,4 @@ findings in that package, `unused` among them, are not seen. A file for another 
 3. `qp.py classify` the old lock against the new. A refusal means a major version and the CTO's
    approval.
 4. Add or update fixtures so every material rule still has one that fails with it.
-5. `toolchain/qualify.sh` reports `QUALIFIED`.
+5. `toolchain/qualify.sh` reports `QUALIFIED`, and the pull request's `quality-profiles check` passes.

@@ -1,0 +1,87 @@
+name: quality-profiles check
+
+# Every pull request proves the quality profiles still qualify: `qp.py qualify` (each lock matches what
+# the pinned tools report, every pass and fail fixture behaves, the test suite runs with nothing skipped)
+# in the toolchain image built from the pull request's own Dockerfile, with no network.
+# No `paths:` filter, so the check always reports. The job skips the work only when the pull request
+# touches nothing under SURFACE, and says so in the log.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read # checkout only
+
+concurrency:
+  group: quality-profiles-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: quality-profiles check
+    # Hosted: standard runners are free in a public repository, and the estate's self-hosted runner
+    # group refuses public repositories (allows_public_repositories: false), so a fork cannot reach it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # What the profiles are made of: qp.py, every profile, the Node pins, the toolchain, and this gate.
+      SURFACE: quality-profiles .github/workflows/quality-profiles-check.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request's merge commit and its first parent, the base it is tested against.
+          fetch-depth: 2
+      - name: does this change touch the profiles
+        id: surface
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "$EVENT: qualifying the profiles on every push to main"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fail closed: anything but a two-parent merge commit means the change cannot be measured.
+          if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -ne 3 ]; then
+            echo "HEAD is not the pull request's merge commit; qualifying the profiles"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          read -ra surface <<< "$SURFACE"
+          changed="$(git diff --name-only HEAD^1 HEAD -- "${surface[@]}")"
+          if [ -n "$changed" ]; then
+            printf 'this pull request changes the profiles:\n%s\n' "$changed"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=quality-profiles check skipped::this pull request changes nothing under: $SURFACE, so it cannot change whether the profiles qualify. Nothing was built or run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: build the toolchain image from this change
+        if: steps.surface.outputs.run == 'true'
+        # Native architecture; TARGETARCH is passed too because the legacy builder does not set it. The base
+        # image is pinned by digest, so the pull is anonymous, with an empty Docker configuration.
+        run: |
+          case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "::error::unsupported $(uname -m)"; exit 1 ;; esac
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          mkdir -p "$DOCKER_CONFIG"
+          docker build -q --platform "linux/$arch" --build-arg "TARGETARCH=$arch" \
+            -f quality-profiles/toolchain/Dockerfile -t gecq-qp-toolchain quality-profiles
+      - name: qualify
+        if: steps.surface.outputs.run == 'true'
+        run: |
+          set +e
+          quality-profiles/toolchain/qualify.sh > "$RUNNER_TEMP/qualification.json"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/qualification.json"
+          {
+            echo "### quality profiles: $(jq -r '.result // "no record"' "$RUNNER_TEMP/qualification.json")"
+            jq -r '.profiles // {} | to_entries[] | select(.value.result != "PASS")
+              | "- **\(.key)**: \([.value.error // empty] + (.value.selftest_failures // []) | join("; "))"' "$RUNNER_TEMP/qualification.json"
+            jq -r '.tests // empty | "- tests: \(.summary) (ran \(.ran), skipped \(.skipped))"' "$RUNNER_TEMP/qualification.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
