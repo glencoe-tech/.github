@@ -193,7 +193,7 @@
     }
   },
   "configuration": {
-    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package-lock.json": "73ed08159a1b589e6cf0fb62227c7d93a68145e79d1bf79f6556227d87f3dda4",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
     "eslint.config.mjs": "dca1077814b3a5e25f0f358236a66d07a5c406e961ec9db2ba00825c0d195d8c",
     "prettier.config.mjs": "c01d008eb162ee24b505fe8cecd995fcbebc1af56f69fddbbb30d4b326d44a65",
@@ -204,7 +204,7 @@
   "coverage_gaps": [
     "gecq:not-type-checked"
   ],
-  "digest": "a37b8e1f98ccabcd0834b7b8827afc5eba3aa77753b7ec8463af66bb661ffcec",
+  "digest": "de483b13e8eafa19ebe28314dd88ed42b7a76d28db0ff309d47bb9f263bb1d2b",
   "effective_sources": [
     {
       "argv": [
