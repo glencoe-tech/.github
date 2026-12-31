@@ -28,7 +28,8 @@ jobs:
     timeout-minutes: 30
     env:
       # What the profiles are made of: qp.py, every profile, the Node pins, the toolchain, and this gate.
-      SURFACE: quality-profiles .github/workflows/quality-profiles-check.yml
+      # The root .gitattributes can rewrite their checked-out bytes (eol), so it counts too.
+      SURFACE: quality-profiles .github/workflows/quality-profiles-check.yml .gitattributes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
