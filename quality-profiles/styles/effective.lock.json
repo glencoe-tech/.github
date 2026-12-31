@@ -65,14 +65,14 @@
     }
   },
   "configuration": {
-    "../package-lock.json": "81c055cbe08bc733aa51bf0b887acad2967e3fd679fbbcc385e9570ff30281b1",
+    "../package-lock.json": "73ed08159a1b589e6cf0fb62227c7d93a68145e79d1bf79f6556227d87f3dda4",
     "../package.json": "caafcdc6cb20c569b6d0d67c63433946d289f0d53d065f0924dc2254ac2742fb",
     "ignore": "5549decb233c502bdcd2d3e0fcc4e7faac2c2cea5d60a7e330f62a16c4185283",
     "prettier.config.mjs": "02a886728843c126be3983b4036d9e4ff7bcdd0b980b6a745ef7ccaa33edb6d2",
     "profile.json": "ee0943c511813ea728e663a1adbeaa48fa68040243579b7723393dae6d82505b",
     "stylelint.config.mjs": "1e06a42825e5e39bc27f994fcfbc129508ff182727d0d7f4262927f97f4429c9"
   },
-  "digest": "3bf5556cfa9306e09c6f963d6361da4914049cb2c52ada1cd0a80b07bbc28ae7",
+  "digest": "c8330f88720363e9c434cc560f74f621093cb32c25509237755604a4c85090ce",
   "effective_sources": [
     {
       "argv": [
