@@ -387,6 +387,13 @@ PYTHON_LOCKS = {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.to
 UNSCANNED_DIRS = {"node_modules", "vendor", "testdata"}
 
 
+def toml_string(text: str) -> str:
+    """A TOML basic string. JSON's ASCII escapes write a non-BMP character as a surrogate pair, which TOML
+    refuses (osv-scanner then exits 127), so characters are written as UTF-8; DEL is the one control
+    character JSON leaves bare that TOML does not allow."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, list[str]]:
     """The osv-scanner config holding the exceptions at `ref` that are in effect today, and the refusals.
 
@@ -422,7 +429,7 @@ def osv_ignores(source: str, ref: str, proposed: bool = False) -> tuple[str, lis
             out.append(f"{where}: entry {n + 1} ({e['id']}) is in effect until {until}: it must end after today and "
                        f"within {OSV_MAX_DAYS} days")
         elif until.toordinal() > today:
-            config.append(f"[[IgnoredVulns]]\nid = {json.dumps(e['id'])}\nreason = {json.dumps(e['reason'])}\n"
+            config.append(f"[[IgnoredVulns]]\nid = {toml_string(e['id'])}\nreason = {toml_string(e['reason'])}\n"
                           f"effectiveUntil = {until.isoformat()}\n")
         else:
             print(f"exception for {e['id']} ended {until}: not applied")

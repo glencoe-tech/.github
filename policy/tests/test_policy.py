@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import unittest.mock
 from datetime import date
@@ -808,6 +809,16 @@ class Vulnerabilities(Repository):
         git(self.dir, "checkout", "-q", "-B", "main", "base")
         self.refuses(self.except_new("[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\n"), "must have exactly")
 
+    def test_an_exception_reason_beyond_ascii_reaches_the_scanner_as_valid_toml(self):
+        # json.dumps' default escapes a non-BMP character as a surrogate pair, which TOML refuses (osv-scanner exited 127).
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, '[[IgnoredVulns]]\nid = "GHSA-new"\nreason = "no fix yet \U0001f980 caf\u00e9 \\u007f \\" \\\\"\n'
+                                       f"effectiveUntil = {until}\n")
+        self.commit()
+        config, refused = policy.osv_ignores(self.dir, "HEAD")
+        self.assertEqual(refused, [])
+        self.assertEqual(tomllib.loads(config)["IgnoredVulns"][0]["reason"], 'no fix yet \U0001f980 caf\u00e9 \x7f " \\')
+
     def test_an_expired_exception_on_the_base_still_reads(self):
         self.write(policy.OSV_IGNORED, "[[IgnoredVulns]]\nid = 'GHSA-new'\nreason = 'r'\neffectiveUntil = 2020-01-01\n")
         self.commit()
@@ -1061,6 +1072,17 @@ class OsvScanner(Repository):
     def test_a_base_exception_is_honoured(self):
         until = date.fromordinal(date.today().toordinal() + 30).isoformat()
         self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'test'\neffectiveUntil = {until}\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write("package-lock.json", lockfile(minimist="1.2.5"))
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_a_base_exception_with_a_reason_beyond_ascii_is_honoured(self):
+        until = date.fromordinal(date.today().toordinal() + 30).isoformat()
+        self.write(policy.OSV_IGNORED, f"[[IgnoredVulns]]\nid = 'GHSA-xvch-5gv4-984h'\nreason = 'awaiting upstream \U0001f980'\n"
+                                       f"effectiveUntil = {until}\n")
         self.commit()
         git(self.dir, "branch", "-f", "base")
         self.write("package-lock.json", lockfile(minimist="1.2.5"))

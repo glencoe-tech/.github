@@ -91,6 +91,9 @@ format and only as `[[IgnoredVulns]]` entries, each with an `id`, a `reason` and
 `effectiveUntil` date after today and no more than 366 days ahead, each `id` once. No exception is
 silent or indefinite: the policy hands osv-scanner only the entries whose date is still ahead (osv-scanner
 itself would read a year-1 date as never ending), so once the date passes the finding is refused again.
+The `id` and `reason` may hold any Unicode text: the policy writes them to osv-scanner's configuration as
+UTF-8 TOML strings, so a character outside the Basic Multilingual Plane (an emoji, say) reaches the
+scanner intact.
 
 ## Dependency vulnerabilities
 
