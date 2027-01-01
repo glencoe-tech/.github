@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -535,7 +536,9 @@ class IndexNow(unittest.TestCase):
             action = f.read()
         gate = next(line for line in action.splitlines() if "inputs.indexnow-key != ''" in line)
         self.assertIn("(github.event_name == 'push' && steps.seo.outputs.deployed == 'true')", gate)
-        self.assertIn("(github.event_name == 'schedule' && steps.seo.outputs.live == 'true')", gate)
+        self.assertIn("((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') "
+                      "&& steps.seo.outputs.live == 'true')", gate)
+        self.assertIn('--wait-only --production', action)  # a preview build of the same commit never counts
         self.assertNotIn("pull_request", gate)  # previews never submit
         self.assertIn("refs/heads/{0}', github.event.repository.default_branch", gate)
         schedule, wait = action.index('if [ "$EVENT" = schedule ]'), action.index("--wait-only")
@@ -544,6 +547,25 @@ class IndexNow(unittest.TestCase):
         self.assertLess(wait, mark)  # written only after the wait returned successfully (set -e)
         self.assertNotIn("seo-standard-deployed", action)  # no shared marker another invocation could leave
         self.assertIn("name: ${{ steps.indexnow.outputs.name }}", action)  # one ledger per site and workflow
+
+    def test_a_called_seo_workflow_keeps_the_ledger_of_seo_yml(self):
+        with open(os.path.join(os.path.dirname(seo.__file__), "action.yml"), encoding="utf-8") as f:
+            action = f.read()
+        start = action.index('        WORKFLOW="$WORKFLOW_REF"\n')
+        naming = "\n".join(line[8:] for line in action[start:].splitlines()[:2]) + '\nprintf %s "$WORKFLOW"'
+
+        def name(ref, ledger):
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REPO": "o/r", "WORKFLOW_REF": ref,
+                   "LEDGER_WORKFLOW": ledger}
+            workflow = subprocess.run(["bash", "-c", naming], env=env, capture_output=True, text=True).stdout
+            return seo.ledger_name("https://example.com/", workflow)
+
+        own = name("o/r/.github/workflows/seo.yml@refs/heads/develop", "")
+        # Called by the promoting workflow, whose ref github.workflow_ref names: the same ledger.
+        self.assertEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", ".github/workflows/seo.yml"), own)
+        self.assertEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", "./.github/workflows/seo.yml"), own)
+        self.assertNotEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", ""), own)
+        self.assertNotIn("workflow_run", action)
 
     def test_the_hosted_key_is_verified_first_and_a_failed_first_run_is_not_a_baseline(self):
         t = self.site()
@@ -970,6 +992,30 @@ class PreviewResolution(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "concluded failure"):
             self.wait(h)
 
+    def test_production_waits_for_the_production_build_never_a_preview_of_the_same_commit(self):
+        prod = dict(self.WORKERS, id=5, status="in_progress", conclusion=None,
+                    details_url="https://dash.cloudflare.com/acc/workers/services/view/peeps-web/production/builds/9b")
+        # The branch preview finished first; production is still building: wait for production.
+        h, _ = self.api({"check_runs": [self.WORKERS]}, {"check_runs": [self.WORKERS, prod]},
+                        {"check_runs": [self.WORKERS, dict(prod, status="completed", conclusion="success")]})
+        run = seo.wait_for_check(h, "o/r", "abc", "Workers Builds: peeps-web", "tok", 60, 1,
+                                 iter(range(100)).__next__, lambda s: None, production=True)
+        self.assertEqual(run["id"], 5)
+        # A newer preview re-run never replaces the production result.
+        done = dict(prod, status="completed", conclusion="success")
+        h, _ = self.api({"check_runs": [done, dict(self.WORKERS, id=9)]})
+        run = seo.wait_for_check(h, "o/r", "abc", "Workers Builds: peeps-web", "tok", 60, 1,
+                                 iter(range(100)).__next__, lambda s: None, production=True)
+        self.assertEqual(run["id"], 5)
+        # Only a preview exists: production never built, so the wait fails (never a pass on the preview).
+        h, _ = self.api(*[{"check_runs": [self.WORKERS]}] * 10)
+        with self.assertRaisesRegex(RuntimeError, "did not complete"):
+            seo.wait_for_check(h, "o/r", "abc", "Workers Builds: peeps-web", "tok", 5, 1,
+                               iter(range(100)).__next__, lambda s: None, production=True)
+        # Without production (preview mode), the newest run answers as before.
+        h, _ = self.api({"check_runs": [done, dict(self.WORKERS, id=9)]})
+        self.assertEqual(self.wait(h)["id"], 9)
+
     def test_requests_never_outlast_the_deadline(self):
         h, _ = self.api({"check_runs": [self.WORKERS]})
         h.timeout = 20
@@ -1045,6 +1091,7 @@ class Cli(unittest.TestCase):
         base = ["preview", "--repo", "o/r", "--sha", "abc", "--check", "Cloudflare Pages"]
         self.assertEqual(self.main(base, ok)[:2], (0, "https://a078b749.site.pages.dev\n"))
         self.assertEqual(self.main(base + ["--wait-only"], ok)[:2], (0, ""))
+        self.assertEqual(self.main(base + ["--wait-only", "--production"], ok)[:2], (0, ""))  # Pages: never a Workers preview
         nourl = {("GET", url): R(200, json.dumps({"check_runs": [{"status": "completed", "conclusion": "success"}]}).encode())}
         self.assertEqual(self.main(base, nourl)[0], 2)
         bad = {("GET", url): R(200, json.dumps({"check_runs": [{"status": "completed", "conclusion": "failure"}]}).encode())}

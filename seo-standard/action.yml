@@ -2,9 +2,9 @@ name: seo-standard
 description: >-
   The Glencoe Website SEO Standard check (glencoe-tech/governance docs/WEBSITE-SEO-STANDARD.md).
   On a pull request it waits for the deploy check to build the preview and audits that preview as
-  the production site it will become; on a push to the default branch it waits for the deploy and
-  audits the live site. Critical findings fail; warnings are annotations. Reference by full commit
-  SHA: glencoe-tech/.github/seo-standard@<sha>.
+  the production site it will become; on a push to the default branch (including a promoting run that
+  calls the site's seo workflow), it waits for the production deploy and audits the live site.
+  Critical findings fail; warnings are annotations. Reference by full commit SHA: glencoe-tech/.github/seo-standard@<sha>.
 
 # A composite action: the engine that runs is exactly the one at the SHA the caller pinned, read
 # from $GITHUB_ACTION_PATH. Standard-library Python 3.11+ (preinstalled on GitHub-hosted runners).
@@ -48,11 +48,19 @@ inputs:
     description: Token that can read check runs on this repository (and, for IndexNow, its artifacts).
     required: false
     default: ${{ github.token }}
+  ledger-workflow:
+    description: >-
+      The workflow file that owns the IndexNow ledger, e.g. .github/workflows/seo.yml. Empty: the
+      running workflow. Set it when the same workflow also runs as a reusable workflow (a promoting
+      caller runs it after a release), because there github.workflow_ref names the caller.
+    required: false
+    default: ""
   indexnow-key:
     description: >-
       The site's IndexNow key (public by design; the site serves it at /<key>.txt). Empty: no
-      IndexNow. Submits on the default branch only: on a push after this invocation's deploy check
-      succeeded, or on a scheduled run against the live site. Only canonical, indexable URLs whose
+      IndexNow. Submits on the default branch only: on a push after this invocation's production
+      deploy check succeeded, or on a scheduled or manual run against
+      the live site. Only canonical, indexable URLs whose
       content changed since IndexNow last accepted them. The first run records a baseline and
       submits nothing. The ledger is a 90-day artifact: a weekly schedule refreshes it between deploys.
     required: false
@@ -95,11 +103,11 @@ runs:
             echo "Auditing preview $base"
             args+=(--base "$base") ;;
           production)
-            if [ "$EVENT" = schedule ]; then
-              # A scheduled run audits what is live now; there is no deploy to wait for.
+            if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
+              # A scheduled or manual run audits what is live now; there is no deploy to wait for.
               echo "live=true" >> "$GITHUB_OUTPUT"
             elif [ -n "$CHECK" ]; then
-              python3 -I "$ENGINE" preview --repo "$REPO" --sha "$HEAD_SHA" --check "$CHECK" --timeout "$TIMEOUT" --wait-only
+              python3 -I "$ENGINE" preview --repo "$REPO" --sha "$HEAD_SHA" --check "$CHECK" --timeout "$TIMEOUT" --wait-only --production
               echo "deployed=true" >> "$GITHUB_OUTPUT"  # this invocation's deploy check succeeded
             fi ;;
           artifact) args+=(--dist "$DIST") ;;
@@ -107,12 +115,13 @@ runs:
         python3 -I "$ENGINE" "${args[@]}"
 
     # IndexNow runs even when the audit found problems: it submits only URLs that are eligible on
-    # their own. It runs on the default branch only: on a push after this invocation's deploy check
-    # succeeded, or on a scheduled run against the live site (which refreshes the ledger between deploys
-    # and catches changes made outside a deploy). A refusal never fails the job.
+    # their own. It runs on the default branch only: on a push after this invocation's production
+    # deploy check succeeded, or on a scheduled or manual run against the live site (which
+    # refreshes the ledger between deploys and catches changes made outside a deploy). A refusal never
+    # fails the job.
     - name: IndexNow (changed canonical URLs, after the deploy)
       id: indexnow
-      if: ${{ always() && inputs.indexnow-key != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && ((github.event_name == 'push' && steps.seo.outputs.deployed == 'true') || (github.event_name == 'schedule' && steps.seo.outputs.live == 'true')) }}
+      if: ${{ always() && inputs.indexnow-key != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && ((github.event_name == 'push' && steps.seo.outputs.deployed == 'true') || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.seo.outputs.live == 'true')) }}
       shell: bash
       env:
         ENGINE: ${{ github.action_path }}/seo_standard.py
@@ -123,9 +132,13 @@ runs:
         BRANCH: ${{ github.event.repository.default_branch }}
         REPO: ${{ github.repository }}
         SHA: ${{ github.sha }}
-        WORKFLOW: ${{ github.workflow_ref }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        LEDGER_WORKFLOW: ${{ inputs.ledger-workflow }}
       run: |
         set -uo pipefail
+        # The same name whether seo.yml runs itself or is called by the promoting workflow.
+        WORKFLOW="$WORKFLOW_REF"
+        [ -z "$LEDGER_WORKFLOW" ] || WORKFLOW="$REPO/${LEDGER_WORKFLOW#./}"
         mkdir -p "$RUNNER_TEMP/seo-standard-ledger"
         name=$(python3 -I "$ENGINE" indexnow --canonical "$CANONICAL" --key x --ledger-out /dev/null \
           --workflow "$WORKFLOW" --print-ledger-name) || { echo "::warning::IndexNow could not name its ledger"; exit 0; }

@@ -120,8 +120,22 @@ and `indexnow-key: <key>` under `with:`.
 
 - **When:** on the default branch only. On a push, only after this invocation's deploy check
   succeeded for that commit (a step output, never a shared file); a failed or skipped deploy
-  submits nothing. On a scheduled run, against what is live, with no deploy to wait for. Pull
-  requests and previews never submit.
+  submits nothing. Only a production build answers: a Workers Builds preview build of the same commit
+  is ignored. On a scheduled or manual (`workflow_dispatch`) run, against what is live, with no deploy
+  to wait for. Pull requests and previews never submit.
+- **Promotion repositories:** where a workflow advances the production branch with `GITHUB_TOKEN`,
+  that push starts no workflow. The promoting workflow then calls the site's `seo.yml` as a reusable
+  workflow, in a job after the promotion (`needs: promote`, read-only permissions). That run is the
+  promoting push run, so it audits and submits for the promoted commit. `seo.yml` adds
+  `workflow_call:` and `workflow_dispatch:` to `on:`, moves `concurrency` to its job (so the called
+  run queues with the others), and sets
+  `ledger-workflow: .github/workflows/seo.yml`: inside a called workflow `github.workflow_ref` names
+  the caller, and without it the release runs and the weekly runs would keep two ledgers.
+
+  The ledger belongs to the default branch. When a repository makes its promotion branch the default,
+  run `seo.yml` once by hand on it (`gh workflow run seo.yml --ref <branch>`) before the first
+  promotion. Otherwise that promotion records a baseline from content that is already new, and its
+  changed URLs are never submitted.
 - **What:** only eligible sitemap URLs. An eligible URL is on the production origin (scheme, host
   and port), has no `#fragment`, is allowed for Bingbot, answers 200, is not `noindex`, and names
   exactly itself as canonical. The canonical is required, and is resolved against `<base href>`.

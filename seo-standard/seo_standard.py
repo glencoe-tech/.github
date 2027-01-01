@@ -954,8 +954,15 @@ def preview_url(run: dict, workers_subdomain: str = "") -> str | None:
     return None
 
 
-def latest_run(http: Http, url: str, hdrs: dict) -> dict | None:
-    """The newest check run of every page of the listing (a re-run supersedes the runs before it)."""
+def is_workers_preview(run: dict) -> bool:
+    """A Workers Builds preview build. A promoted commit is built twice under one check name: first as a
+    branch preview, then for production."""
+    return bool(WORKERS_BUILD.search(run.get("details_url") or ""))
+
+
+def latest_run(http: Http, url: str, hdrs: dict, production: bool = False) -> dict | None:
+    """The newest check run of every page of the listing (a re-run supersedes the runs before it).
+    With production, preview builds are ignored, so only the production build can answer."""
     runs: list[dict] = []
     while url:
         r = http.get(url, hdrs)
@@ -964,13 +971,16 @@ def latest_run(http: Http, url: str, hdrs: dict) -> dict | None:
         runs += json.loads(r.body).get("check_runs", [])
         m = NEXT_LINK.search(r.header("link"))
         url = m.group(1) if m else ""
+    if production:
+        runs = [c for c in runs if not is_workers_preview(c)]
     # Ids grow with creation, so the highest id is the newest run, queued or not.
     return max(runs, key=lambda c: c.get("id") or 0, default=None)
 
 
 def wait_for_check(http: Http, repo: str, sha: str, name: str, token: str, timeout: float = 900,
-                   interval: float = 15, clock=time.monotonic, sleep=time.sleep) -> dict:
-    """The newest check run `name` on `sha`, once complete; RuntimeError on failure or timeout."""
+                   interval: float = 15, clock=time.monotonic, sleep=time.sleep, production: bool = False) -> dict:
+    """The newest check run `name` on `sha` (production: of a production build), once complete;
+    RuntimeError on failure or timeout."""
     url = (f"https://api.github.com/repos/{repo}/commits/{sha}/check-runs?"
            + urllib.parse.urlencode({"check_name": name, "filter": "all", "per_page": 100}))
     hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
@@ -978,7 +988,7 @@ def wait_for_check(http: Http, repo: str, sha: str, name: str, token: str, timeo
     while True:
         http.timeout = max(1.0, min(http.timeout, deadline - clock()))
         try:
-            run = latest_run(http, url, hdrs)
+            run = latest_run(http, url, hdrs, production)
         except ConnectionError as e:
             raise RuntimeError(f"reading check runs failed: {e}") from e
         if run and run.get("status") == "completed":
@@ -1032,6 +1042,7 @@ def main(argv: list[str] | None = None, http: Http | None = None, env=os.environ
     p.add_argument("--workers-subdomain", default="", help="the account's workers.dev subdomain")
     p.add_argument("--timeout", type=float, default=900)
     p.add_argument("--wait-only", action="store_true", help="only wait for the check to succeed")
+    p.add_argument("--production", action="store_true", help="wait for the production build, never a preview build")
     n = sub.add_parser("indexnow")
     n.add_argument("--canonical", required=True)
     n.add_argument("--sitemap", action="append", default=[])
@@ -1103,7 +1114,8 @@ def main(argv: list[str] | None = None, http: Http | None = None, env=os.environ
 
     if args.command == "preview":
         try:
-            run = wait_for_check(http, args.repo, args.sha, args.check, env.get("GITHUB_TOKEN", ""), args.timeout)
+            run = wait_for_check(http, args.repo, args.sha, args.check, env.get("GITHUB_TOKEN", ""), args.timeout,
+                                 production=args.production)
         except RuntimeError as e:
             print(f"preview: {e}", file=sys.stderr)
             return 2
