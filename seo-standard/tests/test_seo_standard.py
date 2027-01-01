@@ -535,8 +535,7 @@ class IndexNow(unittest.TestCase):
         with open(os.path.join(os.path.dirname(seo.__file__), "action.yml"), encoding="utf-8") as f:
             action = f.read()
         gate = next(line for line in action.splitlines() if "inputs.indexnow-key != ''" in line)
-        self.assertIn("((github.event_name == 'push' || github.event_name == 'workflow_run') "
-                      "&& steps.seo.outputs.deployed == 'true')", gate)
+        self.assertIn("(github.event_name == 'push' && steps.seo.outputs.deployed == 'true')", gate)
         self.assertIn("((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') "
                       "&& steps.seo.outputs.live == 'true')", gate)
         self.assertIn('--wait-only --production', action)  # a preview build of the same commit never counts
@@ -549,27 +548,24 @@ class IndexNow(unittest.TestCase):
         self.assertNotIn("seo-standard-deployed", action)  # no shared marker another invocation could leave
         self.assertIn("name: ${{ steps.indexnow.outputs.name }}", action)  # one ledger per site and workflow
 
-    def test_a_promotion_run_is_accepted_only_as_a_successful_push_run_of_the_default_branch(self):
+    def test_a_called_seo_workflow_keeps_the_ledger_of_seo_yml(self):
         with open(os.path.join(os.path.dirname(seo.__file__), "action.yml"), encoding="utf-8") as f:
             action = f.read()
-        start = action.index('        if [ "$EVENT" = workflow_run ]; then')
-        end = action.index("        fi\n        fi\n", start) + len("        fi\n        fi\n")
-        guard = "set -euo pipefail\n" + "\n".join(line[8:] for line in action[start:end].splitlines())
-        ok = {"EVENT": "workflow_run", "REPO": "o/r", "RUN_EVENT": "push", "RUN_CONCLUSION": "success",
-              "RUN_REPO": "o/r", "RUN_BRANCH": "develop", "DEFAULT_BRANCH": "develop"}
+        start = action.index('        WORKFLOW="$WORKFLOW_REF"\n')
+        naming = "\n".join(line[8:] for line in action[start:].splitlines()[:2]) + '\nprintf %s "$WORKFLOW"'
 
-        def run(**change):
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **ok, **change}
-            return subprocess.run(["bash", "-c", guard], env=env, capture_output=True, text=True).returncode
+        def name(ref, ledger):
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REPO": "o/r", "WORKFLOW_REF": ref,
+                   "LEDGER_WORKFLOW": ledger}
+            workflow = subprocess.run(["bash", "-c", naming], env=env, capture_output=True, text=True).stdout
+            return seo.ledger_name("https://example.com/", workflow)
 
-        self.assertEqual(run(), 0)
-        for change in ({"RUN_EVENT": "pull_request"}, {"RUN_EVENT": "schedule"}, {"RUN_CONCLUSION": "failure"},
-                       {"RUN_CONCLUSION": ""}, {"RUN_REPO": "fork/r"}, {"RUN_BRANCH": "feature"}):
-            self.assertEqual(run(**change), 2, change)
-        self.assertEqual(run(EVENT="push", RUN_EVENT="", RUN_CONCLUSION="", RUN_REPO="", RUN_BRANCH=""), 0)
-        # The promoted commit, not the default branch's newer head, is audited and recorded.
-        self.assertIn("github.event.workflow_run.head_sha || github.sha", action)
-        self.assertEqual(action.count("github.event.workflow_run.head_sha"), 2)
+        own = name("o/r/.github/workflows/seo.yml@refs/heads/develop", "")
+        # Called by the promoting workflow, whose ref github.workflow_ref names: the same ledger.
+        self.assertEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", ".github/workflows/seo.yml"), own)
+        self.assertEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", "./.github/workflows/seo.yml"), own)
+        self.assertNotEqual(name("o/r/.github/workflows/gecq-policy.yml@refs/heads/develop", ""), own)
+        self.assertNotIn("workflow_run", action)
 
     def test_the_hosted_key_is_verified_first_and_a_failed_first_run_is_not_a_baseline(self):
         t = self.site()

@@ -124,28 +124,18 @@ and `indexnow-key: <key>` under `with:`.
   is ignored. On a scheduled or manual (`workflow_dispatch`) run, against what is live, with no deploy
   to wait for. Pull requests and previews never submit.
 - **Promotion repositories:** where a workflow advances the production branch with `GITHUB_TOKEN`,
-  that push starts no workflow, so `seo.yml` also listens for the promotion run:
-
-  ```yaml
-  on:
-    workflow_run:
-      workflows: [policy]        # the workflow whose job promotes
-      types: [completed]
-      branches: [develop]        # the default branch
-  jobs:
-    seo:
-      if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
-  ```
-
-  The action audits and submits for the promoted commit (`workflow_run.head_sha`), after its
-  production build's check succeeded. The branch push builds the same commit as a preview first, under
-  the same check name; that build never counts. It refuses any other run: not a push, not successful,
-  another repository, or a branch other than the default branch.
+  that push starts no workflow. The promoting workflow then calls the site's `seo.yml` as a reusable
+  workflow, in a job after the promotion (`needs: promote`, read-only permissions). That run is the
+  promoting push run, so it audits and submits for the promoted commit. `seo.yml` adds
+  `workflow_call:` and `workflow_dispatch:` to `on:`, moves `concurrency` to its job (so the called
+  run queues with the others), and sets
+  `ledger-workflow: .github/workflows/seo.yml`: inside a called workflow `github.workflow_ref` names
+  the caller, and without it the release runs and the weekly runs would keep two ledgers.
 
   The ledger belongs to the default branch. When a repository makes its promotion branch the default,
-  run `seo.yml` once by hand on it (`gh workflow run seo.yml --ref <branch>`, which needs
-  `workflow_dispatch` in `on:`) before the first promotion. Otherwise that promotion records a baseline
-  from content that is already new, and its changed URLs are never submitted.
+  run `seo.yml` once by hand on it (`gh workflow run seo.yml --ref <branch>`) before the first
+  promotion. Otherwise that promotion records a baseline from content that is already new, and its
+  changed URLs are never submitted.
 - **What:** only eligible sitemap URLs. An eligible URL is on the production origin (scheme, host
   and port), has no `#fragment`, is allowed for Bingbot, answers 200, is not `noindex`, and names
   exactly itself as canonical. The canonical is required, and is resolved against `<base href>`.
