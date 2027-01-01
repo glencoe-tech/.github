@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -534,7 +535,8 @@ class IndexNow(unittest.TestCase):
         with open(os.path.join(os.path.dirname(seo.__file__), "action.yml"), encoding="utf-8") as f:
             action = f.read()
         gate = next(line for line in action.splitlines() if "inputs.indexnow-key != ''" in line)
-        self.assertIn("(github.event_name == 'push' && steps.seo.outputs.deployed == 'true')", gate)
+        self.assertIn("((github.event_name == 'push' || github.event_name == 'workflow_run') "
+                      "&& steps.seo.outputs.deployed == 'true')", gate)
         self.assertIn("(github.event_name == 'schedule' && steps.seo.outputs.live == 'true')", gate)
         self.assertNotIn("pull_request", gate)  # previews never submit
         self.assertIn("refs/heads/{0}', github.event.repository.default_branch", gate)
@@ -544,6 +546,28 @@ class IndexNow(unittest.TestCase):
         self.assertLess(wait, mark)  # written only after the wait returned successfully (set -e)
         self.assertNotIn("seo-standard-deployed", action)  # no shared marker another invocation could leave
         self.assertIn("name: ${{ steps.indexnow.outputs.name }}", action)  # one ledger per site and workflow
+
+    def test_a_promotion_run_is_accepted_only_as_a_successful_push_run_of_the_default_branch(self):
+        with open(os.path.join(os.path.dirname(seo.__file__), "action.yml"), encoding="utf-8") as f:
+            action = f.read()
+        start = action.index('        if [ "$EVENT" = workflow_run ]; then')
+        end = action.index("        fi\n        fi\n", start) + len("        fi\n        fi\n")
+        guard = "set -euo pipefail\n" + "\n".join(line[8:] for line in action[start:end].splitlines())
+        ok = {"EVENT": "workflow_run", "REPO": "o/r", "RUN_EVENT": "push", "RUN_CONCLUSION": "success",
+              "RUN_REPO": "o/r", "RUN_BRANCH": "develop", "DEFAULT_BRANCH": "develop"}
+
+        def run(**change):
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **ok, **change}
+            return subprocess.run(["bash", "-c", guard], env=env, capture_output=True, text=True).returncode
+
+        self.assertEqual(run(), 0)
+        for change in ({"RUN_EVENT": "pull_request"}, {"RUN_EVENT": "schedule"}, {"RUN_CONCLUSION": "failure"},
+                       {"RUN_CONCLUSION": ""}, {"RUN_REPO": "fork/r"}, {"RUN_BRANCH": "feature"}):
+            self.assertEqual(run(**change), 2, change)
+        self.assertEqual(run(EVENT="push", RUN_EVENT="", RUN_CONCLUSION="", RUN_REPO="", RUN_BRANCH=""), 0)
+        # The promoted commit, not the default branch's newer head, is audited and recorded.
+        self.assertIn("github.event.workflow_run.head_sha || github.sha", action)
+        self.assertEqual(action.count("github.event.workflow_run.head_sha"), 2)
 
     def test_the_hosted_key_is_verified_first_and_a_failed_first_run_is_not_a_baseline(self):
         t = self.site()
