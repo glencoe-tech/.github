@@ -120,7 +120,24 @@ and `indexnow-key: <key>` under `with:`.
 
 - **When:** on the default branch only. On a push, only after this invocation's deploy check
   succeeded for that commit (a step output, never a shared file); a failed or skipped deploy
-  submits nothing. On a scheduled run, against what is live, with no deploy to wait for. Pull
+  submits nothing.
+- **Promotion repositories:** where a workflow advances the production branch with `GITHUB_TOKEN`,
+  that push starts no workflow, so `seo.yml` also listens for the promotion run:
+
+  ```yaml
+  on:
+    workflow_run:
+      workflows: [policy]        # the workflow whose job promotes
+      types: [completed]
+      branches: [develop]        # the default branch
+  jobs:
+    seo:
+      if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+  ```
+
+  The action audits and submits for the promoted commit (`workflow_run.head_sha`), after its deploy
+  check succeeded. It refuses any other run: not a push, not successful, another repository, or a
+  branch other than the default branch. On a scheduled run, against what is live, with no deploy to wait for. Pull
   requests and previews never submit.
 - **What:** only eligible sitemap URLs. An eligible URL is on the production origin (scheme, host
   and port), has no `#fragment`, is allowed for Bingbot, answers 200, is not `noindex`, and names
