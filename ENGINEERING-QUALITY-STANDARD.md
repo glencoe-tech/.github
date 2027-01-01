@@ -3,13 +3,15 @@
 **The quality contract every managed repository inherits: how code ships, how infrastructure
 exists, and what CI must prove.**
 
-> Status: **ADOPTED**. Version: **2.0.0**. It replaces version 1.0.0, whose text is
+> Status: **ADOPTED**. Version: **2.0.1**. It replaces version 1.0.0, whose text is
 > [here](https://github.com/glencoe-tech/.github/blob/2d7e48db91674a3396bd8657e24c8d35d8fedd32/ENGINEERING-QUALITY-STANDARD.md).
 > Changes land by pull request to this repository.
 > Version 2.0.0 removes references to an organization and a runner pool that are gone, replaces
 > repository tiers with lifecycle classes, and adds the founder-led operating model and the
 > code-quality chapter. It removes no control that version 1.0.0 required; where a control is
 > restated, section 8 says how.
+> Version 2.0.1 corrects status statements in the introduction and section 6 (where rulesets and
+> the policy check are enforced today). It changes no control.
 
 This is the umbrella. Three chapters carry the detail, each in the `glencoe-tech/governance`
 repository:
@@ -22,8 +24,10 @@ repository:
 
 The universal agent contract is `docs/AGENT-OPERATING-STANDARD.md` in the same repository. CI trust
 boundaries, credentials and enforcement mechanics are the subject of GECI-001. That standard is not
-published yet. Its pilot check is [`policy/`](policy/README.md) in this repository; no ruleset
-requires it yet. Section 1 rule 12 says what applies until GECI-001 is published.
+published yet. Its pilot check is [`policy/`](policy/README.md) in this repository; the GECQ
+organization ruleset requires it on enrolled repositories, and the GECI pilot ruleset on its pilot
+branch. Section 1 rule 12 says
+what applies until GECI-001 is published.
 
 ## 1. The contract
 
@@ -150,11 +154,14 @@ enforced that is not.
 Declared ownership (what is intended; each item is proven by its own evidence, not by this list):
 
 - Policy, lifecycle, exceptions and the engineering skills: the governance repository.
-- Shared checks, the policy check (`policy/`, a pilot that no ruleset requires yet) and quality
-  profiles: this repository. The quality profiles are added by pull request 42 and are not called
-  by anything yet.
-- Rulesets, organization settings and runners: the infrastructure Terraform is their intended
-  owner. Today branch rulesets are set in organization settings.
+- Shared checks, the policy check (`policy/`) and quality profiles: this repository. The GECQ
+  organization ruleset requires `policy.yml` at a pinned tag on every repository whose
+  `gecq_enforced` property is `true`, and that workflow runs the quality profiles.
+- Rulesets, organization settings and runners: the infrastructure Terraform (`glencoe-infra`) is
+  their intended owner. For rulesets it is the owner today: glencoe-tech's organization rulesets are
+  declared in its `platform/github-glencoe-tech` root, and its daily drift plan fails when a declared
+  ruleset differs from live, except one whose change is in flight (listed in that root's
+  `CHANGE-ALLOWLIST`). A ruleset created outside Terraform is not detected automatically.
 
 A change that would let a repository drop below what this document asks of it is a change to this
 document first.
