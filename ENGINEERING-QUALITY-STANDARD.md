@@ -22,8 +22,9 @@ repository:
 
 The universal agent contract is `docs/AGENT-OPERATING-STANDARD.md` in the same repository. CI trust
 boundaries, credentials and enforcement mechanics are the subject of GECI-001. That standard is not
-published yet. Its pilot check is [`policy/`](policy/README.md) in this repository; no ruleset
-requires it yet. Section 1 rule 12 says what applies until GECI-001 is published.
+published yet. Its pilot check is [`policy/`](policy/README.md) in this repository; the GECI pilot
+and GECQ organization rulesets require it on the repositories they name. Section 1 rule 12 says
+what applies until GECI-001 is published.
 
 ## 1. The contract
 
@@ -150,11 +151,13 @@ enforced that is not.
 Declared ownership (what is intended; each item is proven by its own evidence, not by this list):
 
 - Policy, lifecycle, exceptions and the engineering skills: the governance repository.
-- Shared checks, the policy check (`policy/`, a pilot that no ruleset requires yet) and quality
-  profiles: this repository. The quality profiles are added by pull request 42 and are not called
-  by anything yet.
-- Rulesets, organization settings and runners: the infrastructure Terraform is their intended
-  owner. Today branch rulesets are set in organization settings.
+- Shared checks, the policy check (`policy/`) and quality profiles: this repository. The GECQ
+  organization ruleset requires `policy.yml` at a pinned tag on every repository whose
+  `gecq_enforced` property is `true`, and that workflow runs the quality profiles.
+- Rulesets, organization settings and runners: the infrastructure Terraform (`glencoe-infra`).
+  glencoe-tech's organization rulesets are declared in its `platform/github-glencoe-tech` root, and
+  its daily drift plan fails when a declared ruleset differs from live. A ruleset created outside
+  Terraform is not detected automatically.
 
 A change that would let a repository drop below what this document asks of it is a change to this
 document first.
