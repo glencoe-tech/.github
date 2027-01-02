@@ -1121,6 +1121,11 @@ class DeclaresNothing(unittest.TestCase):
         '/// <reference types="vite/client" />\nexport {};\n': False,
         "/* a */ x": False,
         "// a\nx": False,
+        "// a\r\n": True,
+        "// a\rx": False,
+        "// a\u2028x": False,
+        "// a\u2029x": False,
+        "// a\u2028": False,
         "\u00a0": False,
         "\x1c": False,
     }
