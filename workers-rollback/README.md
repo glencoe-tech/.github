@@ -32,7 +32,9 @@ credentials.
      `main`):
      - a smoke PASS is `recovered`, with the timeline of failed deploy, detection, revert opened,
        merged, deployed and recovered;
-     - a FAIL is `recovery_failed`, which escalates. A revert is never reverted automatically.
+     - a FAIL is `recovery_failed`, which escalates. A revert is never reverted automatically;
+     - no verdict (for example, `main` moved on first) escalates as unverified, with the time
+       measured so far. It is never recorded as nothing.
    - **Otherwise it refuses** unless all of these hold:
      - the run is a completed `push` run of the smoke workflow on `main`;
      - the smoke **step** failed, and its `post-deploy-smoke` annotation names the run's commit;
@@ -41,47 +43,75 @@ credentials.
      - the first parent has a verified PASS.
 
    Both Workers versions come from Cloudflare's own Workers Builds check runs, never from the
-   annotations. It **escalates** in four cases:
-   - an annotation disagrees with Cloudflare's version;
-   - the two versions are the same;
-   - the failed commit changes anything under `.github/workflows/` (the recovery App has no
-     `workflows` permission);
-   - the comparison is too large to prove otherwise.
+   annotations. It **escalates, and never reverts**, when:
+   - an annotation disagrees with Cloudflare's version, or the two versions are the same;
+   - the failed commit changes, adds, deletes or renames anything under `.github/workflows/`. The
+     recovery App has no `workflows` permission;
+   - it changes `migrations/**` (at any depth);
+   - it changes Durable Object `migrations` or a data binding (`durable_objects`, `d1_databases`,
+     `kv_namespaces`, `r2_buckets`, `queues`, `workflows`, `vectorize`, `hyperdrive`) in a
+     Wrangler file. Both versions are parsed and compared, at the top level and per environment. A
+     file that cannot be read or parsed escalates;
+   - the comparison is too large to check.
 3. **reprobe** (no credentials). It builds the failed commit and probes three times. 3 of 3
-   passing is `transient`, and nothing happens. 1 or 2 passing is flapping, which escalates.
+   passing is `transient`, which is recorded with a low-priority issue and an HQ fact. 1 or 2
+   passing is flapping, which escalates.
 4. **revert** (the site's `main`-only environment, GitHub-hosted VM). It mints a token for the
    site's recovery App, scoped to the one repository with `contents` and `pull_requests` write.
-   The App has no `workflows` permission and no ruleset bypass.
+   The App has no `workflows` permission.
    - **The identity is missing** (`RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID`, `RECOVERY_APP_KEY`):
-     it escalates with "revert identity not provisioned" and the owner's command. It never fails
-     silently.
-   - **It opens the revert:**
-     1. It re-checks `main`'s head.
-     2. It creates one commit through the Git API: parent = the failed commit, tree = its first
-        parent's tree.
-     3. It opens `revert/<sha12>` → `main`.
+     it escalates with "revert identity not provisioned" and the owner's command.
+   - **Before anything is opened:**
+     - it re-checks `main`'s head;
+     - at most **one automatic revert per repository per 6 hours**: a second failure in that
+       window escalates;
+     - an existing `revert/<sha12>` branch escalates;
+     - it runs **OSV on what the revert would reintroduce**: the package versions the parent's
+       lockfile installs that the failed commit's does not. The policy's vulnerability gate would
+       refuse such a PR, so a finding, or an OSV outage, means the PR is opened for a person but
+       never armed.
+   - **It opens the revert.** One commit through the Git API: parent = the failed commit, tree =
+     its first parent's tree. It opens `revert/<sha12>` → `main`.
    - **It proves the PR from Git, with a separate read token**, before arming. The PR must have:
      - base `main` and head `revert/<sha12>`;
      - exactly one commit;
      - that commit's parents equal to `[failed]` and its tree equal to the first parent's tree;
      - an opener that is the recovery App **by App ID**, not by login.
+   - **It reads the live rules.** It arms only when `main` has a `pull_request` rule
+     (glencoe-infra#692), and `revert/<sha12>` has an `update` rule (glencoe-infra's
+     revert-branch ruleset, whose only bypass actor is the recovery App). Otherwise the PR stays
+     open, unarmed, and the flow escalates. Every unarmed escalation names the PR, with
+     `auto_merge: not_armed`.
+   - **It arms auto-merge** (squash, pinned to the proven head OID), on this PR only.
+   - **It watches the PR for up to 30 minutes.** It escalates when:
+     - the PR is not merged by then;
+     - it is closed;
+     - auto-merge is turned off;
+     - any check or status on the proven head fails;
+     - the head moves from the proven commit. Auto-merge is disarmed first.
 
-     Anything else escalates unarmed.
-   - **It reads `main`'s live rules.** If they contain no `pull_request` rule, auto-merge is
-     **not armed** and the flow escalates. Auto-merge is safe only once glencoe-infra#692 (the
-     estate PR rule) is applied. Until then an armed PR would merge before review.
-   - **It arms auto-merge** (squash, pinned to the proven head OID). It does this only on this PR.
-5. **Redeploy and verify.** The merge deploys through Workers Builds like any other commit. Its
-   smoke run triggers this flow again, and `assess` records the recovery.
-6. **record.** Nothing is recorded for a refusal. One issue per failed commit holds:
-   - every later stage, as comments;
-   - the lockfile changes;
-   - quarantine entries for direct upgrades, which the owner adds to `renovate/quarantine.json`
-     by PR (the App cannot write Renovate config).
+     A merge whose head is not the proven commit escalates too.
+5. **Redeploy and verify.** The merge deploys through Workers Builds like any other commit. It
+   is a **fresh build of the reverted tree, not the artifact that was deployed before**
+   (toolchain, lockfile resolution and runtime can differ). Its smoke run triggers this flow
+   again, and `assess` records the recovery.
+6. **record.** Nothing is recorded for a refusal. For everything else:
+   1. It sends the signed `deploy.rollback` HQ fact **first**. It is capped at HQ's limits (reason
+      1,000 characters, 1,000 changes, 64 KiB), and the reason counts what was left out.
+   2. It writes the issue for the failed commit: a comment per stage, closed at recovery.
+   3. For a confirmed failure, it opens **one dependency-quarantine issue** (label
+      `dependency-quarantine`, a ` ```json quarantine ` block of `quarantine.json` entries for
+      each direct upgrade). glencoe-tech/renovate reads these open issues and enforces them
+      estate-wide until each entry expires or the issue is closed.
 
-   At recovery it re-proves the merged PR is the App's pure revert. It also runs an OSV check of
-   every entry in the recovered lockfile, and closes the issue. Every stage sends the signed
-   `deploy.rollback` HQ fact. The run is red whenever a person must act.
+   Transitive versions are listed but not enforced. Renovate does not update them directly, so a
+   package rule cannot hold them. An issue created without its label is red.
+
+   A failure of either the fact or the issue never stops the other. If the run broke before a
+   verdict (the wait timed out, or a job crashed or never started), the caller still records it,
+   as unknown. At recovery, the record re-proves that the merged PR is the App's pure revert, and
+   runs OSV on what the recovered lockfile reintroduced relative to the failed commit. A finding,
+   or an OSV outage, is never reported as healthy. The run is red whenever a person must act.
 
 The recovery time is the time from the failed deploy (Cloudflare's build completion) to the smoke
 PASS on the revert's merge commit.
@@ -91,7 +121,18 @@ PASS on the revert's merge commit.
 - Recovery takes as long as the revert PR's required checks, plus one build and deploy. Phase 2
   (native restore with a Worker-scoped token) is approved in principle. Its activation conditions
   are recorded in glencoe-infra `docs/cloudflare-accounts/POLICY.md` §8.
-- A revert cannot undo Durable Object migrations or data writes.
+- A revert cannot undo Durable Object migrations or data writes. Those commits escalate.
+- The revert is limited to "revert only" by this code and by the `main`-only environment, not by
+  the App's permission: the App can write any commit on a branch. The revert-branch ruleset and
+  `main`'s pull-request rule keep it from landing anything unreviewed.
+- **Cost.** `wait` runs on the site's self-hosted lane. `assess` runs on every push to `main`, on a
+  GitHub-hosted VM for about a minute. `revert` and `record` run only after a confirmed failure,
+  transient or real. The revert watch can hold a VM for up to 30 minutes. All of it counts against
+  the included Actions allowance: $0 while it lasts. When the budget stops usage at $0, GitHub-hosted
+  jobs stop starting. Neither the revert nor the record can report that, because both run
+  GitHub-hosted. A revert job that never ran is recorded as "did not run or did not finish",
+  naming that cause, whenever the record itself still runs. Otherwise the red smoke run on `main`
+  is the only signal.
 
 ## Adopt it
 
@@ -101,7 +142,9 @@ The site needs:
 - Workers Builds connected to the repository; its check run (`build-check`) carries each version;
 - a `main`-only environment holding `RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID` (variables),
   `RECOVERY_APP_KEY` and `HQ_SIGNING_KEY` (secrets), with the environment in Terraform;
-- `allow_auto_merge` on the repository and a `pull_request` rule on `main`;
+- `allow_auto_merge` on the repository, a `pull_request` rule on `main`, the revert-branch ruleset and the
+  `dependency-quarantine` label (both in glencoe-infra), and its name in glencoe-tech/renovate's list of
+  quarantine-issue repositories;
 - a thin caller, **locked** in its policy contract, that calls `workers-rollback.yml` and
   `workers-rollback-record.yml` pinned by SHA and passes the same SHA as `tools-sha`.
 

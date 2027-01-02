@@ -67,7 +67,7 @@ on:
         description: "Re-probes that passed, of 3"
         value: ${{ jobs.reprobe.outputs.passes }}
       revert-status:
-        description: "armed, refused or escalated"
+        description: "merged, refused or escalated"
         value: ${{ jobs.revert.outputs.status }}
       revert-reason:
         description: "Why the revert was refused or escalated"
@@ -195,7 +195,7 @@ jobs:
           echo "passes=$passes" >> "$GITHUB_OUTPUT"
 
   revert:
-    name: open the pure revert
+    name: open the pure revert and watch it merge
     needs: [assess, reprobe]
     if: needs.assess.outputs.decision == 'rollback' && needs.reprobe.outputs.passes == '0'
     environment: ${{ inputs.environment }}
@@ -204,12 +204,15 @@ jobs:
       group: workers-rollback-revert-${{ github.repository }}
       cancel-in-progress: false
     # A credential job: a fresh GitHub-hosted VM, never the runner pool that runs pull-request code (EQS §1 rule 12).
+    # It watches the armed PR for up to 30 minutes, so a stalled revert escalates instead of waiting silently.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     permissions:
-      contents: read # main's head and the commits, re-checked at action time
+      contents: read # main's head, the commits and both lockfiles, re-checked at action time
       issues: read # who opened the PR (performed_via_github_app)
-      pull-requests: read # the PR's branches and commits, read back from Git before auto-merge is armed
+      pull-requests: read # the PR's branches and commits, read back from Git before auto-merge is armed; earlier reverts
+      checks: read # the revert PR's check runs, while it is watched
+      statuses: read # the revert PR's commit statuses, while it is watched
     outputs:
       status: ${{ steps.revert.outputs.status }}
       reason: ${{ steps.revert.outputs.reason }}

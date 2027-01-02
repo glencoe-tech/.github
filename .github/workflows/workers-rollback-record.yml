@@ -1,25 +1,31 @@
 name: Workers rollback record
 
-# The record of every stage of a Workers recovery (workers-rollback/): one issue per failed commit, updated at each
-# stage and closed at recovery, and a signed deploy.rollback fact for HQ. At recovery it proves the merged revert is
-# still the recovery App's pure revert, measures the recovery time, emits the quarantine entries and checks the
-# recovered lockfile with OSV. Runs this repository's code at `tools-sha`; reads the site's lockfiles through the API,
+# The record of every stage of a Workers recovery (workers-rollback/): a signed deploy.rollback fact for HQ, then one
+# issue per failed commit, updated at each stage and closed at recovery, and the dependency-quarantine issue Renovate
+# reads. At recovery it proves the merged revert is still the recovery App's pure revert, measures the recovery time
+# and checks with OSV what the revert reintroduced. A run that broke before a verdict is recorded as unknown. Runs this repository's code at `tools-sha`; reads the site's lockfiles through the API,
 # never by running its code. Red whenever a person must act.
 
 on:
   workflow_call:
     inputs:
       verdict:
-        description: "workers-rollback.yml's verdict output"
-        required: true
+        description: "workers-rollback.yml's verdict output; empty when the run broke, which is recorded as unknown"
+        required: false
         type: string
+        default: ""
+      sha:
+        description: "The pushed commit, for the record when the run broke before a verdict"
+        required: false
+        type: string
+        default: ""
       passes:
         description: "Re-probes that passed"
         required: false
         type: string
         default: ""
       revert-status:
-        description: "armed, refused or escalated"
+        description: "merged, refused or escalated"
         required: false
         type: string
         default: ""
@@ -52,7 +58,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read # both lockfiles and the revert's commits, through the API
-      issues: write # the owner's issue: each stage, closed at recovery
+      issues: write # the issue for each stage, closed at recovery, and the labelled dependency-quarantine issue
       pull-requests: read # the merged revert, proved again before recovery is reported
     steps:
       - name: this repository at the pinned commit
@@ -75,6 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           VERDICT: ${{ inputs.verdict }}
+          SHA: ${{ inputs.sha }}
           PASSES: ${{ inputs.passes }}
           REVERT_STATUS: ${{ inputs.revert-status }}
           REVERT_REASON: ${{ inputs.revert-reason }}

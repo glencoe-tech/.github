@@ -10,9 +10,12 @@ not trusted to decide or perform its own recovery. README.md in this folder has 
   assess  GitHub reads only: a confirmed FAIL of main's head with a verified parent (revert it), or the smoke PASS of
           a merged automatic revert (recovered), or the FAIL of one (escalate: never a revert of a revert)
   revert  with the recovery App's token: one commit on the failed commit whose tree is its first parent's, a PR, a
-          check from Git that the PR is exactly that, then auto-merge, only while main requires pull requests
-  record  the issue and the signed HQ fact for every stage; at recovery, the timeline, the quarantine entries and an
-          OSV check of the recovered lockfile. Exits 1 whenever a person must act.
+          check from Git that the PR is exactly that, then auto-merge, only while main requires pull requests, the
+          revert branch is ruleset-guarded and the revert brings back no vulnerability; then it watches the PR
+          until it merges, and escalates if it stalls, a check fails or its head moves
+  record  the signed HQ fact, then the issue, for every stage, and the dependency-quarantine issue Renovate reads;
+          at recovery, the timeline and an OSV check of what the revert reintroduced. Exits 1 whenever a person
+          must act.
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import os
 import re
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,6 +48,17 @@ BUILD_APP = "cloudflare-workers-and-pages"
 VERSION_LINE = re.compile(r"^Version ID: *([0-9a-f-]{36})\s*$", re.M)
 WORKFLOWS_DIR = ".github/workflows/"
 COMPARE_FILES_CAP = 300  # GitHub's compare lists at most 300 files
+WATCH_POLLS, WATCH_PAUSE = 60, 30  # 30 minutes for the revert PR's checks and merge
+REVERT_WINDOW = datetime.timedelta(hours=6)  # at most one automatic revert per repository in this window
+BAD_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
+WRANGLER_FILES = ("wrangler.json", "wrangler.jsonc", "wrangler.toml")
+# Configuration a revert cannot undo safely: Durable Object migrations and bindings to stored data.
+STATEFUL_KEYS = ("migrations", "durable_objects", "d1_databases", "kv_namespaces", "r2_buckets", "queues",
+                 "workflows", "vectorize", "hyperdrive")
+QUARANTINE_LABEL = "dependency-quarantine"
+# glencoe-hq-bot's deploy.rollback limits (src/events/rollback.ts).
+REASON_MAX, FACT_MAX = 1000, 64 * 1024
+LIST_MAX = {"dependency_changes": 1000, "quarantine": 100, "restored_vulnerabilities": 500}
 
 
 class Stop(Exception):
@@ -157,7 +172,64 @@ def revert_branch(sha: str) -> str:
 
 
 def bot_issues(gh, repo: str) -> list:
-    return gh("GET", f"repos/{repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100") or []
+    """Every issue the job token opened, newest first, up to 1,000."""
+    found: list = []
+    for page in range(1, 11):
+        batch = gh("GET", f"repos/{repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100&page={page}") or []
+        found += batch
+        if len(batch) < 100:
+            break
+    return found
+
+
+def quarantine_marker(sha: str) -> str:
+    return f"<!-- workers-rollback-quarantine:{sha} -->"
+
+
+def contents(gh, repo: str, path: str, ref: str) -> str | None:
+    """A file's text at `ref`, or None when it does not exist there."""
+    try:
+        answer = gh("GET", f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}") or {}
+    except RuntimeError as e:
+        if "HTTP 404" in str(e):
+            return None
+        raise
+    return base64.b64decode(answer.get("content") or "").decode("utf-8")
+
+
+def jsonc(text: str):
+    """JSON with comments and trailing commas (wrangler.jsonc). Raises ValueError on anything else."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = len(text) if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise ValueError("unterminated comment")
+            i = j + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
+
+
+def stateful(text: str | None, path: str) -> dict:
+    """The stateful part of a Wrangler configuration, top level and per environment."""
+    if text is None:
+        return {}
+    cfg = tomllib.loads(text) if path.endswith(".toml") else jsonc(text)
+    if not isinstance(cfg, dict):
+        raise ValueError("not an object")
+    envs = {"": cfg, **{f"env.{k}": e for k, e in (cfg.get("env") or {}).items() if isinstance(e, dict)}}
+    return {f"{n}:{k}": c[k] for n, c in envs.items() for k in STATEFUL_KEYS if c.get(k) is not None}
 
 
 def merged_revert(gh, repo: str, sha: str) -> dict | None:
@@ -230,10 +302,23 @@ def _assess(gh, repo, run_id, cfg):
     files = (gh("GET", f"repos/{repo}/compare/{parent}...{sha}") or {}).get("files") or []
     if len(files) >= COMPARE_FILES_CAP:
         raise Stop("escalate", f"{sha} changes {len(files)}+ files: too many to prove none is a workflow", **context)
-    touched = sorted(f.get("filename") for f in files if str(f.get("filename")).startswith(WORKFLOWS_DIR))
+    names = sorted({str(n) for f in files for n in (f.get("filename"), f.get("previous_filename")) if n})
+    touched = [n for n in names if n.startswith(WORKFLOWS_DIR)]
     if touched:
         raise Stop("escalate", f"{sha} changes workflow files ({', '.join(touched)}): not reverted automatically",
                    **context)
+    migrations = [n for n in names if n.startswith("migrations/") or "/migrations/" in n]
+    if migrations:
+        raise Stop("escalate", f"{sha} changes migrations ({', '.join(migrations[:10])}): a revert cannot undo them",
+                   **context)
+    for name in (n for n in names if n.rsplit("/", 1)[-1] in WRANGLER_FILES):
+        try:
+            changed = stateful(contents(gh, repo, name, parent), name) != stateful(contents(gh, repo, name, sha), name)
+        except (ValueError, RuntimeError) as e:
+            raise Stop("escalate", f"cannot read {name} to check its bindings: {e}", **context) from None
+        if changed:
+            raise Stop("escalate", f"{sha} changes Durable Object migrations or data bindings in {name}: a revert "
+                                   "cannot undo them", **context)
     return {"decision": "rollback", "reason": "confirmed smoke FAIL of main's head", "smoke_run": run_id,
             "merge": len(parents) > 1, **context}
 
@@ -263,7 +348,21 @@ def _assess_recovery(gh, repo, run_id, cfg, sha, seen, revert):
         return {"decision": "escalate", "stage": "recovery_failed", **context,
                 "reason": f"the automatic revert of {failed[:12]} deployed and FAILED its smoke check: "
                           "no automatic revert of a revert"}
-    return {"decision": "refuse", "reason": f"the revert's smoke run gave no verdict ({seen['step']})", **context}
+    # Superseded (main moved on before the verdict) or no verdict for another reason: never silently nothing.
+    so_far = seconds_between(context["failed_deploy_at"], context["deployed_at"])
+    return {"decision": "escalate", "stage": "escalated", **context,
+            "reason": f"recovery unverified: the revert of {failed[:12]} deployed but its smoke run gave no verdict "
+                      f"({seen['step']}; main may have moved on); failed deploy to the revert's deploy: "
+                      f"{duration(so_far)}"}
+
+
+def seconds_between(start, end) -> int | None:
+    a, b = when(start), when(end)
+    return int((b - a).total_seconds()) if a and b else None
+
+
+def duration(seconds: int | None) -> str:
+    return "unknown" if seconds is None else f"{seconds // 60} min {seconds % 60} s"
 
 
 def tree_of(gh, repo: str, sha: str) -> str:
@@ -294,22 +393,93 @@ def pure_revert(gh, repo: str, number: int, failed: str, parent_tree: str, app_i
     return head
 
 
-def requires_pull_requests(gh, repo: str) -> bool:
-    """Live: main's active rules include a pull-request rule (glencoe-infra#692). Without one, auto-merge is not armed."""
-    return any(r.get("type") == "pull_request" for r in gh("GET", f"repos/{repo}/rules/branches/main") or [])
+def has_rule(gh, repo: str, branch: str, kind: str) -> bool:
+    """Live: the branch's active rules include one of `kind`."""
+    rules = gh("GET", f"repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}") or []
+    return any(r.get("type") == kind for r in rules)
+
+
+def recent_revert(gh, repo: str, now: datetime.datetime) -> dict | None:
+    """An automatic revert PR opened in the last REVERT_WINDOW, if any."""
+    for p in gh("GET", f"repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=50") or []:
+        opened = when(p.get("created_at"))
+        if (opened and now - opened < REVERT_WINDOW and str((p.get("head") or {}).get("ref")).startswith("revert/")
+                and "<!-- workers-rollback-revert:" in str(p.get("body"))):
+            return p
+    return None
+
+
+def reintroduced(post, restored: str, failed: str) -> list[dict]:
+    """OSV findings for the package versions `restored` installs that `failed` did not: what a revert brings back."""
+    return osv(post, set(lock_entries(restored).values()) - set(lock_entries(failed).values()))
+
+
+def failing_checks(gh, repo: str, sha: str) -> list[str]:
+    """The checks and statuses on `sha` whose latest result failed."""
+    latest: dict = {}
+    for r in (gh("GET", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []:
+        if r.get("id", 0) >= latest.get(r.get("name"), {}).get("id", -1):
+            latest[r.get("name")] = r
+    bad = [str(n) for n, r in latest.items() if r.get("status") == "completed" and r.get("conclusion") in BAD_CONCLUSIONS]
+    statuses = (gh("GET", f"repos/{repo}/commits/{sha}/status") or {}).get("statuses") or []
+    bad += [str(s.get("context")) for s in statuses if s.get("state") in ("failure", "error")]
+    return sorted(bad)
 
 
 ARM = ("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
        "{pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head}) { pullRequest { number } } }")
+DISARM = "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { pullRequest { number } } }"
 
 
-def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str) -> dict:
+def watch(gh, app, repo: str, number: int, node_id: str, head: str, armed: dict, sleep=time.sleep) -> dict:
+    """Until the armed revert merges: escalate when it stalls, is closed, loses auto-merge, fails a check, or its
+    head moves from the proven commit (then auto-merge is disarmed first)."""
+    off = 0
+    for i in range(WATCH_POLLS):
+        pr = gh("GET", f"repos/{repo}/pulls/{number}") or {}
+        now_head = (pr.get("head") or {}).get("sha")
+        if pr.get("merged"):
+            if now_head != head:
+                raise Stop("escalate", f"PR #{number} merged at {now_head}, not the proven {head}", **armed)
+            return {"merged_at": pr.get("merged_at"), "revert_merge_commit": pr.get("merge_commit_sha")}
+        if pr.get("state") != "open":
+            raise Stop("escalate", f"revert PR #{number} was closed without merging", **armed)
+        if now_head != head:
+            try:
+                graphql(app, DISARM, {"id": node_id})
+                state, done = "not_armed", "auto-merge disarmed"
+            except RuntimeError as e:
+                state, done = "armed", f"auto-merge could NOT be disarmed ({e})"
+            raise Stop("escalate", f"revert PR #{number} was pushed to after it was proven (now {now_head}): {done}",
+                       **{**armed, "auto_merge": state})
+        off = off + 1 if pr.get("auto_merge") is None else 0
+        if off >= 2:
+            raise Stop("escalate", f"auto-merge was turned off on revert PR #{number}",
+                       **{**armed, "auto_merge": "not_armed"})
+        failed = failing_checks(gh, repo, head)
+        if failed:
+            raise Stop("escalate", f"revert PR #{number} will not merge by itself: {', '.join(failed[:10])} failed",
+                       **armed)
+        if i + 1 < WATCH_POLLS:
+            sleep(WATCH_PAUSE)
+    raise Stop("escalate", f"revert PR #{number} has not merged within {WATCH_POLLS * WATCH_PAUSE // 60} minutes",
+               **armed)
+
+
+def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str, post, raw, now: datetime.datetime,
+           sleep=time.sleep) -> dict:
     """Open the pure revert of the failed commit with the App's token `app`, prove it from Git with `gh`, then arm
-    auto-merge only while main requires pull requests. Every required check still runs on the PR; nothing bypasses."""
+    auto-merge only while main requires pull requests, the revert branch is guarded and the revert brings back no
+    vulnerability; then watch it merge. Every required check still runs on the PR; nothing bypasses."""
     sha, parent = v["sha"], v["parent"]
     head = (gh("GET", f"repos/{repo}/commits/main") or {}).get("sha")
     if head != sha:
         raise Stop("refuse", f"stale at action time: main is now {head}")
+    recent = recent_revert(gh, repo, now)
+    if recent:
+        raise Stop("escalate", f"an automatic revert already ran at {recent.get('created_at')} (PR "
+                               f"#{recent.get('number')}): at most one per {int(REVERT_WINDOW.total_seconds() // 3600)} "
+                               "hours per repository")
     branch = revert_branch(sha)
     try:
         gh("GET", f"repos/{repo}/git/ref/heads/{branch}")
@@ -318,6 +488,14 @@ def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str) -> dict:
             raise Stop("escalate", f"cannot check for an existing {branch}: {e}") from None
     else:
         raise Stop("escalate", f"{branch} already exists: not opening a second revert")
+    # What the policy's vulnerability gate would refuse on the revert PR, known before anything is opened.
+    try:
+        brought_back = reintroduced(post, raw(parent), raw(sha))
+        unsafe = (f"the revert reintroduces {len(brought_back)} vulnerable package(s) ("
+                  + ", ".join(f"{x['name']}@{x['version']}" for x in brought_back[:5])
+                  + "): the policy's vulnerability gate would refuse it") if brought_back else ""
+    except (RuntimeError, ValueError) as e:
+        brought_back, unsafe = [], f"the vulnerability check of the revert could not run ({e}): its safety is unknown"
     parent_tree = tree_of(gh, repo, parent)
     subject = str((gh("GET", f"repos/{repo}/git/commits/{sha}") or {}).get("message", "")).split("\n", 1)[0]
     try:
@@ -333,20 +511,27 @@ def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str) -> dict:
     except RuntimeError as e:
         raise Stop("escalate", f"the revert PR could not be opened: {e}") from None
     number = pr.get("number")
-    opened = {"revert_pr": number, "revert_url": pr.get("html_url"), "revert_opened_at": pr.get("created_at")}
+    opened = {"revert_pr": number, "revert_url": pr.get("html_url"), "revert_opened_at": pr.get("created_at"),
+              "reintroduced": brought_back}
     try:
         checked = pure_revert(gh, repo, number, sha, parent_tree, app_id)
     except Stop as s:
-        raise Stop("escalate", f"{s.reason}; auto-merge not armed", **opened) from None
-    if not requires_pull_requests(gh, repo):
-        raise Stop("escalate", "main has no pull-request rule (glencoe-infra#692 not applied): auto-merge not armed; "
-                               f"merge PR #{number} through the queue", **opened, auto_merge="not_armed")
+        raise Stop("escalate", f"{s.reason}; auto-merge not armed", **opened, auto_merge="not_armed") from None
+    problems = [unsafe] if unsafe else []
+    if not has_rule(gh, repo, "main", "pull_request"):
+        problems.append("main has no pull-request rule (glencoe-infra#692 not applied)")
+    if not has_rule(gh, repo, branch, "update"):
+        problems.append(f"no ruleset restricts updates to {branch} (glencoe-infra)")
+    if problems:
+        raise Stop("escalate", f"{'; '.join(problems)}: auto-merge not armed; a person merges or closes PR #{number}",
+                   **opened, auto_merge="not_armed")
     try:
         graphql(app, ARM, {"id": pr.get("node_id"), "head": checked})
     except RuntimeError as e:
         raise Stop("escalate", f"auto-merge could not be armed on PR #{number}: {e}", **opened,
                    auto_merge="not_armed") from None
-    return {**opened, "revert_head": checked, "auto_merge": "armed"}
+    armed = {**opened, "revert_head": checked, "auto_merge": "armed"}
+    return {**armed, **watch(gh, app, repo, number, pr.get("node_id"), checked, armed, sleep)}
 
 
 def lock_entries(text: str) -> dict[str, tuple[str, str]]:
@@ -383,7 +568,7 @@ def quarantine(changes: list[dict], evidence: str, today: datetime.date) -> list
 
 
 def osv(post, pairs: set[tuple[str, str]]) -> list[dict]:
-    """OSV findings for every (name, version) installed by the recovered lockfile. An outage raises, never passes."""
+    """OSV findings for each (name, version). An outage raises, never passes."""
     ordered = sorted(pairs)
     found = []
     for i in range(0, len(ordered), OSV_BATCH):
@@ -457,31 +642,48 @@ def outcome(e: dict) -> tuple[str, str]:
         return "transient", f"all {PROBES} re-probes passed"
     if passes:
         return "escalated", f"flapping: {passes} of {PROBES} re-probes passed; no automatic revert"
-    if e.get("revert_status") == "armed" and e.get("revert_pr"):
-        return "revert_opened", f"revert PR #{e.get('revert_pr')} opened and set to merge once every required check passes"
+    if e.get("revert_status") == "merged" and e.get("revert_pr"):
+        return "revert_opened", (f"revert PR #{e.get('revert_pr')} merged once every required check passed; its "
+                                 "deploy's smoke check verifies the recovery")
     if e.get("revert_status") == "refused":
         return "refuse", e.get("revert_reason") or "the revert was refused"
-    return "escalated", e.get("revert_reason") or "the revert job did not run"
+    return "escalated", e.get("revert_reason") or (
+        "the revert job did not run or did not finish: a crash, a timeout, or GitHub-hosted runners stopped "
+        "(an exhausted Actions allowance stops them without a message)")
 
 
 def fact_of(repo: str, e: dict, stage: str, why: str, changes, vulns, entries) -> dict:
-    """The deploy.rollback fact (glencoe-hq-bot's contract): every field present, null when unknown."""
+    """The deploy.rollback fact (glencoe-hq-bot's contract): every field present, null when unknown, within its
+    limits; what does not fit is counted in the reason."""
     v = e["verdict"]
     get = lambda k: e.get(k) or v.get(k) or None  # noqa: E731 - the job's value first, then the assessment's
     timeline = {k: get(k) for k in ("failed_deploy_at", "detected_at", "revert_opened_at", "merged_at", "deployed_at",
                                     "recovered_at")}
-    start, end = when(timeline["failed_deploy_at"]), when(timeline["recovered_at"])
-    seconds = int((end - start).total_seconds()) if stage == "recovered" and start and end else None
-    return {"event": "deploy.rollback", "repository": repo, "stage": stage, "reason": why, "run_url": e["run_url"],
-            "commit": v.get("sha"), "restored_commit": v.get("parent"), "failed_version": v.get("failed_version"),
-            "previous_version": v.get("previous_version"), "revert_pr": get("revert_url"),
-            "revert_merge_commit": get("revert_merge_commit"), "auto_merge": get("auto_merge"),
-            "timeline": timeline, "recovery_seconds": seconds, "dependency_changes": changes,
-            "quarantine": entries, "restored_vulnerabilities": vulns}
+    seconds = seconds_between(timeline["failed_deploy_at"], timeline["recovered_at"]) if stage == "recovered" else None
+    f = {"event": "deploy.rollback", "repository": repo, "stage": stage, "reason": why, "run_url": e["run_url"],
+         "commit": v.get("sha"), "restored_commit": v.get("parent"), "failed_version": v.get("failed_version"),
+         "previous_version": v.get("previous_version"), "revert_pr": get("revert_url"),
+         "revert_merge_commit": get("revert_merge_commit"), "auto_merge": get("auto_merge"),
+         "timeline": timeline, "recovery_seconds": seconds, "dependency_changes": list(changes),
+         "quarantine": list(entries), "restored_vulnerabilities": list(vulns)}
+    # HQ takes a revert PR and its auto-merge state together, or neither.
+    f["auto_merge"] = None if f["revert_pr"] is None else (f["auto_merge"] or "not_armed")
+    left = []
+    for key, limit in LIST_MAX.items():
+        if len(f[key]) > limit:
+            left.append(f"{len(f[key]) - limit} more {key.replace('_', ' ')} not listed")
+            f[key] = f[key][:limit]
+    while len(json.dumps(f)) > FACT_MAX - 200 and f["dependency_changes"]:
+        cut = max(1, len(f["dependency_changes"]) // 2)
+        left.append(f"{cut} more dependency changes not listed (size)")
+        f["dependency_changes"] = f["dependency_changes"][:-cut]
+    reason = (str(why).strip() or "no reason recorded") + (f" ({'; '.join(left)})" if left else "")
+    f["reason"] = reason if len(reason) <= REASON_MAX else reason[:REASON_MAX - 1] + "…"
+    return f
 
 
 HEADLINES = {
-    "revert_opened": "Recovering: the revert merges by itself once every required check passes",
+    "revert_opened": "Recovering: the revert merged after every required check; its deploy is being verified",
     "recovered": "Recovered: the revert deployed and passed its smoke check",
     "escalated": "A person must act: automatic recovery stopped",
     "recovery_failed": "A person must act: the automatic revert deployed and failed too",
@@ -492,12 +694,12 @@ def issue_text(repo: str, f: dict, stage: str, why: str, merge: bool) -> list[st
     t = f["timeline"]
     lines = [f"**{HEADLINES[stage]}.** {why}", "", f"- run: {f['run_url']}",
              f"- failed commit: `{f['commit']}` (Workers version `{f['failed_version']}`)",
-             f"- restored tree: `{f['restored_commit']}` (Workers version `{f['previous_version']}`)",
+             f"- restored tree: `{f['restored_commit']}` (Workers version `{f['previous_version']}`; a fresh build "
+             "of the reverted tree, not the previously deployed artifact)",
              f"- revert PR: {f['revert_pr'] or 'none'}; auto-merge: {f['auto_merge'] or 'n/a'}",
              "- timeline: " + ", ".join(f"{k} {t[k] or 'n/a'}" for k in t)]
     if f["recovery_seconds"] is not None:
-        lines.append(f"- **recovery time: {f['recovery_seconds'] // 60} min {f['recovery_seconds'] % 60} s** "
-                     "(failed deploy to smoke PASS)")
+        lines.append(f"- **recovery time: {duration(f['recovery_seconds'])}** (failed deploy to smoke PASS)")
     if stage == "escalated" and f["commit"] and not f["revert_pr"]:
         lines += ["", "**Urgent:** production still serves the failed change. Revert it from your clone, then merge "
                   "the PR through the normal queue:", "", "```sh", owner_command(repo, f["commit"], merge), "```"]
@@ -506,29 +708,34 @@ def issue_text(repo: str, f: dict, stage: str, why: str, merge: bool) -> list[st
             f"- `{c['path']}` {c['from']} -> {c['to']}{' (direct)' if c['direct'] else ''}"
             for c in f["dependency_changes"][:50]]
     if f["restored_vulnerabilities"]:
-        lines += ["", f"**The recovered lockfile has {len(f['restored_vulnerabilities'])} vulnerable package(s):**", ""] + [
+        lines += ["", f"**The revert reintroduces {len(f['restored_vulnerabilities'])} vulnerable package(s):**", ""] + [
             f"- {x['name']}@{x['version']}: {', '.join(x['ids'])}" for x in f["restored_vulnerabilities"][:50]]
-    if f["quarantine"]:
-        lines += ["", "Quarantine entries for glencoe-tech/renovate `quarantine.json`: open that PR from your clone:",
-                  "", "```json", json.dumps(f["quarantine"], indent=2), "```"]
     return lines
 
 
-def record_transient(gh, repo: str, e: dict, why: str, out) -> int:
-    """A low-priority issue, once per commit: the site failed its check, then passed all re-probes untouched."""
-    v = e["verdict"]
-    sha = str(v.get("sha", ""))
-    if any(transient_marker(sha) in str(i.get("body")) for i in bot_issues(gh, repo)):
-        out(f"transient failure of {sha} already recorded")
-        return 0
-    issue = gh("POST", f"repos/{repo}/issues", {
-        "title": f"[low priority] {repo.split('/')[1]} {sha[:12]}: transient post-deploy smoke failure"[:250],
-        "body": "\n".join([transient_marker(sha), f"**Low priority, no action taken**: {why}.", "",
-                           f"- run: {e['run_url']}", f"- commit: `{sha}` (Workers version `{v.get('failed_version')}`)",
-                           "", "Nothing was reverted. Repeated transient failures point at a flaky check or an "
-                           "unstable dependency: look if this recurs."])})
-    out(f"issue: {issue.get('html_url')}")
-    return 0
+def quarantine_text(repo: str, sha: str, entries: list[dict], changes: list[dict], run_url: str) -> str:
+    transitive = sorted({f"{c['name']}@{c['to']}" for c in changes if not c["direct"] and c["to"]})
+    lines = [quarantine_marker(sha), f"**Dependency quarantine** after the failed deploy of `{sha}` ({run_url}).", "",
+             f"glencoe-tech/renovate reads open `{QUARANTINE_LABEL}` issues that github-actions[bot] opened in "
+             f"{repo}, and offers none of these versions to any repository until each entry expires. Close this "
+             "issue to lift it early.", "", "```json quarantine", json.dumps({"entries": entries}, indent=2), "```"]
+    if transitive:
+        lines += ["", "Not enforced: transitive versions the failed commit installed. Renovate does not update them "
+                  "directly, so a package rule cannot hold them; lockfile maintenance can bring them back: "
+                  + ", ".join(transitive[:50])]
+    return "\n".join(lines)
+
+
+def quarantine_issue(gh, repo: str, sha: str, entries, changes, run_url: str, issues: list) -> str | None:
+    """Opens the one quarantine issue for `sha`. Returns a problem, or None."""
+    if not entries or any(quarantine_marker(sha) in str(i.get("body")) for i in issues):
+        return None
+    made = gh("POST", f"repos/{repo}/issues", {
+        "title": f"[dependency quarantine] {', '.join(e['packageName'] + '@' + e['versions'][0] for e in entries)}"[:250],
+        "body": quarantine_text(repo, sha, entries, changes, run_url), "labels": [QUARANTINE_LABEL]}) or {}
+    if QUARANTINE_LABEL not in [str(label.get("name")) for label in made.get("labels") or []]:
+        return f"the quarantine issue {made.get('html_url')} has no {QUARANTINE_LABEL} label: Renovate will not read it"
+    return None
 
 
 def confirm_recovery(gh, repo: str, v: dict, app_id: str) -> str | None:
@@ -542,6 +749,23 @@ def confirm_recovery(gh, repo: str, v: dict, app_id: str) -> str | None:
     return None
 
 
+def deliver(hq_key: str, f: dict, now, producer: str, out) -> int | None:
+    """The HQ fact, first and on its own: a failure here never stops the issue."""
+    if not hq_key:
+        out("::warning::no HQ signing key: no HQ fact sent; the issue is the record")
+        return None
+    if not SHA.fullmatch(str(f["commit"])):
+        out("::warning::no failed commit known: HQ takes no fact without one; the issue is the record")
+        return None
+    try:
+        sent = send_fact(hq_key, f, now, producer)
+    except Exception as e:  # noqa: BLE001 - the issue must still be written
+        out(f"::error::HQ fact not sent: {e}")
+        return 0
+    out(f"HQ fact: {sent}")
+    return sent
+
+
 def record(gh, raw, post, repo: str, e: dict, now: datetime.datetime, hq_key: str, producer: str, app_id: str = "",
            out=print) -> int:
     stage, why = outcome(e)
@@ -549,39 +773,69 @@ def record(gh, raw, post, repo: str, e: dict, now: datetime.datetime, hq_key: st
     out(f"{stage}: {why}")
     if stage == "refuse":
         return 0
-    if stage == "transient":
-        return record_transient(gh, repo, e, why, out)
+    problems = []
     if stage == "recovered":
         problem = confirm_recovery(gh, repo, v, app_id)
         if problem:
             stage, why = "escalated", f"the site passes again, but {problem}"
-    changes, vulns, entries = [], [], []
-    if v.get("sha") and v.get("parent"):
-        changes = dep_changes(raw(v["parent"]), raw(v["sha"]))
-        if stage == "recovered":
-            vulns = osv(post, set(lock_entries(raw(v["revert_merge_commit"])).values()))
-        entries = quarantine(changes, e["run_url"], now.date())
+    changes, entries = [], []
+    vulns = list(e.get("reintroduced") or [])
+    confirmed = stage != "transient" and not int(e.get("passes") or 0)
+    if confirmed and v.get("sha") and v.get("parent"):
+        try:
+            failed_lock = raw(v["sha"])
+            changes = dep_changes(raw(v["parent"]), failed_lock)
+            entries = quarantine(changes, e["run_url"], now.date())
+            if stage == "recovered":
+                vulns = reintroduced(post, raw(v["revert_merge_commit"]), failed_lock)
+        except (RuntimeError, ValueError) as err:
+            problems.append(f"lockfile or OSV check failed: {err}")
+            if stage == "recovered":
+                took = seconds_between(v.get("failed_deploy_at"), v.get("recovered_at"))
+                stage, why = "escalated", (f"recovered in {duration(took)}, but what the revert reintroduced is "
+                                           f"unknown (the vulnerability check could not run: {err}); not healthy")
     f = fact_of(repo, e, stage, why, changes, vulns, entries)
     out(json.dumps(f, indent=2, sort_keys=True))
+    sent = deliver(hq_key, f, now, producer, out)
     sha = str(v.get("sha") or "")
-    existing = next((i for i in bot_issues(gh, repo) if sha and marker(sha) in str(i.get("body"))), None)
-    text = issue_text(repo, f, stage, why, bool(v.get("merge")))
-    if existing:
-        gh("POST", f"repos/{repo}/issues/{existing['number']}/comments", {"body": "\n".join(text)})
-        if stage == "recovered":
-            gh("PATCH", f"repos/{repo}/issues/{existing['number']}", {"state": "closed"})
-        out(f"issue: {existing.get('html_url')} (updated)")
-    else:
-        issue = gh("POST", f"repos/{repo}/issues", {
-            "title": f"[{stage.replace('_', ' ')}] {repo.split('/')[1]} {sha[:12]}: {why}"[:250],
-            "body": "\n".join([marker(sha)] + text)})
-        out(f"issue: {issue.get('html_url')}")
-    sent = send_fact(hq_key, f, now, producer) if hq_key else None
-    out(f"HQ fact: {sent}" if hq_key else "::warning::no HQ signing key: no HQ fact sent; the issue is the record")
+    try:
+        issues = bot_issues(gh, repo)
+        if stage == "transient":
+            if any(transient_marker(sha) in str(i.get("body")) for i in issues):
+                out(f"transient failure of {sha} already recorded")
+            else:
+                made = gh("POST", f"repos/{repo}/issues", {
+                    "title": f"[low priority] {repo.split('/')[1]} {sha[:12]}: transient post-deploy smoke failure"[:250],
+                    "body": "\n".join([transient_marker(sha), f"**Low priority, no action taken**: {why}.", "",
+                                       f"- run: {e['run_url']}",
+                                       f"- commit: `{sha}` (Workers version `{v.get('failed_version')}`)", "",
+                                       "Nothing was reverted. Repeated transient failures point at a flaky check or "
+                                       "an unstable dependency: look if this recurs."])}) or {}
+                out(f"issue: {made.get('html_url')}")
+            return 0
+        existing = next((i for i in issues if sha and marker(sha) in str(i.get("body"))), None)
+        text = "\n".join(issue_text(repo, f, stage, f["reason"], bool(v.get("merge"))))
+        if existing:
+            gh("POST", f"repos/{repo}/issues/{existing['number']}/comments", {"body": text})
+            if stage == "recovered":
+                gh("PATCH", f"repos/{repo}/issues/{existing['number']}", {"state": "closed"})
+            out(f"issue: {existing.get('html_url')} (updated)")
+        else:
+            made = gh("POST", f"repos/{repo}/issues", {
+                "title": f"[{stage.replace('_', ' ')}] {repo.split('/')[1]} {sha[:12]}: {why}"[:250],
+                "body": "\n".join([marker(sha), text])}) or {}
+            out(f"issue: {made.get('html_url')}")
+        problem = quarantine_issue(gh, repo, sha, f["quarantine"], changes, e["run_url"], issues)
+        if problem:
+            problems.append(problem)
+    except RuntimeError as err:
+        problems.append(f"the issue could not be written: {err}")
+    for p in problems:
+        out(f"::error::{p}")
     if vulns:
-        out(f"::error::the recovered lockfile has {len(vulns)} vulnerable package(s)")
-    # Green only while automation carries on (armed revert) or has finished cleanly, and HQ has the fact.
-    return 0 if stage in ("revert_opened", "recovered") and sent == 200 and not vulns else 1
+        out(f"::error::the revert reintroduces {len(vulns)} vulnerable package(s)")
+    # Green only when automation has finished its part cleanly and HQ has the fact.
+    return 0 if stage in ("revert_opened", "recovered") and sent == 200 and not vulns and not problems else 1
 
 
 def output(values: dict, env) -> None:
@@ -599,6 +853,8 @@ def need(env, name: str) -> str:
     return value
 
 
+FALLBACK = ("the rollback run did not complete (the wait timed out, or a job crashed or did not start): the deploy's "
+            "health is unknown")
 NOT_PROVISIONED = ("revert identity not provisioned: RECOVERY_APP_ID, RECOVERY_APP_CLIENT_ID or RECOVERY_APP_KEY is "
                    "missing from the environment")
 
@@ -638,31 +894,34 @@ def main(argv, env=os.environ, make_gh=github, post=None, now=None, out=print, s
         out(json.dumps(v, sort_keys=True))
         output({"decision": v["decision"], "verdict": v}, env)
         return 0
-    v = json.loads(need(env, "VERDICT"))
     run_url = need(env, "RUN_URL")
+    lockfile = env.get("LOCKFILE") or "package-lock.json"
+
+    def raw(ref):
+        text = contents(gh, repo, lockfile, ref)
+        return '{"packages": {}}' if text is None else text
+
     if cmd == "revert":
+        v = json.loads(need(env, "VERDICT"))
         app_id, token = env.get("APP_ID") or "", env.get("APP_TOKEN") or ""
         if not (app_id and token):
             out(f"::error::{NOT_PROVISIONED}")
             output({"status": "escalated", "reason": NOT_PROVISIONED}, env)
             return 0
         try:
-            r = revert(gh, make_gh(token), repo, v, app_id, run_url)
+            r = revert(gh, make_gh(token), repo, v, app_id, run_url, post or osv_post(), raw, now, sleep)
         except Stop as s:
             out(f"{s.decision}: {s.reason}")
             output({"status": "refused" if s.decision == "refuse" else "escalated", "reason": s.reason,
                     "details": s.extra}, env)
             return 0
-        out(f"revert PR #{r['revert_pr']} opened; auto-merge {r['auto_merge']}")
-        output({"status": r["auto_merge"], "reason": "", "details": r}, env)
+        out(f"revert PR #{r['revert_pr']} merged at {r['merged_at']}")
+        output({"status": "merged", "reason": "", "details": r}, env)
         return 0
     if cmd == "record":
-        lockfile = env.get("LOCKFILE") or "package-lock.json"
-
-        def raw(ref):
-            answer = gh("GET", f"repos/{repo}/contents/{lockfile}?ref={ref}") or {}
-            return base64.b64decode(answer.get("content") or "").decode("utf-8")
-
+        v = json.loads(env.get("VERDICT") or "null") or {
+            "decision": "escalate", "reason": FALLBACK,
+            **({"sha": env["SHA"]} if SHA.fullmatch(env.get("SHA") or "") else {})}
         details = json.loads(env.get("REVERT_DETAILS") or "{}")
         e = {"verdict": v, "run_url": run_url, "passes": env.get("PASSES"), "revert_status": env.get("REVERT_STATUS"),
              "revert_reason": env.get("REVERT_REASON"), **(details if isinstance(details, dict) else {})}
