@@ -174,12 +174,13 @@ def revert_branch(sha: str) -> str:
 def bot_issues(gh, repo: str) -> list:
     """Every issue the job token opened, newest first, up to 1,000."""
     found: list = []
-    for page in range(1, 11):
+    page = 0
+    while True:  # one exit path, bounded at 10 pages
+        page += 1
         batch = gh("GET", f"repos/{repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100&page={page}") or []
         found += batch
-        if len(batch) < 100:
-            break
-    return found
+        if len(batch) < 100 or page == 10:
+            return found
 
 
 def quarantine_marker(sha: str) -> str:
