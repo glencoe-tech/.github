@@ -587,6 +587,67 @@ class Secrets(Repository):
         self.assertEqual(self.check("secrets", gitleaks=shutil.which("false"))[0], 2)
 
 
+@unittest.skipUnless(tool("gitleaks"), "gitleaks is not installed")
+class SupabaseSecretKey(Repository):
+    # Synthetic and built at run time, so this file holds no key. The default rules miss it under these names.
+    BODY = "N7qZ4wK9pL2xR8tV5mY3bC" + "_" + "h6Jd-F0s"
+    KEY = "sb_" + "secret_" + BODY
+    NEUTRAL = {
+        "app.env": f"DATABASE_CRED={KEY}\n",
+        "config.yml": f"foo: {KEY}\n",
+        "config.json": json.dumps({"foo": KEY}) + "\n",
+        "config.toml": f'foo = "{KEY}"\n',
+        "client.py": f"URL = 'https://example.invalid/items?q={KEY}&limit=1'\n",
+    }
+
+    def scan_of(self, path, text):
+        git(self.dir, "checkout", "-q", "-B", "main", "base")
+        self.write(path, text)
+        self.commit()
+        return self.scan()
+
+    def scan(self):
+        return self.check("secrets", gitleaks=tool("gitleaks"))
+
+    def test_caught_under_neutral_names(self):
+        for path, text in self.NEUTRAL.items():
+            with self.subTest(path):
+                self.refuses(self.scan_of(path, text), "found a secret")
+
+    def test_not_a_secret_key(self):
+        for name, value in {
+            "publishable key": "sb_" + "publishable_" + self.BODY,
+            "too short": "sb_" + "secret_" + "x",
+            "one short of the minimum": "sb_" + "secret_" + self.BODY[:19],
+        }.items():
+            with self.subTest(name):
+                code, out = self.scan_of("app.env", f"DATABASE_CRED={value}\n")
+                self.assertEqual(code, 0, out)
+        self.refuses(self.scan_of("app.env", f"DATABASE_CRED={'sb_' + 'secret_' + self.BODY[:20]}\n"), "found a secret")
+
+    def test_without_the_rule_the_controls_pass(self):
+        # The mutation: the same configuration less this one rule. Every positive control must then pass,
+        # so it is this rule, not a default one, that catches them.
+        with open(os.path.join(policy.HERE, "gitleaks.toml"), encoding="utf-8") as f:
+            config = f.read()
+        head, *blocks = config.split("\n[[rules]]\n")
+        kept = [b for b in blocks if tomllib.loads("[[rules]]\n" + b)["rules"][0]["id"] != "supabase-secret-key"]
+        mutated = "\n[[rules]]\n".join([head, *kept])
+        expected = tomllib.loads(config)
+        expected["rules"] = [r for r in expected["rules"] if r["id"] != "supabase-secret-key"]
+        self.assertEqual(len(kept), len(blocks) - 1)
+        self.assertEqual(tomllib.loads(mutated), {k: v for k, v in expected.items() if k != "rules" or v})
+        here = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, here)
+        with open(os.path.join(here, "gitleaks.toml"), "w", encoding="utf-8") as f:
+            f.write(mutated)
+        with unittest.mock.patch.object(policy, "HERE", here):
+            for path, text in self.NEUTRAL.items():
+                with self.subTest(path):
+                    code, out = self.scan_of(path, text)
+                    self.assertEqual(code, 0, out)
+
+
 @unittest.skipUnless(tool("zizmor"), "zizmor is not installed")
 class Zizmor(Repository):
     INJECTION = "      - run: echo ${{ github.event.pull_request.title }}\n"
