@@ -31,7 +31,8 @@ import qp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = os.environ.get("QP_LIVE") == "1" or os.environ.get("QP_REQUIRE_LIVE") == "1"
-PROFILES = ["config-files", "docker", "github-actions", "go", "opentofu", "python", "shell", "sql-postgres", "styles", "typescript"]
+PROFILES = ["config-files", "docker", "github-actions", "go", "opentofu", "python", "shell", "sql-postgres", "sql-sqlite", "styles",
+            "typescript"]
 
 
 def done(stdout: str = "", stderr: str = "", code: int = 0) -> SimpleNamespace:
@@ -82,9 +83,13 @@ class Profiles(unittest.TestCase):
         tree = ["src/app.tsx", "scripts/x.sh", "infra/main.tf", ".github/workflows/ci.yml",
                 "supabase/migrations/001.sql", "cmd/main.go", "tools/a.py", "README.md",
                 "services/api/Dockerfile", "src/site.scss"]
-        self.assertEqual(qp.census(tree, ROOT), PROFILES)  # the workflow file is YAML too
+        # A tree that declares no D1 binding: sql-sqlite claims nothing in it, and asks for the tree to know that.
+        with self.assertRaisesRegex(qp.QualityError, "sql-sqlite: claims files by what the tree declares"):
+            qp.census(tree, ROOT)
+        nothing = Path(tempfile.gettempdir())
+        self.assertEqual(qp.census(tree, ROOT, nothing), [p for p in PROFILES if p != "sql-sqlite"])  # the workflow file is YAML too
         self.assertEqual(qp.census(["README.md", "notes.txt"], ROOT), [])
-        self.assertEqual(qp.census(["README.md", "notes.sql"], ROOT), ["sql-postgres"])  # every *.sql since 1.0.0
+        self.assertEqual(qp.census(["README.md", "notes.sql"], ROOT, nothing), ["sql-postgres"])  # every *.sql since 1.0.0
         self.assertEqual(qp.census(["src/util.js"], ROOT), ["typescript"])
         self.assertEqual(qp.census(["web/Dockerfile.prod", "package.json"], ROOT), ["config-files", "docker"])
 
@@ -1143,8 +1148,9 @@ class DeclaresNothing(unittest.TestCase):
 
 
 class D1Migrations(unittest.TestCase):
-    """sql-postgres 2.0.0: a D1 binding's migrations are SQLite. They leave sql-postgres and are listed as code no
-    profile checks, so the gate refuses them as unchecked instead of reading them as PostgreSQL."""
+    """sql-postgres 2.0.0: a D1 binding's migrations are SQLite. They leave sql-postgres; without sql-sqlite they are
+    listed as code no profile checks, so the gate refuses them as unchecked instead of reading them as PostgreSQL.
+    With sql-sqlite (1.0.0) they are its files, and only its files."""
 
     JSONC = """// wrangler
 {
@@ -1165,6 +1171,13 @@ class D1Migrations(unittest.TestCase):
     def sql(self) -> dict:
         return qp.load_profile("sql-postgres", ROOT)
 
+    def postgres_only(self, _repo: str) -> Path:
+        """The profiles as they were before sql-sqlite: sql-postgres alone, outside the repository."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        shutil.copytree(ROOT / "sql-postgres", Path(scratch.name) / "sql-postgres")
+        return Path(scratch.name)
+
     def test_d1_migrations_are_unchecked_sqlite_and_the_rest_stays_postgres(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {
@@ -1175,21 +1188,28 @@ class D1Migrations(unittest.TestCase):
             self.assertEqual(qp.claimed(self.sql(), files, repo),
                              ["db/migrations/0001.sql", "scripts/report.sql", "worker/migrations/seed/x.sql"])
             self.assertIn("sql-postgres", qp.census(files, ROOT, repo))
-            unchecked = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+            unchecked = {item["path"]: item["kind"] for item in qp.unchecked_code(repo, self.postgres_only(directory))}
             self.assertEqual(unchecked, {path: "sqlite (a Cloudflare D1 migration): no profile checks it"
                                          for path in ("worker/migrations/0001_a.sql", "worker/migrations/0002_b.sql")})
+            self.assertEqual(qp.claimed(qp.load_profile("sql-sqlite", ROOT), files, repo),
+                             ["worker/migrations/0001_a.sql", "worker/migrations/0002_b.sql"])
+            self.assertIn("sql-sqlite", qp.census(files, ROOT, repo))
+            self.assertEqual(qp.unchecked_code(repo), [], "sql-sqlite checks them")
 
     def test_a_tree_of_d1_migrations_only_needs_no_postgres_and_is_refused_as_unchecked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {"wrangler.jsonc": self.JSONC, "worker/migrations/0001_a.sql": self.SQLITE,
                                          "src/a.py": "X = 1\n"})
             self.assertNotIn("sql-postgres", qp.census(qp.listing(repo)[0], ROOT, repo))
+            self.assertEqual([item["path"] for item in qp.unchecked_code(repo, self.postgres_only(directory))],
+                             ["worker/migrations/0001_a.sql"])
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1)
-            self.assertEqual([item["path"] for item in json.loads(out.getvalue())], ["worker/migrations/0001_a.sql"])
+                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 0)
+            self.assertEqual(json.loads(out.getvalue()), [])
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(qp.main(["census", str(repo)]), 0)
             self.assertNotIn("sql-postgres", json.loads(out.getvalue()))
+            self.assertIn("sql-sqlite", json.loads(out.getvalue()))
             with self.assertRaisesRegex(qp.QualityError, "no file in .* matches the profile"):
                 qp.run_profile("sql-postgres", repo, ROOT)
 
@@ -1221,13 +1241,14 @@ class D1Migrations(unittest.TestCase):
             self.assertEqual(qp.unchecked_code(repo), [], "no SQL, so the configuration is not read")
 
     def test_pointing_a_binding_at_postgres_only_makes_it_unchecked(self) -> None:
+        """Without sql-sqlite, unchecked; with it, read as SQLite (and refused: LiveSqlite)."""
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory, {"wrangler.json": '\ufeff{"d1_databases": [{"binding": "DB", "migrations_dir": "db/migrations"}]}',
                                          "db/migrations/0001.sql": self.POSTGRES, "src/a.py": "X = 1\n"})
             self.assertNotIn("sql-postgres", qp.census(qp.listing(repo)[0], ROOT, repo))
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1, "refused, never passed")
-            self.assertEqual([item["path"] for item in json.loads(out.getvalue())], ["db/migrations/0001.sql"])
+            self.assertIn("sql-sqlite", qp.census(qp.listing(repo)[0], ROOT, repo))
+            self.assertEqual([item["path"] for item in qp.unchecked_code(repo, self.postgres_only(directory))],
+                             ["db/migrations/0001.sql"], "refused, never passed")
 
     def test_a_url_in_a_jsonc_string_is_not_a_comment(self) -> None:
         self.assertEqual(qp._jsonc(self.JSONC)["routes"], ["https://example.com/*"])
@@ -1242,6 +1263,169 @@ class D1Migrations(unittest.TestCase):
         self.assertIn(("review", "disowns changed: which files the profile leaves to no profile"),
                       [(c["direction"], c["change"]) for c in verdict["changes"]])
         self.assertTrue(verdict["weakens"])
+
+
+class SqliteProfile(unittest.TestCase):
+    """sql-sqlite 1.0.0: it takes exactly the D1 migrations, orders them as wrangler does, and refuses what D1
+    refuses. What needs SQLite itself at the pinned version is in LiveSqlite."""
+
+    WRANGLER = '{"d1_databases": [{"binding": "DB", "database_name": "d", "database_id": "x"}]}'
+
+    def profile(self) -> dict:
+        return qp.load_profile("sql-sqlite", ROOT)
+
+    def policy(self) -> dict:
+        return json.loads((ROOT / "sql-sqlite" / "d1-policy.json").read_text())
+
+    def test_it_claims_the_d1_migrations_and_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Census._repo(directory, {"wrangler.json": self.WRANGLER, "migrations/0001.sql": "CREATE TABLE a (x);\n",
+                                            "migrations/seed/x.sql": "select 1;\n", "db/0001.sql": "select 1;\n",
+                                            "migrations/0002.SQL": "select 1;\n"})
+            files = qp.listing(repo)[0]
+            self.assertEqual(qp.claimed(self.profile(), files, repo), ["migrations/0001.sql"])
+            self.assertEqual(qp.census(files, ROOT, repo), ["config-files", "sql-postgres", "sql-sqlite"])
+            self.assertEqual(qp.claimed(qp.load_profile("sql-postgres", ROOT), files, repo),
+                             ["db/0001.sql", "migrations/seed/x.sql"])
+            self.assertEqual([item["path"] for item in qp.unchecked_code(repo)], ["migrations/0002.SQL"])
+
+    def test_without_a_wrangler_configuration_the_sql_stays_postgres(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Census._repo(directory, {"migrations/0001_init.sql": "CREATE TABLE a (x INTEGER PRIMARY KEY AUTOINCREMENT);\n"})
+            files = qp.listing(repo)[0]
+            self.assertEqual(qp.census(files, ROOT, repo), ["sql-postgres"])
+            self.assertEqual(qp.claimed(qp.load_profile("sql-postgres", ROOT), files, repo), ["migrations/0001_init.sql"])
+            with self.assertRaisesRegex(qp.QualityError, "no file in .* matches the profile"):
+                qp.run_profile("sql-sqlite", repo, ROOT)
+
+    def test_claims_need_the_tree_name_a_known_kind_and_are_locked(self) -> None:
+        with self.assertRaisesRegex(qp.QualityError, "claims files by what the tree declares"):
+            qp.claimed(self.profile(), ["migrations/0001.sql"], None)
+        self.assertEqual(qp.claimed(self.profile(), ["README.md"], None), [], "nothing it applies to: no tree needed")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(qp.QualityError, "claims an unknown kind of file: sqlite"):
+                qp.claimed({**self.profile(), "claims": ["sqlite"]}, ["a.sql"], Path(directory))
+        self.assertEqual(qp.read_lock(self.profile())["claims"], ["d1-migrations"])
+        base = {"version": "1.0.0", "applies": ["*.sql"], "claims": ["d1-migrations"]}
+        verdict = qp.classify(base, {**base, "claims": []})
+        self.assertIn(("review", "claims changed: which of the files it applies to the profile takes"),
+                      [(c["direction"], c["change"]) for c in verdict["changes"]])
+        self.assertFalse(verdict["allowed"])
+
+    def test_a_migrations_pattern_is_refused(self) -> None:
+        config = '{"d1_databases": [{"binding": "DB", "migrations_dir": "m", "migrations_pattern": "m/*/migration.sql"}]}'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Census._repo(directory, {"wrangler.json": config, "m/0001/migration.sql": "select 1;\n"})
+            with self.assertRaisesRegex(qp.QualityError, "migrations_pattern, which qp does not read"):
+                qp.census(qp.listing(repo)[0], ROOT, repo)
+            with self.assertRaisesRegex(qp.QualityError, "migrations_pattern"):
+                qp.unchecked_code(repo)
+
+    def test_the_order_is_wranglers(self) -> None:
+        names = ["init.sql", "10_c.sql", "9_b.sql", "1_a.sql", "0001_a.sql", "b.sql", " 5_x.sql", "12.sql", "+3_x.sql",
+                 "-1_x.sql", "9" * 400 + "_huge.sql", "0002_\U0001F600.sql", "0002_\uffff.sql", "1e3_x.sql", "\u0663_x.sql"]
+        self.assertEqual(sorted(names, key=qp._d1_order),
+                         ["-1_x.sql", "0001_a.sql", "1_a.sql", "1e3_x.sql", "0002_\U0001F600.sql", "0002_\uffff.sql", "+3_x.sql",
+                          " 5_x.sql", "9_b.sql", "10_c.sql", "12.sql", "9" * 400 + "_huge.sql", "b.sql", "init.sql", "\u0663_x.sql"])
+        # JavaScript compares UTF-16 code units: a surrogate pair sorts before U+FFFF, unlike Python's code points.
+        self.assertLess(qp._utf16("\U0001F600"), qp._utf16("\uffff"))
+        self.assertGreater("\U0001F600", "\uffff")
+
+    def refusal(self, action: str, arg1: str | None = None, arg2: str | None = None, database: str | None = "main"):
+        import sqlite3  # noqa: PLC0415
+        refused = qp._d1_refusal(sqlite3, self.policy(), getattr(sqlite3, action), arg1, arg2, database)
+        return refused[0] if refused else None
+
+    def test_the_authorizer_refuses_what_workerd_refuses(self) -> None:
+        cases = [
+            (("SQLITE_TRANSACTION", "BEGIN", None, None), "d1-transaction"),
+            (("SQLITE_SAVEPOINT", "BEGIN", "s", None), "d1-transaction"),
+            (("SQLITE_ATTACH", "x.db", None, None), "d1-refused"),
+            (("SQLITE_DETACH", "main", None, "x"), "d1-refused"),
+            (("SQLITE_CREATE_TEMP_TABLE", "t", None, "temp"), "d1-refused"),
+            (("SQLITE_READ", "sqlite_temp_master", "sql", "temp"), None),
+            (("SQLITE_READ", "_cf_x", "sql", "temp"), "d1-refused"),
+            (("SQLITE_INSERT", "t", None, "other"), "d1-refused"),
+            (("SQLITE_CREATE_TABLE", "_CF_KV", None, "main"), "d1-refused"),
+            (("SQLITE_CREATE_TABLE", "_cf", None, "main"), None),
+            (("SQLITE_CREATE_INDEX", "i", "_cf_KV", "main"), "d1-refused"),
+            (("SQLITE_ALTER_TABLE", "main", "t", None), None),
+            (("SQLITE_ALTER_TABLE", "main", "t", "_cf_t"), "d1-refused"),
+            (("SQLITE_ALTER_TABLE", "temp", "t", None), "d1-refused"),  # SQLite passes the database first
+            (("SQLITE_FUNCTION", None, "RandomBlob", None), None),
+            (("SQLITE_FUNCTION", None, "rtreedepth", None), "d1-refused"),
+            (("SQLITE_FUNCTION", None, "ran\u212a", None), "d1-refused"),
+            (("SQLITE_CREATE_VTABLE", "f", "FTS5", "main"), None),
+            (("SQLITE_CREATE_VTABLE", "f", "fts4", "main"), "d1-refused"),
+            (("SQLITE_SELECT", None, None, None), None),
+            (("SQLITE_ANALYZE", "_cf_KV", None, "main"), None),
+            (("SQLITE_PRAGMA", "foreign_keys", "ON", "main"), None),
+            (("SQLITE_PRAGMA", "FOREIGN_KEYS", "'off'", None), None),
+            (("SQLITE_PRAGMA", "foreign_keys", "onion", None), None),  # workerd reads a prefix
+            (("SQLITE_PRAGMA", "foreign_keys", "2", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "defer_foreign_keys", None, None), None),
+            (("SQLITE_PRAGMA", "journal_mode", "WAL", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "journal_mode", None, None), "d1-refused"),
+            (("SQLITE_PRAGMA", "page_size", None, None), None),
+            (("SQLITE_PRAGMA", "page_size", "8192", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "table_info", None, None), "d1-refused"),
+            (("SQLITE_PRAGMA", "table_info", "_cf_KV", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "table_info", "users", None), None),
+            (("SQLITE_PRAGMA", "foreign_key_check", None, None), None),
+            (("SQLITE_PRAGMA", "quick_check", "5", None), None),
+            (("SQLITE_PRAGMA", "optimize", "0x10002", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "optimize", "-1", None), None),
+            (("SQLITE_PRAGMA", "optimize", "4294967296", None), "d1-refused"),
+            (("SQLITE_PRAGMA", "table_list", "x", None), None),
+            (("SQLITE_PRAGMA", "writable_schema", "1", None), "d1-refused"),
+        ]
+        for (action, arg1, arg2, database), expected in cases:
+            with self.subTest(action=action, arg1=arg1, arg2=arg2, database=database):
+                self.assertEqual(self.refusal(action, arg1, arg2, database), expected)
+
+    def test_the_policy_is_complete(self) -> None:
+        import sqlite3  # noqa: PLC0415
+        policy = self.policy()
+        self.assertEqual(len(policy["functions"]), 145)
+        self.assertEqual(len(policy["pragmas"]), 20)
+        self.assertTrue(set(policy["pragmas"].values()) <= {"any", "no argument", "boolean", "object name", "optional object name",
+                                                            "optional number", "optional number or object name"})
+        for name in policy["limits"]:
+            self.assertTrue(hasattr(sqlite3, f"SQLITE_LIMIT_{name}"), name)
+        self.assertEqual(policy["limits"]["ATTACHED"], 0)
+        self.assertEqual(policy["limits"]["SQL_LENGTH"], 100000)
+
+    def test_statements_end_where_sqlite_says(self) -> None:
+        """The linear port of sqlite3_complete against SQLite's own, on fixtures and on random text."""
+        import random  # noqa: PLC0415
+        import sqlite3  # noqa: PLC0415
+
+        def reference(text: str) -> list[tuple[int, int]]:
+            out, start = [], 0
+            for index, char in enumerate(text):
+                if char == ";" and sqlite3.complete_statement(text[start:index + 1]):
+                    out.append((start, index + 1))
+                    start = index + 1
+            return out + ([(start, len(text))] if text[start:].strip() else [])
+
+        corpus = [path.read_text() for path in sorted((ROOT / "sql-sqlite" / "fixtures").rglob("*.sql"))]
+        corpus += ["CREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT 1; SELECT 'x;'; END; SELECT 2;",
+                   "CREATE TEMP TRIGGER t BEGIN; END;", "EXPLAIN CREATE TRIGGER x BEGIN SELECT 1; END;", "a; -- c;\n b;",
+                   "[a;b]; `c;d`; \"e;f\"; 'g;''h'; /* i; */ j;", "x /* open;", "x 'open;", "; ;", "create$trigger; x;",
+                   "create trigger$x; y;", "CREATE TEMP TRIGGER$ a; b;"]
+        pieces = ["CREATE", "TEMP", "temporary", "TRIGGER", "END", "EXPLAIN", "BEGIN", ";", " ", "\n", "\r", "\f", "\v", "'", '"',
+                  "`", "[", "]", "--", "/*", "*/", "x", "$", "_", "\u00e9", "1", "end;", "create", "(", ")"]
+        chooser = random.Random(20270102)
+        corpus += ["".join(chooser.choice(pieces) for _ in range(chooser.randint(1, 30))) for _ in range(4000)]
+        for text in corpus:
+            self.assertEqual(list(qp._statements(text)), reference(text), repr(text))
+
+    def test_splitting_is_linear(self) -> None:
+        import time  # noqa: PLC0415
+        for text in ("SELECT '" + ";" * 400000 + "';", "CREATE TRIGGER t BEGIN" + " x;" * 200000 + " END;"):
+            started = time.monotonic()
+            self.assertEqual(len(list(qp._statements(text))), 1)
+            self.assertLess(time.monotonic() - started, 5)
 
 
 class SuppressionCalibration(unittest.TestCase):
@@ -2033,7 +2217,9 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(loaded, {("eslint:fatal", None), ("golangci-lint:typecheck", None), ("hadolint:DL1000", None),
                                   ("squawk:syntax-error", None), ("prettier:SyntaxError", None), ("stylelint:CssSyntaxError", None),
                                   ("hadolint:SC1*", self.STOPPED), ("shellcheck:SC1*", self.STOPPED),
-                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML")})
+                                  ("actionlint:shellcheck", self.STOPPED), ("actionlint:syntax-check", "^could not parse as YAML"),
+                                  ("sqlite:error", None), ("sqlite:d1-transaction", None), ("sqlite:d1-refused", None),
+                                  ("sqlite:d1-order", None), ("sqlite:d1-not-applied", None)})
         covered = {(rule, check.pattern if check else None) for rule, check in qp.coverage_gap_entries(ROOT)}
         self.assertEqual(covered, {("gecq:path-not-checked", None), ("gecq:not-type-checked", None), ("go:file-not-linted", None),
                                    ("gecq:tofu-file-not-linted", None), ("mypy:import-not-found", None)})
@@ -2660,7 +2846,7 @@ class LiveProfiles(unittest.TestCase):
 
     def test_a_d1_migration_is_not_read_as_postgres(self) -> None:
         """vendro: squawk read D1 (SQLite) migrations as PostgreSQL and reported syntax errors; now only the
-        PostgreSQL beside them is checked, and the D1 file is unchecked code."""
+        PostgreSQL beside them is checked, and sql-sqlite checks the D1 file."""
         wrangler = '{"d1_databases": [{"binding": "DB", "migrations_dir": "worker/migrations"},],}\n'
         with tempfile.TemporaryDirectory() as directory:
             repo = Census._repo(directory, {"wrangler.jsonc": wrangler,
@@ -2669,7 +2855,8 @@ class LiveProfiles(unittest.TestCase):
             found = sorted((f["rule"], f["path"]) for f in qp.run_profile("sql-postgres", repo, ROOT))
             self.assertIn(("squawk:require-concurrent-index-creation", "db/migrations/0001.sql"), found)
             self.assertEqual([path for _, path in found if path.startswith("worker/")], [])
-            self.assertEqual([item["path"] for item in qp.unchecked_code(repo)], ["worker/migrations/0001.sql"])
+            self.assertEqual(qp.unchecked_code(repo), [])
+            self.assertEqual(qp.run_profile("sql-sqlite", repo, ROOT), [])
             (repo / "wrangler.jsonc").unlink()
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             self.assertIn(("squawk:syntax-error", "worker/migrations/0001.sql"),
@@ -2869,6 +3056,169 @@ class LiveProfiles(unittest.TestCase):
             self.assertEqual(len(current), len(baseline))  # one fixed, one added: the total is unchanged
             verdict = qp.ratchet(current, inventory)
             self.assertEqual((verdict["result"], len(verdict["new"]), len(verdict["resolved"])), ("FAIL", 1, 1))
+
+
+@unittest.skipUnless(LIVE, "needs the SQLite the toolchain image pins")
+class LiveSqlite(unittest.TestCase):
+    """sql-sqlite applies the migrations with the pinned SQLite, under D1's authorizer and limits."""
+
+    WRANGLER = '{"d1_databases": [{"binding": "DB", "database_name": "d", "database_id": "x"}]}'
+
+    def run_on(self, files: Mapping[str, str | bytes], root: Path = ROOT, links: Mapping[str, str] | None = None) -> list[tuple]:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for name, content in {"wrangler.json": self.WRANGLER, **files}.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_bytes(content if isinstance(content, bytes) else content.encode())
+            for name, target in (links or {}).items():
+                (repo / name).symlink_to(target)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            return [(f["rule"], f["path"], f["line"], f["message"]) for f in qp.run_profile("sql-sqlite", repo, root)]
+
+    def one(self, files: Mapping[str, str | bytes], rule: str, path: str, line: int, message: str, **options: Any) -> None:
+        found = self.run_on(files, **options)
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(found[0][:3], (rule, path, line), found)
+        self.assertRegex(found[0][3], message)
+
+    def test_the_fixtures_fail_where_and_why_they_should(self) -> None:
+        expected = {
+            "syntax-error": ("sqlite:error", "migrations/0001_init.sql", 3, 'near ",": syntax error .*D1 runs SQLite 3.56.0'),
+            "out-of-order": ("sqlite:error", "migrations/0001_index.sql", 2, "no such table: main.posts; the migrations after it"),
+            "duplicate-column": ("sqlite:error", "migrations/0002_title.sql", 2, "duplicate column name: title$"),
+            "transaction": ("sqlite:d1-transaction", "migrations/0001_posts.sql", 1, "D1 refuses transaction control"),
+            "pragma": ("sqlite:d1-refused", "migrations/0001_posts.sql", 1, "PRAGMA journal_mode = WAL"),
+            "order": ("sqlite:d1-order", "migrations/1_a.sql", 1, r"\(1_a.sql before 10_c.sql\)"),
+            "dot-file": ("sqlite:d1-not-applied", "migrations/.0002_draft.sql", 1, "starts with a dot"),
+            "unrecorded": ("sqlite:d1-unrecorded", "migrations/0001_posts.sql", 3, "wrangler would apply it again"),
+        }
+        fixtures = ROOT / "sql-sqlite" / "fixtures" / "fail"
+        self.assertEqual(sorted(expected), sorted(p.name for p in fixtures.iterdir()))
+        for name, (rule, path, line, message) in expected.items():
+            with self.subTest(fixture=name):
+                found = [(f["rule"], f["path"], f["line"], f["message"]) for f in qp.run_profile("sql-sqlite", fixtures / name, ROOT)]
+                self.assertEqual(len(found), 1, found)
+                self.assertEqual(found[0][:3], (rule, path, line))
+                self.assertRegex(found[0][3], message)
+
+    def test_sqlite_checks_what_d1_would_refuse(self) -> None:
+        table = "CREATE TABLE a (id INTEGER PRIMARY KEY);\n"
+        cases = {
+            "no final semicolon": ({"migrations/0001.sql": "CREATE TABLE a (id)\n"}, "sqlite:error", 1, 'near "INSERT": syntax error'),
+            "a foreign key broken at commit": ({"migrations/0001.sql": table + "CREATE TABLE b (a_id INTEGER REFERENCES a (id));\n"
+                                                "PRAGMA defer_foreign_keys = on;\nINSERT INTO b VALUES (7);\n"},
+                                               "sqlite:error", 4, "cannot commit: FOREIGN KEY constraint failed"),
+            "101 columns": ({"migrations/0001.sql": "CREATE TABLE w (" + ", ".join(f"c{i}" for i in range(101)) + ");\n"},
+                            "sqlite:error", 1, "too many columns"),
+            "attach": ({"migrations/0001.sql": "ATTACH DATABASE 'x.db' AS x;\n"}, "sqlite:d1-refused", 1, "does not attach"),
+            "temp table": ({"migrations/0001.sql": "CREATE TEMP TABLE t (x);\n"}, "sqlite:d1-refused", 1, "no temporary tables"),
+            "reserved name": ({"migrations/0001.sql": "CREATE TABLE _cf_mine (x);\n"}, "sqlite:d1-refused", 1, "reserved for D1"),
+            "function": ({"migrations/0001.sql": table + "SELECT rtreedepth(x'00');\n"}, "sqlite:d1-refused", 2, r"rtreedepth\(\)"),
+            "newer function": ({"migrations/0001.sql": "SELECT concat('a', 'b');\n"}, "sqlite:error", 1,
+                               "no such function: concat .*may accept syntax or a function added since"),
+            "savepoint": ({"migrations/0001.sql": "SAVEPOINT s;\n"}, "sqlite:d1-transaction", 1, "transaction control"),
+            "vacuum into": ({"migrations/0001.sql": "VACUUM INTO '/tmp/qp-d1-vacuum.db';\n"}, "sqlite:error", 1, "VACUUM"),
+            "a later file after an earlier one": ({"migrations/0001.sql": table, "migrations/0002.sql": "SELECT * FROM nope;\n"},
+                                                  "sqlite:error", 1, "no such table: nope$"),
+            "a comment before the statement": ({"migrations/0001.sql": "-- one\n/* two\n*/\n\nCREATE TABLE a (x,);\n"},
+                                               "sqlite:error", 5, "syntax error"),
+            "a shadow table written": ({"migrations/0001.sql": "CREATE VIRTUAL TABLE f USING fts5(x);\nDELETE FROM f_data;\n"},
+                                       "sqlite:error", 2, "may not be modified"),  # D1 runs in defensive mode
+            "BEGIN TRANSACTION in a comment": ({"migrations/0001.sql": "-- no BEGIN TRANSACTION here\nCREATE TABLE a (x);\n"},
+                                               "sqlite:d1-transaction", 1, "wrangler's local apply refuses"),
+            "two transactions": ({"migrations/0001.sql": "BEGIN TRANSACTION;\nCREATE TABLE a (x);\nCOMMIT;\nBEGIN TRANSACTION;\n"
+                                  "CREATE TABLE b (x);\nCOMMIT;\n"}, "sqlite:d1-transaction", 4, "still says BEGIN TRANSACTION"),
+            "renamed to a reserved name": ({"migrations/0001.sql": table + "ALTER TABLE a RENAME TO _CF_a;\n"},
+                                           "sqlite:d1-refused", 2, "reserved for D1"),
+            "postgres in a d1 directory": ({"migrations/0001.sql": "CREATE TABLE t (id bigint GENERATED ALWAYS AS IDENTITY);\n"},
+                                           "sqlite:error", 1, "syntax error"),
+        }
+        for label, (files, rule, line, message) in cases.items():
+            with self.subTest(case=label):
+                path = sorted(files)[-1]
+                self.one(files, rule, path, line, message)
+        self.assertFalse(Path("/tmp/qp-d1-vacuum.db").exists(), "a migration writes no file")
+
+    def test_clean_sql_and_what_d1_allows_pass(self) -> None:
+        self.assertEqual(self.run_on({
+            "migrations/0002_b.sql": "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE a SET v = 'x;' WHERE id = new.id; END;\n"
+                                     "PRAGMA foreign_keys = onion;\nPRAGMA table_info(a);\nSELECT json_extract('{}', '$.a');\n",
+            "migrations/0001_a.sql": "CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT);\r\nCREATE INDEX a_v ON a (v);",
+            "migrations/0010_c.sql": "INSERT INTO a (v) VALUES ('seed');\nWITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n "
+                                     "WHERE i < 5) SELECT * FROM n;\n",
+            "migrations/0011_d.sql": ";\n;  -- an empty statement is no statement\n",
+            "other/migrations/0001.sql": "CREATE TABLE z (x);\n"}), [])
+        # Node reads a byte-order mark as a character, and SQLite skips one at the start of the text it is given.
+        self.assertEqual(self.run_on({"migrations/0001.sql": b"\xef\xbb\xbfCREATE TABLE a (x);\n"}), [])
+
+    def test_each_binding_is_its_own_database(self) -> None:
+        config = ('{"d1_databases": [{"binding": "A", "migrations_dir": "a"}], '
+                  '"env": {"s": {"d1_databases": [{"binding": "B", "migrations_dir": "b"}]}}}')
+        self.assertEqual(self.run_on({"wrangler.json": config, "a/0001.sql": "CREATE TABLE t (x);\n",
+                                      "b/0001.sql": "CREATE TABLE t (x);\n"}), [])
+        self.one({"wrangler.json": config, "a/0001.sql": "CREATE TABLE t (x);\n", "b/0001.sql": "INSERT INTO t VALUES (1);\n"},
+                 "sqlite:error", "b/0001.sql", 1, "no such table: t")
+
+    def test_the_binding_names_wrangler_s_table(self) -> None:
+        def config(*tables: str | None) -> str:
+            return json.dumps({"d1_databases": [{"binding": f"B{i}", **({"migrations_table": t} if t else {})}
+                                                for i, t in enumerate(tables)]})
+        posts = {"migrations/0001.sql": "CREATE TABLE posts (id INTEGER PRIMARY KEY);\n"}
+        self.assertEqual(self.run_on({"wrangler.json": config("applied"), **posts}), [])
+        self.one({"wrangler.json": config("posts"), **posts}, "sqlite:error", "migrations/0001.sql", 1, "table posts already exists")
+        self.one({"wrangler.json": config(None, "posts"), **posts}, "sqlite:error", "migrations/0001.sql", 1,
+                 "table posts already exists")
+        self.one({"wrangler.json": config("_cf_migrations"), **posts}, "sqlite:d1-refused", "migrations/0001.sql", 1,
+                 'cannot create its migrations table "_cf_migrations".*reserved for D1')
+        self.one({"wrangler.json": config('we"ird'), "migrations/0001.sql": "CREATE TABLE a (x);\n/* open\n"},
+                 "sqlite:d1-unrecorded", "migrations/0001.sql", 2, "not in we\"ird after it runs")
+        with self.assertRaisesRegex(qp.QualityError, "migrations_table is not a table name"):
+            self.run_on({"wrangler.json": json.dumps({"d1_databases": [{"binding": "B", "migrations_table": 7}]}), **posts})
+
+    def test_one_run_has_a_time_budget(self) -> None:
+        slow = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000000) SELECT count(*) FROM n;\n")
+        import time  # noqa: PLC0415
+        started = time.monotonic()
+        with mock.patch.object(qp, "_D1_RUN_SECONDS", 0.5):
+            found = self.run_on({"a/0001.sql": slow, "b/0001.sql": slow, "wrangler.json": json.dumps(
+                {"d1_databases": [{"binding": "A", "migrations_dir": "a"}, {"binding": "B", "migrations_dir": "b"}]})})
+        self.assertEqual([item[:3] for item in found], [("sqlite:error", "a/0001.sql", 1), ("sqlite:error", "b/0001.sql", 1)])
+        self.assertTrue(all("longer than its 0.5 seconds for one run" in item[3] for item in found), found)
+        self.assertLess(time.monotonic() - started, 20, "stopped by the run's budget, not by D1's 30 seconds a query")
+
+    def test_an_unrecorded_migration_hides_nothing_after_it(self) -> None:
+        found = self.run_on({"migrations/0001.sql": "CREATE TABLE a (x);\n/* open\n", "migrations/0002.sql": "SELECT * FROM nope;\n"})
+        self.assertEqual([item[:2] for item in found], [("sqlite:d1-unrecorded", "migrations/0001.sql"),
+                                                        ("sqlite:error", "migrations/0002.sql")])
+
+    def test_a_symbolic_link_is_not_applied(self) -> None:
+        self.one({"shared/0002.sql": "CREATE TABLE b (x);\n", "migrations/0001.sql": "CREATE TABLE a (x);\n"},
+                 "sqlite:d1-not-applied", "migrations/0002.sql", 1, "not a symbolic link",
+                 links={"migrations/0002.sql": "../shared/0002.sql"})
+
+    def test_a_statement_that_runs_too_long_is_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profiles"
+            shutil.copytree(ROOT / "sql-sqlite", root / "sql-sqlite")
+            policy = root / "sql-sqlite" / "d1-policy.json"
+            policy.write_text(json.dumps({**json.loads(policy.read_text()), "statement_seconds": 0.5}))
+            self.one({"migrations/0001.sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000000) "
+                                              "SELECT count(*) FROM n;\n"},
+                     "sqlite:error", "migrations/0001.sql", 1, "ran longer than D1's 0.5 seconds", root=root)
+
+    def test_another_sqlite_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profiles"
+            shutil.copytree(ROOT / "sql-sqlite", root / "sql-sqlite")
+            path = root / "sql-sqlite" / "profile.json"
+            profile = json.loads(path.read_text())
+            profile["tools"]["sqlite"]["version"] = "3.56.0"
+            path.write_text(json.dumps(profile))
+            with self.assertRaisesRegex(qp.QualityError, "sqlite must be 3.56.0, found: SQLite 3.40.1"):
+                self.run_on({"migrations/0001.sql": "CREATE TABLE a (x);\n"}, root=root)
+            with mock.patch.object(qp, "tool_version"), self.assertRaisesRegex(qp.QualityError, "this Python's SQLite is 3.40.1"):
+                self.run_on({"migrations/0001.sql": "CREATE TABLE a (x);\n"}, root=root)
 
 
 @unittest.skipUnless(LIVE, "needs the pinned tsc from the toolchain image")

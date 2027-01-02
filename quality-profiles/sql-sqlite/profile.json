@@ -1,0 +1,77 @@
+{
+  "name": "sql-sqlite",
+  "version": "1.0.0",
+  "not_analysed": [
+    "sqlite:error",
+    "sqlite:d1-transaction",
+    "sqlite:d1-refused",
+    "sqlite:d1-order",
+    "sqlite:d1-not-applied"
+  ],
+  "applies": [
+    "*.sql"
+  ],
+  "claims": [
+    "d1-migrations"
+  ],
+  "tools": {
+    "sqlite": {
+      "version": "3.40.1",
+      "argv": [
+        "python3"
+      ],
+      "version_argv": [
+        "python3",
+        "-I",
+        "-S",
+        "-c",
+        "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+      ]
+    }
+  },
+  "always_on_tools": [
+    "sqlite"
+  ],
+  "checks": [
+    {
+      "id": "migrations",
+      "tool": "sqlite",
+      "parser": "d1-apply",
+      "policy": "d1-policy.json"
+    }
+  ],
+  "effective": [
+    {
+      "kind": "json",
+      "file": "d1-policy.json"
+    }
+  ],
+  "exclusions": [],
+  "thresholds": {},
+  "material_rules": [
+    {
+      "rule": "sqlite:error",
+      "fixture": "syntax-error"
+    },
+    {
+      "rule": "sqlite:d1-transaction",
+      "fixture": "transaction"
+    },
+    {
+      "rule": "sqlite:d1-refused",
+      "fixture": "pragma"
+    },
+    {
+      "rule": "sqlite:d1-order",
+      "fixture": "order"
+    },
+    {
+      "rule": "sqlite:d1-not-applied",
+      "fixture": "dot-file"
+    },
+    {
+      "rule": "sqlite:d1-unrecorded",
+      "fixture": "unrecorded"
+    }
+  ]
+}

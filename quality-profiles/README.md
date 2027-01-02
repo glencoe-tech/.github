@@ -21,6 +21,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
 | PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them; not D1 migrations) | `sql-postgres` | squawk 2.43.0 | 6 |
+| SQLite: Cloudflare D1 migrations (the `*.sql` files directly in a D1 binding's `migrations_dir`) | `sql-sqlite` | SQLite 3.40.1, the toolchain image's Python `sqlite3`, under D1's authorizer and limits | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -30,7 +31,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Secrets | none here | `repo-minimum-gates.yml` (gitleaks) and the required policy workflow | |
 | Test code (unit, integration, end-to-end) | the profile of its language | Linted, formatted and type-checked like other code; a focused test and an unconditional skip are findings. Contract tests are GACS-1's (`api-contract/`) | |
 
-One hundred and two material rules in all (the counts the self-test proves). No profile exists for a technology
+One hundred and eight material rules in all (the counts the self-test proves). No profile exists for a technology
 the estate does not use.
 
 **Go 2.0.0 (glencoe-tech/.github#55).** golangci-lint by default reports at most 3 issues with the same text,
@@ -166,7 +167,60 @@ by sql-postgres. No profile checks SQLite, so such a file is listed by `census -
 Cloudflare D1 migration): no profile checks it`, which the gate refuses: disowning changes the reason a file fails,
 never whether it passes, so pointing `migrations_dir` at PostgreSQL only makes that SQL unchecked. A wrangler
 configuration that cannot be read stops the run when the tree has any `*.sql`. Dropping a claimed path is a review
-item, hence the major. vendro's five D1 migrations move from `squawk:syntax-error` to unchecked SQLite.
+item, hence the major. vendro's five D1 migrations move from `squawk:syntax-error` to unchecked SQLite, and
+then to sql-sqlite, below.
+
+**sql-sqlite 1.0.0: D1 migrations are applied as D1 applies them** (CTO, 2027-01-02: close the SQLite gap without
+weakening coverage). The profile `"claims": ["d1-migrations"]`: of the `*.sql` files it applies to, it takes exactly
+the ones sql-postgres disowns, so a D1 migration is checked by one profile and the rest of the SQL stays
+PostgreSQL. A tree with no wrangler configuration has no D1 migration: its `migrations/*.sql` stay sql-postgres's.
+The check (`d1-apply`, in qp, no tool downloaded) does what `wrangler d1 migrations apply` does to a new database,
+one database per `migrations_dir`:
+
+- **Order.** wrangler's `compareMigrationPaths` (workers-sdk, since 2026-09-21): by the number JavaScript's
+  `parseInt` reads before the first `_`, numbered names first, then by name in UTF-16 order. wrangler from
+  2026-03-31 to 2026-09-21 sorted by name only, and before that took the file system's order. Where the number
+  and name orders differ (`1_a`, `9_b`, `10_c`) the result depends on the wrangler release: `sqlite:d1-order`.
+- **What is applied.** A file whose name starts with a dot, or a symbolic link, is never applied by wrangler
+  (its `*.sql` glob skips dot files, and it takes regular files only): `sqlite:d1-not-applied`, not run here.
+  A binding that sets `migrations_pattern` stops the run: qp does not read that glob, so it cannot tell which files
+  wrangler applies.
+- **Each migration** is read as Node reads it (UTF-8, a bad byte replaced), followed by wrangler's own
+  `INSERT INTO "d1_migrations"` line (or the binding's `migrations_table`, which wrangler creates through D1 first;
+  bindings sharing a directory with different tables are separate runs), split into statements where `sqlite3_complete` splits them (a port of
+  SQLite's state machine, proven against SQLite's own function; linear in the file), and run in one transaction,
+  as D1 runs one. The first statement that fails is a finding at the line where it starts, and the directory
+  stops there (`sqlite:error`): a syntax error, a table a later file creates, a duplicate column, a constraint,
+  a foreign key left broken at commit (D1 enforces them), a missing final `;` (it runs into wrangler's
+  `INSERT`). A file that leaves no record of itself in `d1_migrations` (it ends inside a comment) would be
+  applied again by wrangler: `sqlite:d1-unrecorded`, and the files after it are still applied. wrangler's local
+  apply drops one `BEGIN TRANSACTION;` and one `COMMIT;` and refuses a migration whose text still says
+  `BEGIN TRANSACTION`, even in a comment: `sqlite:d1-transaction`.
+- **What D1 refuses,** as workerd's `SqliteDatabase::setupSecurity` sets it up for D1 (wrangler's local D1 is a
+  Durable Object on this code, and D1's documentation cites it for its functions): defensive mode; D1's limits
+  (100,000-byte statements, 100 columns, 100 parameters, 5 compound `SELECT` terms, no attached database, and
+  the rest of workerd's list); foreign keys on; and its authorizer under the `SqlStorageRegulator`. Transaction
+  control (`BEGIN`, `COMMIT`, `SAVEPOINT`, ...) is `sqlite:d1-transaction` (D1's documentation: it rejects
+  them, and runs the migration in a transaction itself). A `PRAGMA` outside the allowlist or with an argument
+  its signature refuses, a function or virtual-table module outside the allowlist, `ATTACH`, a temporary table,
+  and a name starting with `_cf_` are `sqlite:d1-refused` (a name `ALTER TABLE ... RENAME TO` gives is checked in
+  the schema after the statement: workerd's patched SQLite shows it to the authorizer, 3.40.1 does not). The lists are `sql-sqlite/d1-policy.json`, copied
+  from workerd at a named commit; a change to it is a lock change, classified for review.
+- A statement running longer than D1's 30 seconds for one query is stopped (`sqlite:error`), one run applies
+  migrations for at most 300 seconds in all, and SQLite may use at most 1 GiB: past either bound the statement
+  is a `sqlite:error`, so the gate cannot be held up by a migration.
+
+Every rule but `sqlite:d1-unrecorded` is `not_analysed`: after a failure the later migrations were not applied,
+and a file wrangler never applies, or an order that depends on the release, was not checked, so none of them can
+be inventoried as debt. **SQLite versions:** the lock pins 3.40.1, the library of the pinned image's Python, and
+the check refuses to run on another (checked in the process, not only by the version command). D1's documentation
+names no version; workerd, which runs D1 locally, builds SQLite 3.56.0 (commit `02256fd6`, pinned by workerd
+`8163594e`). Syntax or a function added after 3.40.1 (`concat`, `unhex`, JSONB) is refused here though D1 may
+accept it, and the finding says so: a false failure, never a false pass. The reverse, 3.40.1 accepting what
+D1's SQLite refuses, would be a false pass; no such change between the two versions is known for migration SQL,
+but that is not proven, and D1 in production may run another build than workerd's. What D1 itself refuses comes
+from its authorizer and limits, which the check applies. vendro (`059d921`, wrangler 4.177.0): census selects
+sql-sqlite, `census --unchecked` is empty, and its five migrations apply with no finding.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy
@@ -581,6 +635,12 @@ dependencies must be present, as for the root.
   warning into its output, so go and python fail. `.github/workflows/quality-profiles-check.yml` qualifies
   it natively on every pull request that changes the profiles, and `quality-profiles-qualify.yml`
   (dispatch only) produces the release record on a GitHub-hosted runner; the run is the record.
+- sql-sqlite models `wrangler d1 migrations apply` on a new database. It does not model a binding's
+  `migrations_pattern` (refused), the file system order of wrangler releases before 2026-03-31, or D1's
+  authorizer for a trigger or view name (`isAllowedTrigger`, which always allows today). Migrations applied to a database that
+  already holds data can fail on that data (a `NOT NULL` column, a unique index); that is not checked. Statements
+  are split as SQLite 3.40.1's `sqlite3_complete` splits them; SQLite 3.56.0 also counts parentheses, which moves
+  where a broken statement is reported, never whether it fails.
 
 ## Changing a profile
 

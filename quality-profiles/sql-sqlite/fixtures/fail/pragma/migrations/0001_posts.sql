@@ -1,0 +1,2 @@
+PRAGMA journal_mode = WAL;
+CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
