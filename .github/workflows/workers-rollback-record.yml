@@ -1,9 +1,10 @@
 name: Workers rollback record
 
-# The record of a Workers rollback (workers-rollback/): one issue for the owner with the reconciling revert as one
-# command and the quarantine entries, an OSV check of the restored lockfile, and the HQ fact when the site's
-# environment holds a signing key. Runs this repository's code at the called commit; reads the site's lockfiles
-# through the API, never by running its code. Red whenever a person must act.
+# The record of every stage of a Workers recovery (workers-rollback/): one issue per failed commit, updated at each
+# stage and closed at recovery, and a signed deploy.rollback fact for HQ. At recovery it proves the merged revert is
+# still the recovery App's pure revert, measures the recovery time, emits the quarantine entries and checks the
+# recovered lockfile with OSV. Runs this repository's code at `tools-sha`; reads the site's lockfiles through the API,
+# never by running its code. Red whenever a person must act.
 
 on:
   workflow_call:
@@ -17,33 +18,27 @@ on:
         required: false
         type: string
         default: ""
-      restore-status:
-        description: "restored, refused or escalated"
+      revert-status:
+        description: "armed, refused or escalated"
         required: false
         type: string
         default: ""
-      restore-reason:
-        description: "Why the restore was refused or escalated"
+      revert-reason:
+        description: "Why the revert was refused or escalated"
         required: false
         type: string
         default: ""
-      deployment:
-        description: "The rollback deployment's ID"
+      revert-details:
+        description: "workers-rollback.yml's revert-details output"
         required: false
         type: string
         default: ""
-      restored-at:
-        description: "When the restored version went live"
-        required: false
+      tools-sha:
+        description: "The glencoe-tech/.github commit this workflow is pinned at; it must be on that repository's main"
+        required: true
         type: string
-        default: ""
-      verify:
-        description: "The post-deploy smoke verdict on the restored commit"
-        required: false
-        type: string
-        default: ""
       environment:
-        description: "The site's main-only environment, which may hold HQ_SIGNING_KEY"
+        description: "The site's main-only environment: HQ_SIGNING_KEY, and the recovery App's ID"
         required: true
         type: string
 
@@ -56,22 +51,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read # both lockfiles, through the contents API
-      issues: write # the owner's issue: the record, the reconciling command, the quarantine entries
+      contents: read # both lockfiles and the revert's commits, through the API
+      issues: write # the owner's issue: each stage, closed at recovery
+      pull-requests: read # the merged revert, proved again before recovery is reported
     steps:
-      - name: this repository at the called commit
+      - name: this repository at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: glencoe-tech/.github
+          ref: ${{ inputs.tools-sha }}
           path: rollback-tools
           fetch-depth: 0
           persist-credentials: false
-      - name: the called commit is on glencoe-tech/.github main
-        env:
-          TOOLS: ${{ job.workflow_repository }}
+      - name: the pinned commit is on glencoe-tech/.github main
         run: |
-          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
           git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -83,11 +76,10 @@ jobs:
           REPO: ${{ github.repository }}
           VERDICT: ${{ inputs.verdict }}
           PASSES: ${{ inputs.passes }}
-          RESTORE_STATUS: ${{ inputs.restore-status }}
-          RESTORE_REASON: ${{ inputs.restore-reason }}
-          DEPLOYMENT: ${{ inputs.deployment }}
-          RESTORED_AT: ${{ inputs.restored-at }}
-          VERIFY: ${{ inputs.verify }}
+          REVERT_STATUS: ${{ inputs.revert-status }}
+          REVERT_REASON: ${{ inputs.revert-reason }}
+          REVERT_DETAILS: ${{ inputs.revert-details }}
+          APP_ID: ${{ vars.RECOVERY_APP_ID }}
           HQ_SIGNING_KEY: ${{ secrets.HQ_SIGNING_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

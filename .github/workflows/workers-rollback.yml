@@ -1,11 +1,11 @@
 name: Workers rollback
 
-# Native rollback of a Workers Builds site after its post-deploy smoke check fails on main's head (workers-rollback/).
-# Called from the site's locked caller on every push to main (the org policy's zizmor audit refuses a workflow_run
-# trigger): `wait` finds that commit's smoke run on the credential-free lane, and only a failed one goes further. An
-# operator can name a smoke run instead. Everything else is read back from the API. The decision and the restore run this repository's code at the commit the caller pinned
-# (`job.workflow_sha`), never the site's: the failed commit neither decides nor performs its own rollback. The only
-# code from the site that runs is its build and smoke check, in the credential-free `reprobe` job.
+# Automated recovery of a Workers Builds site after its post-deploy smoke check fails on main's head
+# (workers-rollback/, Phase 1: a pure revert, no Cloudflare credential). Called from the site's locked caller on every
+# push to main (the org policy's zizmor audit refuses a workflow_run trigger): `wait` finds that commit's smoke run on
+# the credential-free lane, and only a verdict goes further. The decision and the revert run this repository's code at
+# `tools-sha`, which the locked caller pins beside the workflow itself; the only code from the site that runs is its
+# build and smoke check, in the credential-free `reprobe` job.
 
 on:
   workflow_call:
@@ -20,12 +20,8 @@ on:
         required: false
         type: string
         default: ""
-      worker:
-        description: "The Worker script name"
-        required: true
-        type: string
-      account-id:
-        description: "The Cloudflare account that holds the Worker"
+      tools-sha:
+        description: "The glencoe-tech/.github commit this workflow is pinned at; it must be on that repository's main"
         required: true
         type: string
       smoke-workflow:
@@ -53,7 +49,7 @@ on:
         required: true
         type: string
       environment:
-        description: "The site's main-only environment holding CF_ROLLBACK_TOKEN"
+        description: "The site's main-only environment holding the recovery App's ID, client ID and key"
         required: true
         type: string
       probe-runner:
@@ -62,32 +58,23 @@ on:
         type: string
     outputs:
       decision:
-        description: "rollback, refuse or escalate (assessment)"
+        description: "rollback, recovered, refuse or escalate (assessment)"
         value: ${{ jobs.assess.outputs.decision }}
       verdict:
         description: "The assessment, as JSON"
         value: ${{ jobs.assess.outputs.verdict }}
-      parent:
-        description: "The restored commit"
-        value: ${{ jobs.assess.outputs.parent }}
       passes:
         description: "Re-probes that passed, of 3"
         value: ${{ jobs.reprobe.outputs.passes }}
-      restore-status:
-        description: "restored, refused or escalated"
-        value: ${{ jobs.restore.outputs.status }}
-      restore-reason:
-        description: "Why the restore was refused or escalated"
-        value: ${{ jobs.restore.outputs.reason }}
-      deployment:
-        description: "The rollback deployment's ID"
-        value: ${{ jobs.restore.outputs.deployment }}
-      restored-at:
-        description: "When the restored version went live"
-        value: ${{ jobs.restore.outputs.restored_at }}
-      verify:
-        description: "PASS or FAIL: the probe against the restored commit, after the restore"
-        value: ${{ jobs.verify.outputs.verdict }}
+      revert-status:
+        description: "armed, refused or escalated"
+        value: ${{ jobs.revert.outputs.status }}
+      revert-reason:
+        description: "Why the revert was refused or escalated"
+        value: ${{ jobs.revert.outputs.reason }}
+      revert-details:
+        description: "The revert PR, when it opened, its head and the auto-merge state, as JSON"
+        value: ${{ jobs.revert.outputs.details }}
 
 permissions: {}
 
@@ -103,19 +90,16 @@ jobs:
       run-id: ${{ steps.wait.outputs.run_id }}
       conclusion: ${{ steps.wait.outputs.conclusion }}
     steps:
-      - name: this repository at the called commit
+      - name: this repository at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: glencoe-tech/.github
+          ref: ${{ inputs.tools-sha }}
           path: rollback-tools
           fetch-depth: 0
           persist-credentials: false
-      - name: the called commit is on glencoe-tech/.github main
-        env:
-          TOOLS: ${{ job.workflow_repository }}
+      - name: the pinned commit is on glencoe-tech/.github main
         run: |
-          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
           git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -134,34 +118,30 @@ jobs:
   assess:
     name: assess
     needs: wait
-    # A passed, skipped or cancelled smoke run is no regression: nothing runs on a billed runner.
-    if: needs.wait.outputs.conclusion == 'failure' || needs.wait.outputs.conclusion == 'dispatched'
+    # A run with no verdict (cancelled, skipped) is nothing to act on; a pass may be a revert's recovery.
+    if: contains(fromJSON('["failure", "success", "dispatched"]'), needs.wait.outputs.conclusion)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read # commits: main's head and the failed commit's parents
+      contents: read # commits, comparisons and associated pull requests
       actions: read # the smoke runs and their jobs
       checks: read # the smoke job's annotation, and the Workers Builds check runs that carry both versions
       issues: read # an issue for this commit means it was already handled
+      pull-requests: read # whether the pushed commit is the merge of an automatic revert
     outputs:
       decision: ${{ steps.assess.outputs.decision }}
       verdict: ${{ steps.assess.outputs.verdict }}
-      sha: ${{ steps.assess.outputs.sha }}
-      parent: ${{ steps.assess.outputs.parent }}
     steps:
-      - name: this repository at the called commit
+      - name: this repository at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: glencoe-tech/.github
+          ref: ${{ inputs.tools-sha }}
           path: rollback-tools
           fetch-depth: 0
           persist-credentials: false
-      - name: the called commit is on glencoe-tech/.github main
-        env:
-          TOOLS: ${{ job.workflow_repository }}
+      - name: the pinned commit is on glencoe-tech/.github main
         run: |
-          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
           git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -193,7 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.assess.outputs.sha }}
+          ref: ${{ fromJSON(needs.assess.outputs.verdict).sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -214,83 +194,70 @@ jobs:
           done
           echo "passes=$passes" >> "$GITHUB_OUTPUT"
 
-  restore:
-    name: restore the previous version
+  revert:
+    name: open the pure revert
     needs: [assess, reprobe]
     if: needs.assess.outputs.decision == 'rollback' && needs.reprobe.outputs.passes == '0'
     environment: ${{ inputs.environment }}
-    # One restore per Worker at a time; the next re-reads the deployment history after this one.
+    # One revert per site at a time; the next re-checks main's head and any existing revert branch after this one.
     concurrency:
-      group: workers-rollback-${{ inputs.worker }}
+      group: workers-rollback-revert-${{ github.repository }}
       cancel-in-progress: false
     # A credential job: a fresh GitHub-hosted VM, never the runner pool that runs pull-request code (EQS §1 rule 12).
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read # main's head, re-checked at action time
+      contents: read # main's head and the commits, re-checked at action time
+      issues: read # who opened the PR (performed_via_github_app)
+      pull-requests: read # the PR's branches and commits, read back from Git before auto-merge is armed
     outputs:
-      status: ${{ steps.restore.outputs.status }}
-      reason: ${{ steps.restore.outputs.reason }}
-      deployment: ${{ steps.restore.outputs.deployment }}
-      restored_at: ${{ steps.restore.outputs.restored_at }}
+      status: ${{ steps.revert.outputs.status }}
+      reason: ${{ steps.revert.outputs.reason }}
+      details: ${{ steps.revert.outputs.details }}
     steps:
-      - name: this repository at the called commit
+      - name: this repository at the pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
+          repository: glencoe-tech/.github
+          ref: ${{ inputs.tools-sha }}
           path: rollback-tools
           fetch-depth: 0
           persist-credentials: false
-      - name: the called commit is on glencoe-tech/.github main
-        env:
-          TOOLS: ${{ job.workflow_repository }}
+      - name: the pinned commit is on glencoe-tech/.github main
         run: |
-          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
           git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
             || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - name: restore
-        id: restore
+      - name: is the revert identity provisioned
+        id: identity
+        env:
+          APP_ID: ${{ vars.RECOVERY_APP_ID }}
+          CLIENT_ID: ${{ vars.RECOVERY_APP_CLIENT_ID }}
+          KEY: ${{ secrets.RECOVERY_APP_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$CLIENT_ID" ] && [ -n "$KEY" ]; then ok=true; else ok=false; fi
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+      - name: mint the recovery App's token, this repository only
+        id: token
+        if: steps.identity.outputs.ok == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RECOVERY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RECOVERY_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          # The revert commit, its branch and the PR; arming auto-merge. Nothing else.
+          permission-contents: write
+          permission-pull-requests: write
+      - name: revert
+        id: revert
         env:
           GH_TOKEN: ${{ github.token }}
-          CF_TOKEN: ${{ secrets.CF_ROLLBACK_TOKEN }}
-          CF_ACCOUNT: ${{ inputs.account-id }}
-          WORKER: ${{ inputs.worker }}
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          APP_ID: ${{ vars.RECOVERY_APP_ID }}
           REPO: ${{ github.repository }}
           VERDICT: ${{ needs.assess.outputs.verdict }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I rollback-tools/workers-rollback/rollback.py restore
-
-  verify:
-    name: verify recovery
-    needs: [assess, restore]
-    if: needs.restore.outputs.status == 'restored'
-    runs-on: ${{ inputs.probe-runner }}
-    timeout-minutes: 20
-    permissions:
-      contents: read # check out the restored commit to build it
-    outputs:
-      verdict: ${{ steps.probe.outputs.verdict }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.assess.outputs.parent }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - name: build the restored commit and probe the live site
-        id: probe
-        env:
-          BUILD: ${{ inputs.build }}
-          PROBE: ${{ inputs.probe }}
-        run: |
-          set -uo pipefail
-          verdict=FAIL
-          # The restore confirmed the deployment through the API; give the edge a moment before the first probe.
-          if bash -c "$BUILD" && sleep 30 && bash -c "$PROBE"; then verdict=PASS; fi
-          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
-          [ "$verdict" = PASS ]
+        run: python3 -I rollback-tools/workers-rollback/rollback.py revert

@@ -1,98 +1,115 @@
 # workers-rollback
 
-Automated native rollback of a Workers Builds site when its post-deploy smoke check fails on
-`main`'s head. It restores the Worker version the last verified run saw, records the event, and
-hands the owner one command that reconciles `main`. It does not merge, push or revert anything.
+Automated recovery of a Workers Builds site when its post-deploy smoke check fails on `main`'s
+head (Phase 1: no Cloudflare credential). It opens a pure-revert pull request of the exact failed
+commit and arms auto-merge on it. The revert merges through every normal required check. Workers
+Builds redeploys the merge, and the smoke PASS on that merge commit is the recovery. The job
+records every stage in one issue and one signed HQ fact, including the measured recovery time.
 
 | File | What it is |
 |---|---|
-| [`../.github/workflows/workers-rollback.yml`](../.github/workflows/workers-rollback.yml) | Reusable: `assess` → `reprobe` → `restore` |
+| [`../.github/workflows/workers-rollback.yml`](../.github/workflows/workers-rollback.yml) | Reusable: `wait` → `assess` → `reprobe` → `revert` |
 | [`../.github/workflows/workers-rollback-record.yml`](../.github/workflows/workers-rollback-record.yml) | Reusable: the issue, the OSV check, the HQ fact |
 | [`rollback.py`](rollback.py) | The logic, standard-library Python |
-| [`tests/`](tests/) | Unit tests at 100% line and branch coverage, plus the owner's revert command run against a real Git repository |
+| [`tests/`](tests/) | Unit tests at 100% line and branch coverage. Real-Git tests prove that the commit built through the API equals `git revert` |
 
 ## Why it lives here
 
-The commit that failed is not trusted to decide or perform its own rollback. Both workflows check
-out **this repository at the commit the caller pinned** (`job.workflow_sha`) and run
-`rollback.py` from there. Each job first checks that the pinned commit is on this repository's
-`main`, so a caller cannot pin an unreviewed branch. The only code from the site that runs is its
-build and smoke probe, and only in `reprobe` and `verify`, jobs with no credentials.
+The commit that failed is not trusted to decide or perform its own recovery. Both workflows check
+out **this repository at the `tools-sha` the caller passes**, which must equal the SHA the caller
+pins in `uses:`. The caller is locked in its repository's policy contract. Each job first checks
+that this commit is on this repository's `main`, so an unreviewed branch cannot be used. The
+only site code that runs is its build and smoke probe. It runs only in `reprobe`, a job with no
+credentials.
 
 ## Flow
 
-1. **wait** (GitHub reads only, the site's self-hosted lane). The caller runs on every push to
-   `main` and passes that commit. This job waits up to 50 minutes for the commit's smoke run, and
-   only a failed run goes further. An operator can dispatch the caller with a smoke run ID
-   instead. The org policy's zizmor audit refuses a `workflow_run` trigger (`dangerous-triggers`,
-   high), and dispatching from the smoke workflow would need `actions: write`, so the caller
-   waits instead.
-2. **assess** (GitHub reads only). Everything is read back from the API. It refuses unless all of
-   these hold:
-   - the run is a completed `push` run of the named smoke workflow on `main` in the same repository;
-   - the named smoke **step** failed, and its `post-deploy-smoke` annotation
-     (`sha=… version=… verdict=FAIL`) names the run's commit;
-   - that commit is still `main`'s head;
-   - no rollback issue already exists for that commit, so a commit is never rolled back twice;
-   - the first parent has a verified run (step success, `verdict=PASS`, same commit).
+1. **wait** (GitHub reads only, on the site's runner). The caller runs on every push to `main`.
+   This job waits up to 50 minutes for that commit's smoke run. An operator can dispatch the caller
+   with a smoke run ID instead. The org policy's zizmor audit refuses a `workflow_run` trigger.
+2. **assess** (GitHub reads only). Everything is read back from the API.
+   - **The pushed commit is a merged automatic revert** (marker, `revert/<sha12>` branch, into
+     `main`):
+     - a smoke PASS is `recovered`, with the timeline of failed deploy, detection, revert opened,
+       merged, deployed and recovered;
+     - a FAIL is `recovery_failed`, which escalates. A revert is never reverted automatically.
+   - **Otherwise it refuses** unless all of these hold:
+     - the run is a completed `push` run of the smoke workflow on `main`;
+     - the smoke **step** failed, and its `post-deploy-smoke` annotation names the run's commit;
+     - that commit is still `main`'s head;
+     - no issue already exists for it;
+     - the first parent has a verified PASS.
 
-   Both Workers versions, failed and previous, come from Cloudflare's own Workers Builds check runs
-   on the two commits, never from the annotations, which code in the smoke job could write. An
-   annotation naming a different version escalates.
-3. **reprobe** (no credentials). Builds the failed commit once, then probes three times, at 1, 2
-   and 4 minutes. 3 of 3 passing means a transient failure, so nothing happens. 1 or 2 passing
-   means it is flapping: the rollback is escalated to the owner.
-4. **restore** (the site's main-only environment, Worker-scoped token, GitHub-hosted VM). It
-   re-checks `main`'s head and the live 100% version. It stops in four cases:
-   - the deployment history already holds `auto-rollback of <commit>` (refuse);
-   - another auto-rollback ran in the last 6 hours (escalate);
-   - the deployment immediately before the failed one is not the previous version at 100%, for
-     example after an out-of-band deploy or a gradual rollout (escalate);
-   - Cloudflare's history cannot be read (escalate, nothing changed).
+   Both Workers versions come from Cloudflare's own Workers Builds check runs, never from the
+   annotations. It **escalates** in four cases:
+   - an annotation disagrees with Cloudflare's version;
+   - the two versions are the same;
+   - the failed commit changes anything under `.github/workflows/` (the recovery App has no
+     `workflows` permission);
+   - the comparison is too large to prove otherwise.
+3. **reprobe** (no credentials). It builds the failed commit and probes three times. 3 of 3
+   passing is `transient`, and nothing happens. 1 or 2 passing is flapping, which escalates.
+4. **revert** (the site's `main`-only environment, GitHub-hosted VM). It mints a token for the
+   site's recovery App, scoped to the one repository with `contents` and `pull_requests` write.
+   The App has no `workflows` permission and no ruleset bypass.
+   - **The identity is missing** (`RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID`, `RECOVERY_APP_KEY`):
+     it escalates with "revert identity not provisioned" and the owner's command. It never fails
+     silently.
+   - **It opens the revert:**
+     1. It re-checks `main`'s head.
+     2. It creates one commit through the Git API: parent = the failed commit, tree = its first
+        parent's tree.
+     3. It opens `revert/<sha12>` → `main`.
+   - **It proves the PR from Git, with a separate read token**, before arming. The PR must have:
+     - base `main` and head `revert/<sha12>`;
+     - exactly one commit;
+     - that commit's parents equal to `[failed]` and its tree equal to the first parent's tree;
+     - an opener that is the recovery App **by App ID**, not by login.
 
-   Then it deploys the previous version at 100% through the Create Deployment API. `force` is never
-   used, so a version whose secrets changed is not restored. A failed request, or a failed
-   read-back, is escalated with the state it actually found.
-5. **verify** (no credentials). Builds the restored commit and runs the caller's probe against the live site.
-6. **record**. Nothing is recorded for a refusal. A transient failure gets one low-priority issue,
-   whose marker does not count as the commit's rollback. Every other outcome opens one issue holding:
-   - the **urgent** reconcile command (`git revert` of the exact commit, pushed from the owner's
-     clone, `gh pr create`), which merges through the normal queue;
-   - the lockfile changes, with quarantine entries for `renovate/quarantine.json`;
-   - an OSV check of **every** entry in the restored lockfile, nested copies included.
+     Anything else escalates unarmed.
+   - **It reads `main`'s live rules.** If they contain no `pull_request` rule, auto-merge is
+     **not armed** and the flow escalates. Auto-merge is safe only once glencoe-infra#692 (the
+     estate PR rule) is applied. Until then an armed PR would merge before review.
+   - **It arms auto-merge** (squash, pinned to the proven head OID). It does this only on this PR.
+5. **Redeploy and verify.** The merge deploys through Workers Builds like any other commit. Its
+   smoke run triggers this flow again, and `assess` records the recovery.
+6. **record.** Nothing is recorded for a refusal. One issue per failed commit holds:
+   - every later stage, as comments;
+   - the lockfile changes;
+   - quarantine entries for direct upgrades, which the owner adds to `renovate/quarantine.json`
+     by PR (the App cannot write Renovate config).
 
-   It sends the HQ fact only when the environment holds `HQ_SIGNING_KEY` and the site is a
-   registered producer. The run is red whenever a person must act.
+   At recovery it re-proves the merged PR is the App's pure revert. It also runs an OSV check of
+   every entry in the recovered lockfile, and closes the issue. Every stage sends the signed
+   `deploy.rollback` HQ fact. The run is red whenever a person must act.
 
-Until the reconciling PR merges, `main` still holds the failed change, and **the next merge to
-`main` deploys it again**. The revert is rebuilt from source. It is not the restored artifact, so
-its own post-deploy check verifies it.
+The recovery time is the time from the failed deploy (Cloudflare's build completion) to the smoke
+PASS on the revert's merge commit.
 
 ## Limits
 
-- Native rollback cannot undo Durable Object migrations or restore deleted bindings (R2, KV,
-  queues). The site's README says whether it has either.
-- A Worker-scoped **Editor** token can also deploy arbitrary code to that Worker, and that code
-  could read its Secrets Store bindings. That is why the credential job runs only this
-  repository's pinned code, on a fresh GitHub-hosted VM, in a `main`-only environment.
+- Recovery takes as long as the revert PR's required checks, plus one build and deploy. Phase 2
+  (native restore with a Worker-scoped token) is approved in principle. Its activation conditions
+  are recorded in glencoe-infra `docs/cloudflare-accounts/POLICY.md` §8.
+- A revert cannot undo Durable Object migrations or data writes.
 
 ## Adopt it
 
 The site needs:
 
 - a post-deploy smoke workflow whose smoke step writes the annotation above;
-- Workers Builds connected to the repository: its check run (`build-check`) carries each version;
-- a Worker-scoped `CF_ROLLBACK_TOKEN` in a `main`-only environment (Terraform plus the owner-run
-  script, in glencoe-infra);
-- a thin caller, **locked** in its policy contract, that runs on pushes to `main` and calls
-  `workers-rollback.yml` and `workers-rollback-record.yml` pinned by SHA.
+- Workers Builds connected to the repository; its check run (`build-check`) carries each version;
+- a `main`-only environment holding `RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID` (variables),
+  `RECOVERY_APP_KEY` and `HQ_SIGNING_KEY` (secrets), with the environment in Terraform;
+- `allow_auto_merge` on the repository and a `pull_request` rule on `main`;
+- a thin caller, **locked** in its policy contract, that calls `workers-rollback.yml` and
+  `workers-rollback-record.yml` pinned by SHA and passes the same SHA as `tools-sha`.
 
 glencoe-web's `.github/workflows/rollback.yml` is the reference caller.
 
-The org policy workflow skips its jobs in this repository (`policy.yml`), so
-`workers-rollback-selftest.yml` also runs zizmor (the policy's pinned build and flags, pedantic)
-and actionlint on these workflows. actionlint 1.7.12 ignores one message: it does not know the
-`job.workflow_repository` and `job.workflow_sha` context yet.
+The org policy workflow skips its jobs in this repository, so `workers-rollback-selftest.yml` also
+runs zizmor (the policy's pinned build and flags, pedantic) and actionlint on these workflows,
+with no ignores.
 
 ```sh
 python3 -I -m unittest discover -s workers-rollback/tests

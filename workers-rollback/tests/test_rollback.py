@@ -19,12 +19,16 @@ import rollback as rb  # noqa: E402
 
 REPO = "glencoe-tech/site"
 SHA, PARENT, OTHER = "a" * 40, "b" * 40, "c" * 40
+MERGED, REVERT_HEAD, PARENT_TREE = "d" * 40, "e" * 40, "f" * 40
 V_FAIL, V_PREV = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+V_OOB, V_NEW = "33333333-3333-3333-3333-333333333333", "44444444-4444-4444-4444-444444444444"
 NOW = datetime.datetime(2027, 1, 2, 12, 0, tzinfo=datetime.timezone.utc)
-V_OOB = "33333333-3333-3333-3333-333333333333"
 CFG = {"workflow": ".github/workflows/post-deploy-smoke.yml", "job": "smoke site", "step": "Smoke check",
        "check": "Workers Builds: site"}
 RUN_URL = "https://github.com/glencoe-tech/site/actions/runs/1"
+APP_ID = "42"
+BRANCH = f"revert/{SHA[:12]}"
+ISSUES = f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100"
 
 
 def _no_network(*a, **k):  # pragma: no cover - only runs if a default escaped a test
@@ -57,10 +61,13 @@ class Fake:
             raise answer
         return answer() if callable(answer) else answer
 
+    def posted(self, key):
+        return [c[2] for c in self.calls if f"{c[0]} {c[1]}" == key]
 
-def jobs(conclusion, job_id):
+
+def jobs(conclusion, job_id, at="t-step"):
     return {"jobs": [{"id": job_id, "name": "smoke site", "completed_at": "t-job",
-                      "steps": [{"name": "Smoke check", "conclusion": conclusion, "completed_at": "t-step"}]}]}
+                      "steps": [{"name": "Smoke check", "conclusion": conclusion, "completed_at": at}]}]}
 
 
 def notes(sha, version, verdict):
@@ -69,57 +76,67 @@ def notes(sha, version, verdict):
 
 
 def builds(*items):
-    """Check runs on a commit: (app slug, name, conclusion, summary, started_at)."""
+    """Check runs on a commit: (app slug, name, conclusion, summary, started_at, completed_at)."""
     return {"check_runs": [{"id": n, "app": {"slug": a}, "name": name, "conclusion": c, "started_at": t,
-                            "output": {"summary": summary}} for n, (a, name, c, summary, t) in enumerate(items)]}
+                            "completed_at": done, "output": {"summary": summary}}
+                           for n, (a, name, c, summary, t, done) in enumerate(items)]}
 
 
-def build(version, conclusion="success", t="2027-01-02T10:00:00Z"):
-    return (rb.BUILD_APP, CFG["check"], conclusion, f"Deployed.\nVersion ID: {version}\nBuild ID: x", t)
+def build(version, conclusion="success", t="2027-01-02T10:00:00Z", done="2027-01-02T10:02:00Z"):
+    return (rb.BUILD_APP, CFG["check"], conclusion, f"Deployed.\nVersion ID: {version}\nBuild ID: x", t, done)
 
 
 def checks_path(sha):
     return f"repos/{REPO}/commits/{sha}/check-runs?check_name=Workers%20Builds%3A%20site&per_page=100"
 
 
+def runs_path(sha):
+    return f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={sha}&event=push&per_page=20"
+
+
 def gh(**over):
+    """GitHub as it is after a failed deploy of main's head SHA, whose parent PARENT deployed and passed."""
     routes = {
         f"repos/{REPO}/actions/runs/7": {"path": CFG["workflow"], "event": "push", "head_branch": "main",
                                          "status": "completed", "head_sha": SHA, "repository": {"full_name": REPO}},
-        f"repos/{REPO}/actions/runs/7/jobs?per_page=100": jobs("failure", 70),
+        f"repos/{REPO}/actions/runs/7/jobs?per_page=100": jobs("failure", 70, "2027-01-02T10:07:00Z"),
         f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(SHA, V_FAIL, "FAIL"),
+        f"repos/{REPO}/commits/{SHA}/pulls": [{"number": 3, "body": "a feature", "merged_at": "t", "base": {"ref": "main"},
+                                               "head": {"ref": "feature"}}],
         f"repos/{REPO}/commits/main": {"sha": SHA},
         f"repos/{REPO}/commits/{SHA}": {"parents": [{"sha": PARENT}, {"sha": OTHER}]},
-        f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100": [{"number": 1, "body": "x"}],
-        f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={PARENT}&event=push&per_page=20":
-            {"workflow_runs": [{"id": 8}, {"id": 9}]},
+        ISSUES: [{"number": 1, "body": "x"}],
+        runs_path(PARENT): {"workflow_runs": [{"id": 8, "head_branch": "main"}, {"id": 9, "head_branch": "main"},
+                                              {"id": 10, "head_branch": "elsewhere"}]},
         f"repos/{REPO}/actions/runs/8/jobs?per_page=100": jobs("skipped", 80),
         f"repos/{REPO}/check-runs/80/annotations?per_page=100": [],
         f"repos/{REPO}/actions/runs/9/jobs?per_page=100": jobs("success", 90),
         f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, V_PREV, "PASS"),
         # Cloudflare's own check runs: another app's run and an earlier failed build are ignored.
         checks_path(SHA): builds(build(V_FAIL, "failure", "2027-01-02T09:00:00Z"), build(V_FAIL),
-                                 ("other-app", CFG["check"], "success", f"Version ID: {V_OOB}", "2027-01-02T11:00:00Z")),
-        checks_path(PARENT): builds(build(V_PREV)),
+                                 ("other-app", CFG["check"], "success", f"Version ID: {V_OOB}", "2027-01-02T11:00:00Z",
+                                  "t")),
+        checks_path(PARENT): builds(build(V_PREV, t="2027-01-01T10:00:00Z")),
+        f"repos/{REPO}/compare/{PARENT}...{SHA}": {"files": [{"filename": "public/_redirects"},
+                                                             {"filename": ".github/dependabot.yml"}]},
     }
-    routes.update({k.replace("__", "/"): v for k, v in over.items()})
+    routes.update(over)
     return Fake(routes)
 
 
-def key(path):
-    return path.replace("/", "__")
-
-
 class Assess(unittest.TestCase):
-    def test_a_confirmed_fail_with_a_verified_parent_is_a_rollback_to_the_version_that_passed(self):
+    def test_a_confirmed_fail_with_a_verified_parent_is_a_revert_with_cloudflares_versions(self):
         self.assertEqual(rb.assess(gh(), REPO, 7, CFG), {
             "decision": "rollback", "reason": "confirmed smoke FAIL of main's head", "smoke_run": 7, "sha": SHA,
             "parent": PARENT, "merge": True, "failed_version": V_FAIL, "previous_version": V_PREV,
-            "failed_at": "t-step"})
+            "failed_deploy_at": "2027-01-02T10:02:00Z", "detected_at": "2027-01-02T10:07:00Z"})
 
     def test_refusals_and_escalations(self):
         run = f"repos/{REPO}/actions/runs/7"
         base = gh().routes[run]
+        notes70 = f"repos/{REPO}/check-runs/70/annotations?per_page=100"
+        notes90 = f"repos/{REPO}/check-runs/90/annotations?per_page=100"
+        compare = f"repos/{REPO}/compare/{PARENT}...{SHA}"
         cases = [
             ({run: dict(base, path=".github/workflows/x.yml")}, "refuse", "not a completed push run"),
             ({run: dict(base, event="workflow_dispatch")}, "refuse", "not a completed push run"),
@@ -127,132 +144,187 @@ class Assess(unittest.TestCase):
             ({run: dict(base, repository={"full_name": "x/y"})}, "refuse", "not a completed push run"),
             ({f"{run}/jobs?per_page=100": jobs("success", 70)}, "refuse", "did not fail (success"),
             ({f"{run}/jobs?per_page=100": {}}, "refuse", "did not fail (None"),
-            ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": []}, "refuse", "verdict None"),
-            ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(OTHER, V_FAIL, "FAIL")}, "escalate",
-             "not the run's commit"),
+            ({notes70: []}, "refuse", "verdict None"),
+            ({notes70: notes(OTHER, V_FAIL, "FAIL")}, "escalate", "not the run's commit"),
             ({f"repos/{REPO}/commits/main": {"sha": OTHER}}, "refuse", "stale: main is now"),
             ({f"repos/{REPO}/commits/{SHA}": {}}, "escalate", "no first parent"),
-            ({f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100":
-              [{"number": 4, "body": rb.marker(SHA)}]}, "refuse", "already handled (issue #4)"),
-            ({f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={PARENT}&event=push&per_page=20":
-              {}}, "escalate", "no verified deploy"),
+            ({ISSUES: [{"number": 4, "body": rb.marker(SHA)}]}, "refuse", "already handled (issue #4)"),
+            ({runs_path(PARENT): {}}, "escalate", "no verified deploy"),
             # The versions are Cloudflare's, never the annotations': a disagreeing annotation stops everything.
-            ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(SHA, V_OOB, "FAIL")}, "escalate",
-             f"annotated version {V_OOB}; Cloudflare built {V_FAIL}"),
-            ({f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, V_OOB, "PASS")}, "escalate",
-             f"annotated version {V_OOB}; Cloudflare built {V_PREV}"),
+            ({notes70: notes(SHA, V_OOB, "FAIL")}, "escalate", f"annotated version {V_OOB}; Cloudflare built {V_FAIL}"),
+            ({notes90: notes(PARENT, V_OOB, "PASS")}, "escalate", f"annotated version {V_OOB}; Cloudflare built {V_PREV}"),
             ({checks_path(SHA): builds(build(V_FAIL), build(V_OOB, "failure", "2027-01-02T11:00:00Z"))}, "escalate",
              f"no successful Workers Build version for {SHA}"),
             ({checks_path(SHA): {}}, "escalate", f"no successful Workers Build version for {SHA}"),
-            ({checks_path(PARENT): builds((rb.BUILD_APP, CFG["check"], "success", "no version here", "t"))},
+            ({checks_path(PARENT): builds((rb.BUILD_APP, CFG["check"], "success", "no version here", "t", "t"))},
              "escalate", f"no successful Workers Build version for {PARENT}"),
-            ({checks_path(PARENT): builds(build(V_FAIL)),
-              f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, "none", "PASS")}, "escalate",
+            ({checks_path(PARENT): builds(build(V_FAIL)), notes90: notes(PARENT, "none", "PASS")}, "escalate",
              "same version"),
+            # The recovery App has no workflows permission: it could not push such a revert.
+            ({compare: {"files": [{"filename": ".github/workflows/ci.yml"}, {"filename": "src/a.ts"}]}}, "escalate",
+             "changes workflow files (.github/workflows/ci.yml)"),
+            ({compare: {"files": [{"filename": f"f{i}"} for i in range(rb.COMPARE_FILES_CAP)]}}, "escalate",
+             "too many to prove none is a workflow"),
         ]
         for over, decision, reason in cases:
             with self.subTest(reason=reason):
-                fake = gh()
-                fake.routes.update(over)
+                fake = gh(**over)
                 v = rb.assess(fake, REPO, 7, CFG)
                 self.assertEqual(v["decision"], decision)
                 self.assertIn(reason, v["reason"])
+                if decision == "escalate":
+                    self.assertEqual(v["sha"], SHA)
 
     def test_annotations_without_a_version_still_use_cloudflares_versions(self):
-        fake = gh()
-        fake.routes[f"repos/{REPO}/check-runs/70/annotations?per_page=100"] = notes(SHA, "none", "FAIL")
+        fake = gh(**{f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(SHA, "none", "FAIL")})
         v = rb.assess(fake, REPO, 7, CFG)
         self.assertEqual((v["decision"], v["failed_version"], v["previous_version"]), ("rollback", V_FAIL, V_PREV))
 
     def test_a_single_parent_commit_is_not_a_merge(self):
-        fake = gh()
-        fake.routes[f"repos/{REPO}/commits/{SHA}"] = {"parents": [{"sha": PARENT}]}
+        fake = gh(**{f"repos/{REPO}/commits/{SHA}": {"parents": [{"sha": PARENT}]},
+                     f"repos/{REPO}/compare/{PARENT}...{SHA}": {}})
         self.assertFalse(rb.assess(fake, REPO, 7, CFG)["merge"])
 
 
-def deployments(*items):
-    return {"deployments": [{"id": i, "created_on": c, "annotations": {"workers/message": m} if m else None,
-                             "versions": [{"version_id": v, "percentage": p}]} for i, v, p, m, c in items]}
+def revert_pr(**over):
+    return dict({"number": 5, "html_url": "https://github.com/glencoe-tech/site/pull/5", "created_at": "2027-01-02T10:16:00Z",
+                 "merged_at": "2027-01-02T10:30:00Z", "base": {"ref": "main"}, "head": {"ref": BRANCH, "sha": REVERT_HEAD},
+                 "body": f"{rb.revert_marker(SHA)}\nAutomatic revert"}, **over)
+
+
+def recovery_gh(verdict="PASS", step="success", **over):
+    """GitHub after the automatic revert of SHA merged as MERGED and deployed."""
+    routes = gh().routes
+    routes.update({
+        f"repos/{REPO}/actions/runs/17": {"path": CFG["workflow"], "event": "push", "head_branch": "main",
+                                          "status": "completed", "head_sha": MERGED, "repository": {"full_name": REPO}},
+        f"repos/{REPO}/actions/runs/17/jobs?per_page=100": jobs(step, 170, "2027-01-02T10:41:30Z"),
+        f"repos/{REPO}/check-runs/170/annotations?per_page=100": notes(MERGED, V_NEW, verdict),
+        f"repos/{REPO}/commits/{MERGED}/pulls": [
+            revert_pr(merged_at=None, number=1), revert_pr(base={"ref": "dev"}, number=2),
+            revert_pr(head={"ref": "revert/other", "sha": "x"}, number=3), revert_pr(body="no marker", number=4),
+            revert_pr()],
+        checks_path(MERGED): builds(build(V_NEW, t="2027-01-02T10:31:00Z", done="2027-01-02T10:33:00Z")),
+        runs_path(SHA): {"workflow_runs": [{"id": 7, "head_branch": "main"}]},
+    })
+    routes.update(over)
+    return Fake(routes)
+
+
+class AssessRecovery(unittest.TestCase):
+    def test_the_smoke_pass_of_a_merged_automatic_revert_is_the_recovery(self):
+        v = rb.assess(recovery_gh(), REPO, 17, CFG)
+        self.assertEqual(v["decision"], "recovered")
+        self.assertEqual({k: v[k] for k in ("sha", "parent", "failed_version", "previous_version", "revert_pr",
+                                            "revert_head", "revert_merge_commit", "failed_deploy_at", "detected_at",
+                                            "revert_opened_at", "merged_at", "deployed_at", "recovered_at")}, {
+            "sha": SHA, "parent": PARENT, "failed_version": V_FAIL, "previous_version": V_NEW, "revert_pr": 5,
+            "revert_head": REVERT_HEAD, "revert_merge_commit": MERGED, "failed_deploy_at": "2027-01-02T10:02:00Z",
+            "detected_at": "2027-01-02T10:07:00Z", "revert_opened_at": "2027-01-02T10:16:00Z",
+            "merged_at": "2027-01-02T10:30:00Z", "deployed_at": "2027-01-02T10:33:00Z",
+            "recovered_at": "2027-01-02T10:41:30Z"})
+
+    def test_a_failing_revert_escalates_and_is_never_reverted_itself(self):
+        v = rb.assess(recovery_gh("FAIL", "failure"), REPO, 17, CFG)
+        self.assertEqual((v["decision"], v["stage"]), ("escalate", "recovery_failed"))
+        self.assertIn("no automatic revert of a revert", v["reason"])
+
+    def test_no_verdict_and_missing_history_are_handled(self):
+        v = rb.assess(recovery_gh(step="skipped"), REPO, 17, CFG)
+        self.assertEqual(v["decision"], "refuse")
+        bare = recovery_gh(**{f"repos/{REPO}/commits/{SHA}": {}, checks_path(SHA): {}, checks_path(MERGED): {},
+                              runs_path(SHA): {}})
+        v = rb.assess(bare, REPO, 17, CFG)
+        self.assertEqual((v["decision"], v["parent"], v["failed_deploy_at"], v["detected_at"], v["deployed_at"]),
+                         ("recovered", None, None, None, None))
+
+
+def revert_gh(**over):
+    routes = {
+        f"repos/{REPO}/commits/main": {"sha": SHA},
+        f"repos/{REPO}/git/ref/heads/{BRANCH}": RuntimeError(f"GET repos/{REPO}/git/ref/heads/{BRANCH}: HTTP 404"),
+        f"repos/{REPO}/git/commits/{PARENT}": {"tree": {"sha": PARENT_TREE}},
+        f"repos/{REPO}/git/commits/{SHA}": {"message": "Bump react\n\nbody"},
+        f"repos/{REPO}/pulls/5": revert_pr(),
+        f"repos/{REPO}/pulls/5/commits?per_page=3": [{"sha": REVERT_HEAD}],
+        f"repos/{REPO}/git/commits/{REVERT_HEAD}": {"parents": [{"sha": SHA}], "tree": {"sha": PARENT_TREE}},
+        f"repos/{REPO}/issues/5": {"performed_via_github_app": {"id": 42}},
+        f"repos/{REPO}/rules/branches/main": [{"type": "deletion"}, {"type": "pull_request"}],
+    }
+    routes.update(over)
+    return Fake(routes)
+
+
+def app_fake(**over):
+    routes = {f"POST repos/{REPO}/git/commits": {"sha": REVERT_HEAD}, f"POST repos/{REPO}/git/refs": {},
+              f"POST repos/{REPO}/pulls": revert_pr(node_id="PR_5"),
+              "POST graphql": {"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 5}}}}}
+    routes.update(over)
+    return Fake(routes)
 
 
 V = {"sha": SHA, "parent": PARENT, "failed_version": V_FAIL, "previous_version": V_PREV}
 
 
-LIVE = ("d1", V_FAIL, 100, None, "2027-01-02T11:00:00Z")
-PREV = ("d0", V_PREV, 100, None, "2026-12-20T00:00:00Z")
-RESTORED = deployments(("d2", V_PREV, 100, "auto", "2027-01-02T12:00:00Z"), LIVE, PREV)
+class Revert(unittest.TestCase):
+    def test_opens_the_pure_revert_proves_it_from_git_then_arms_auto_merge(self):
+        app = app_fake()
+        self.assertEqual(rb.revert(revert_gh(), app, REPO, V, APP_ID, RUN_URL), {
+            "revert_pr": 5, "revert_url": "https://github.com/glencoe-tech/site/pull/5",
+            "revert_opened_at": "2027-01-02T10:16:00Z", "revert_head": REVERT_HEAD, "auto_merge": "armed"})
+        (commit,) = app.posted(f"POST repos/{REPO}/git/commits")
+        self.assertEqual((commit["tree"], commit["parents"]), (PARENT_TREE, [SHA]))
+        self.assertTrue(commit["message"].startswith('Revert "Bump react"\n\nThis reverts commit ' + SHA))
+        (ref,) = app.posted(f"POST repos/{REPO}/git/refs")
+        self.assertEqual(ref, {"ref": f"refs/heads/{BRANCH}", "sha": REVERT_HEAD})
+        (pr,) = app.posted(f"POST repos/{REPO}/pulls")
+        self.assertEqual((pr["head"], pr["base"]), (BRANCH, "main"))
+        self.assertIn(rb.revert_marker(SHA), pr["body"])
+        (arm,) = app.posted("POST graphql")
+        self.assertEqual(arm["variables"], {"id": "PR_5", "head": REVERT_HEAD})
+        self.assertIn("expectedHeadOid: $head", arm["query"])
 
-
-def seq(*items):
-    """Answers in order; an exception is raised."""
-    it = iter(items)
-
-    def answer():
-        item = next(it)
-        if isinstance(item, Exception):
-            raise item
-        return item
-    return answer
-
-
-def cf_fake(before, after=None, post=None):
-    """Cloudflare's deployments: `before` on the first read, `after` (the restored version by default) on the second."""
-    return Fake({"deployments": seq(before, RESTORED if after is None else after),
-                 "POST deployments": post if post is not None else {}})
-
-
-class Restore(unittest.TestCase):
-    cf = staticmethod(cf_fake)
-
-    def test_restores_the_previous_version_without_force_after_checking_main_and_what_is_live(self):
-        cf = self.cf(deployments(("d1", V_FAIL, 100, "Workers Builds", "2027-01-02T11:00:00Z"),
-                                 ("d0", V_PREV, 100, "auto-rollback of 0123456789ab to x", "2026-12-01T00:00:00Z"),
-                                 ("dz", V_OOB, 100, None, "2026-11-01T00:00:00Z")))
-        self.assertEqual(rb.restore(gh(), cf, REPO, V, NOW, RUN_URL),
-                         {"deployment": "d2", "restored_at": "2027-01-02T12:00:00Z"})
-        (post,) = [c for c in cf.calls if c[0] == "POST"]
-        self.assertEqual(post[1], "deployments")
-        self.assertEqual(post[2]["versions"], [{"version_id": V_PREV, "percentage": 100}])
-        self.assertEqual(post[2]["strategy"], "percentage")
-        self.assertTrue(post[2]["annotations"]["workers/message"].startswith(f"auto-rollback of {SHA[:12]} to "))
-
-    def test_refusals_and_escalations_at_action_time(self):
-        live = LIVE
-        down = RuntimeError("GET deployments: HTTP 503")
-        failed_post = RuntimeError("POST deployments: HTTP 500")
+    def test_refusals_and_escalations(self):
+        ref = f"repos/{REPO}/git/ref/heads/{BRANCH}"
         cases = [
-            (gh(**{key(f"repos/{REPO}/commits/main"): {"sha": OTHER}}), self.cf(deployments(live)), "refuse", "main is now"),
-            (gh(), self.cf(deployments(live, ("d0", V_PREV, 100, f"auto-rollback of {SHA[:12]} to b", "2027-01-01T00:00:00Z"))),
-             "refuse", "already rolled back"),
-            (gh(), self.cf(deployments(live, ("d0", V_PREV, 100, "auto-rollback of 0123456789ab to b", "2027-01-02T09:00:00Z"))),
-             "escalate", "cooldown"),
-            (gh(), self.cf(deployments(("d1", V_PREV, 100, None, "2027-01-02T11:00:00Z"))), "refuse", f"live is {V_PREV}"),
-            (gh(), self.cf(deployments(("d1", V_FAIL, 50, None, "2027-01-02T11:00:00Z"))), "refuse", "split deployment"),
-            (gh(), self.cf({}), "refuse", "split deployment"),
-            (gh(), self.cf(deployments(live, PREV), deployments(live, PREV)), "escalate", "did not take"),
-            # The target must be exactly the 100% deployment immediately before the failed one.
-            (gh(), self.cf(deployments(live, ("dx", V_OOB, 100, "wrangler", "2027-01-01T00:00:00Z"), PREV)),
-             "escalate", f"served {V_OOB}, not the verified {V_PREV}"),
-            (gh(), self.cf(deployments(live, ("dx", V_PREV, 90, None, "2027-01-01T00:00:00Z"))), "escalate",
-             "served a split or nothing"),
-            (gh(), self.cf(deployments(live)), "escalate", "served a split or nothing"),
-            # Cloudflare errors report the state actually found.
-            (gh(), self.cf(down), "escalate", "cannot read the deployment history (GET deployments: HTTP 503)"),
-            (gh(), self.cf(deployments(live, PREV), deployments(live, PREV), post=failed_post), "escalate",
-             f"the rollback deployment failed (POST deployments: HTTP 500): live is {V_FAIL}"),
-            (gh(), self.cf(deployments(live, PREV), RESTORED, post=failed_post), "escalate",
-             f"yet live is now the restored {V_PREV}"),
-            (gh(), self.cf(deployments(live, PREV), down), "escalate",
-             "the rollback deployment was accepted, and reading the result back failed (GET deployments: HTTP 503): "
-             "the live version is unknown"),
-            (gh(), self.cf(deployments(live, PREV), down, post=failed_post), "escalate",
-             "the rollback deployment failed (POST deployments: HTTP 500), and reading the result back failed"),
+            (revert_gh(**{f"repos/{REPO}/commits/main": {"sha": OTHER}}), app_fake(), "refuse", "main is now"),
+            (revert_gh(**{ref: {"ref": "x"}}), app_fake(), "escalate", "already exists"),
+            (revert_gh(**{ref: RuntimeError("GET x: HTTP 502")}), app_fake(), "escalate", "cannot check"),
+            (revert_gh(), app_fake(**{f"POST repos/{REPO}/pulls": RuntimeError("POST pulls: HTTP 422")}), "escalate",
+             "could not be opened: POST pulls: HTTP 422"),
+            (revert_gh(**{f"repos/{REPO}/rules/branches/main": [{"type": "deletion"}]}), app_fake(), "escalate",
+             "no pull-request rule (glencoe-infra#692 not applied): auto-merge not armed"),
+            (revert_gh(), app_fake(**{"POST graphql": {"errors": [{"message": "auto-merge is not allowed"}]}}),
+             "escalate", "could not be armed on PR #5: GraphQL: auto-merge is not allowed"),
         ]
-        for g, cf, decision, reason in cases:
+        for g, app, decision, reason in cases:
             with self.subTest(reason=reason), self.assertRaises(rb.Stop) as caught:
-                rb.restore(g, cf, REPO, V, NOW, RUN_URL)
+                rb.revert(g, app, REPO, V, APP_ID, RUN_URL)
             self.assertEqual(caught.exception.decision, decision)
             self.assertIn(reason, caught.exception.reason)
+        self.assertEqual(caught.exception.extra["auto_merge"], "not_armed")
+        self.assertEqual(caught.exception.extra["revert_pr"], 5)
+
+    def test_anything_but_the_apps_exact_pure_revert_is_not_armed(self):
+        pulls, commits = f"repos/{REPO}/pulls/5", f"repos/{REPO}/pulls/5/commits?per_page=3"
+        head = f"repos/{REPO}/git/commits/{REVERT_HEAD}"
+        cases = [
+            ({pulls: revert_pr(base={"ref": "dev"})}, "its branches are not revert/<commit> into main"),
+            ({pulls: revert_pr(head={"ref": "revert/zzz", "sha": REVERT_HEAD})}, "its branches are not"),
+            ({commits: [{"sha": REVERT_HEAD}, {"sha": OTHER}]}, "it has 2 commits, not exactly one"),
+            ({head: {"parents": [{"sha": OTHER}], "tree": {"sha": PARENT_TREE}}}, f"its commit's parent is not {SHA}"),
+            ({head: {"parents": [{"sha": SHA}, {"sha": OTHER}], "tree": {"sha": PARENT_TREE}}}, "parent is not"),
+            ({head: {"parents": [{"sha": SHA}], "tree": {"sha": OTHER}}}, "its tree is not"),
+            ({f"repos/{REPO}/issues/5": {"performed_via_github_app": {"id": 7}}}, "opened by App 7, not the recovery App 42"),
+            ({f"repos/{REPO}/issues/5": {}}, "opened by App None"),
+        ]
+        for over, reason in cases:
+            with self.subTest(reason=reason), self.assertRaises(rb.Stop) as caught:
+                app = app_fake()
+                rb.revert(revert_gh(**over), app, REPO, V, APP_ID, RUN_URL)
+            self.assertIn(reason, caught.exception.reason)
+            self.assertIn("auto-merge not armed", caught.exception.reason)
+            self.assertEqual(app.posted("POST graphql"), [])
 
 
 def lock(entries, direct=(), dev=()):
@@ -332,14 +404,11 @@ class Clients(unittest.TestCase):
             with self.subTest(msg=msg), self.assertRaisesRegex(RuntimeError, msg):
                 rb.github("T", mock.Mock(side_effect=err))("GET", "x")
 
-    def test_cloudflare_unwraps_results_and_raises_on_failure(self):
-        ok = rb.cloudflare("C", "acct", "w", lambda r, timeout: Response(b'{"success": true, "result": {"a": 1}}'))
-        self.assertEqual(ok("GET", "deployments"), {"a": 1})
-        bad = rb.cloudflare("C", "acct", "w", lambda r, timeout: Response(b'{"success": false, "errors": [1]}'))
-        with self.assertRaisesRegex(RuntimeError, r"\[1\]"):
-            bad("GET", "deployments")
-        with self.assertRaisesRegex(RuntimeError, "None"):
-            rb.cloudflare("C", "a", "w", lambda r, timeout: Response(b"null"))("GET", "x")
+    def test_graphql_returns_data_and_raises_on_errors(self):
+        self.assertEqual(rb.graphql(Fake({"POST graphql": {"data": {"a": 1}}}), "q", {}), {"a": 1})
+        self.assertEqual(rb.graphql(Fake({"POST graphql": None}), "q", {}), {})
+        with self.assertRaisesRegex(RuntimeError, "GraphQL: no; nope"):
+            rb.graphql(Fake({"POST graphql": {"errors": [{"message": "no"}, {"message": "nope"}]}}), "q", {})
 
     def test_osv_post_and_hq_fact(self):
         self.assertEqual(rb.osv_post(lambda r, timeout: Response(b'{"results": []}'))({}), {"results": []})
@@ -362,9 +431,9 @@ def git(cwd, *args):
     return subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-class OwnerCommandOnRealGit(unittest.TestCase):
-    """The owner's command, run for real (up to `gh pr create`) against a bare origin: it reverts exactly the failed
-    commit, and the branch's tree is exactly the restored commit's tree, for a merge and for a plain commit."""
+class RealGit(unittest.TestCase):
+    """Against real repositories: the owner's fallback command, and the commit `revert` builds through the API (the
+    first parent's tree on the failed commit), which is exactly `git revert` of that commit."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -401,15 +470,17 @@ class OwnerCommandOnRealGit(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", self.origin, clone], check=True, capture_output=True)
         return clone
 
-    def test_a_failed_merge_commit_is_reverted_to_its_first_parent_tree(self):
+    def merge_failure(self):
         self.commit("a.txt", "1")
         git(self.work, "switch", "-q", "-c", "feature")
         self.commit("b.txt", "bad")
         git(self.work, "switch", "-q", "main")
         self.commit("c.txt", "main moved before the merge")
         git(self.work, "merge", "-q", "--no-ff", "-m", "Merge feature", "feature")
-        failed = git(self.work, "rev-parse", "HEAD")
-        parent = git(self.work, "rev-parse", "HEAD^1")
+        return git(self.work, "rev-parse", "HEAD"), git(self.work, "rev-parse", "HEAD^1")
+
+    def test_the_owners_command_reverts_a_failed_merge_to_its_first_parent_tree(self):
+        failed, parent = self.merge_failure()
         git(self.work, "push", "-q", "origin", "main")
         head = self.run_owner(failed, True, self.fresh_clone())
         self.assertEqual(git(self.work, "rev-parse", f"{parent}^{{tree}}"),
@@ -417,7 +488,7 @@ class OwnerCommandOnRealGit(unittest.TestCase):
         self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/revert/{failed[:12]}"), head)
         self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/revert/{failed[:12]}^"), failed)
 
-    def test_a_plain_failed_commit_is_reverted_alone_even_after_main_moved(self):
+    def test_the_owners_command_reverts_a_plain_commit_alone_even_after_main_moved(self):
         self.commit("a.txt", "1")
         failed = self.commit("a.txt", "bad")
         self.commit("d.txt", "a later, healthy change")
@@ -428,10 +499,40 @@ class OwnerCommandOnRealGit(unittest.TestCase):
             self.assertEqual(f.read(), "1")
         self.assertTrue(os.path.exists(os.path.join(clone, "d.txt")))
 
+    def test_the_api_built_commit_is_exactly_git_revert_of_the_failed_commit(self):
+        for merge in (True, False):
+            with self.subTest(merge=merge):
+                if merge:
+                    failed, parent = self.merge_failure()
+                else:
+                    self.commit("e.txt", "1")
+                    failed = self.commit("e.txt", "bad")
+                    parent = git(self.work, "rev-parse", "HEAD^1")
+                # What `revert` creates: tree = the failed commit's first parent's tree, parent = the failed commit.
+                built = git(self.work, "commit-tree", f"{parent}^{{tree}}", "-p", failed, "-m", "Revert")
+                git(self.work, "revert", "--no-edit", *(["-m", "1"] if merge else []), failed)
+                self.assertEqual(git(self.work, "rev-parse", f"{built}^{{tree}}"),
+                                 git(self.work, "rev-parse", "HEAD^{tree}"))
+                self.assertEqual(git(self.work, "rev-parse", f"{built}^@"), failed)
+                self.assertEqual(git(self.work, "diff", parent, built), "")
+
+
+BEFORE = lock({"node_modules/react": "18.3.1", "node_modules/x/node_modules/ws": "8.17.0"}, direct=["react"])
+AFTER = lock({"node_modules/react": "18.3.2", "node_modules/x/node_modules/ws": "8.17.0"}, direct=["react"])
+
 
 def verdict(**over):
     return dict({"decision": "rollback", "reason": "r", "sha": SHA, "parent": PARENT, "merge": True,
-                 "failed_version": V_FAIL, "previous_version": V_PREV, "failed_at": "t1"}, **over)
+                 "failed_version": V_FAIL, "previous_version": V_PREV, "failed_deploy_at": "2027-01-02T10:02:00Z",
+                 "detected_at": "2027-01-02T10:07:00Z"}, **over)
+
+
+def recovered(**over):
+    return verdict(decision="recovered", reason="the revert deployed and passed", revert_pr=5,
+                   revert_url="https://github.com/glencoe-tech/site/pull/5", revert_head=REVERT_HEAD,
+                   revert_opened_at="2027-01-02T10:16:00Z", merged_at="2027-01-02T10:30:00Z",
+                   revert_merge_commit=MERGED, deployed_at="2027-01-02T10:33:00Z",
+                   recovered_at="2027-01-02T10:41:30Z", previous_version=V_NEW, **over)
 
 
 class Outcome(unittest.TestCase):
@@ -439,100 +540,146 @@ class Outcome(unittest.TestCase):
         cases = [
             ({"verdict": {"decision": "refuse", "reason": "stale"}}, ("refuse", "stale")),
             ({"verdict": {}}, ("refuse", "")),
+            ({"verdict": recovered()}, ("recovered", "the revert deployed and passed")),
+            ({"verdict": {"decision": "escalate", "reason": "x"}}, ("escalated", "x")),
+            ({"verdict": {"decision": "escalate", "stage": "recovery_failed", "reason": "y"}}, ("recovery_failed", "y")),
             ({"verdict": verdict(), "passes": "3"}, ("transient", "all 3 re-probes passed")),
-            ({"verdict": verdict(), "passes": "1"}, ("escalate", "flapping: 1 of 3")),
-            ({"verdict": verdict(), "passes": "0", "restore_status": "refused", "restore_reason": "x"},
-             ("refuse", "restore refused: x")),
-            ({"verdict": verdict(), "passes": "0"}, ("escalate", "restore did not run: see the run")),
-            ({"verdict": verdict(), "passes": "0", "restore_status": "restored", "verify": "FAIL"},
-             ("escalate", "restored, but the smoke check of the restored commit says FAIL")),
-            ({"verdict": verdict(), "passes": "0", "restore_status": "restored"},
-             ("escalate", "restored, but the smoke check of the restored commit says nothing")),
-            ({"verdict": verdict(), "passes": "0", "restore_status": "restored", "verify": "PASS"},
-             ("restored", "restored and verified")),
+            ({"verdict": verdict(), "passes": "1"}, ("escalated", "flapping: 1 of 3")),
+            ({"verdict": verdict(), "passes": "0", "revert_status": "armed", "revert_pr": 5},
+             ("revert_opened", "revert PR #5 opened and set to merge once every required check passes")),
+            ({"verdict": verdict(), "passes": "0", "revert_status": "armed"}, ("escalated", "the revert job did not run")),
+            ({"verdict": verdict(), "passes": "0", "revert_status": "refused", "revert_reason": "x"}, ("refuse", "x")),
+            ({"verdict": verdict(), "passes": "0", "revert_status": "refused"}, ("refuse", "the revert was refused")),
+            ({"verdict": verdict(), "passes": "0", "revert_status": "escalated", "revert_reason": rb.NOT_PROVISIONED},
+             ("escalated", rb.NOT_PROVISIONED)),
+            ({"verdict": verdict(), "passes": "0"}, ("escalated", "the revert job did not run")),
         ]
-        for e, want in cases:
-            with self.subTest(want=want):
-                status, why = rb.outcome(e)
-                self.assertEqual(status, want[0])
-                self.assertIn(want[1], why)
+        for e, expected in cases:
+            with self.subTest(expected=expected):
+                stage, why = rb.outcome(e)
+                self.assertEqual(stage, expected[0])
+                self.assertIn(expected[1], why)
 
-
-BEFORE = lock({"node_modules/react": "18.3.1", "node_modules/x/node_modules/ws": "8.17.0"}, direct=["react"])
-AFTER = lock({"node_modules/react": "18.3.2", "node_modules/x/node_modules/ws": "8.17.0"}, direct=["react"])
+    def test_the_recovery_time_is_failed_deploy_to_smoke_pass_and_only_at_recovery(self):
+        e = {"verdict": recovered(), "run_url": RUN_URL}
+        f = rb.fact_of(REPO, e, "recovered", "ok", [], [], [])
+        self.assertEqual(f["recovery_seconds"], 39 * 60 + 30)
+        self.assertEqual(rb.fact_of(REPO, e, "escalated", "x", [], [], [])["recovery_seconds"], None)
+        bad = {"verdict": recovered(failed_deploy_at="not a time"), "run_url": RUN_URL}
+        self.assertIsNone(rb.fact_of(REPO, bad, "recovered", "ok", [], [], [])["recovery_seconds"])
+        self.assertEqual(sorted(f), sorted([
+            "event", "repository", "stage", "reason", "run_url", "commit", "restored_commit", "failed_version",
+            "previous_version", "revert_pr", "revert_merge_commit", "auto_merge", "timeline", "recovery_seconds",
+            "dependency_changes", "quarantine", "restored_vulnerabilities"]))
 
 
 class Record(unittest.TestCase):
     def setUp(self):
         self.lines, self.posts = [], []
-        self.gh = Fake({f"POST repos/{REPO}/issues": {"html_url": "https://github.com/i/1"}})
+        self.gh = revert_gh(**{f"POST repos/{REPO}/issues": {"html_url": "https://github.com/i/9"}, ISSUES: [],
+                               f"POST repos/{REPO}/issues/3/comments": {}, f"PATCH repos/{REPO}/issues/3": {}})
 
-    def go(self, e, key="", vulnerable=False, status=200):
+    def go(self, e, key="", vulnerable=False, status=200, app_id=APP_ID):
         def post(body):
             self.posts.append(body)
             return {"results": [{"vulns": [{"id": "GHSA-x"}]} if vulnerable and q["package"]["name"] == "ws" else {}
                                 for q in body["queries"]]}
         e = dict({"run_url": RUN_URL}, **e)
+        locks = {PARENT: BEFORE, SHA: AFTER, MERGED: BEFORE}
         with mock.patch.object(rb, "send_fact", return_value=status) as sent:
-            code = rb.record(self.gh, lambda ref: BEFORE if ref == PARENT else AFTER, post, REPO, e, NOW, key, "site",
-                             self.lines.append)
+            code = rb.record(self.gh, locks.__getitem__, post, REPO, e, NOW, key, "site", app_id, self.lines.append)
         self.sent = sent
         return code
 
     def issue(self):
-        (call,) = [c for c in self.gh.calls if c[0] == "POST"]
-        return call[2]
+        (body,) = self.gh.posted(f"POST repos/{REPO}/issues")
+        return body
 
-    def test_a_verified_restore_opens_an_urgent_issue_with_the_one_command_and_sends_the_fact(self):
-        e = {"verdict": verdict(), "passes": "0", "restore_status": "restored", "verify": "PASS", "deployment": "d2",
-             "restored_at": "t2", "recovered_at": "t3"}
-        self.assertEqual(self.go(e, key="k"), 0)
-        body = self.issue()["body"]
-        self.assertIn(rb.marker(SHA), body)
-        self.assertIn("the next merge to `main` deploys it again", body)
-        self.assertIn(rb.owner_command(REPO, SHA, True), body)
-        self.assertIn('"packageName": "react"', body)
-        self.assertIn("`node_modules/react` 18.3.1 -> 18.3.2 (direct)", body)
-        self.assertTrue(self.issue()["title"].startswith(f"[rollback restored] site {SHA[:12]}"))
+    def test_a_verified_recovery_updates_and_closes_the_issue_and_reports_the_recovery_time(self):
+        self.gh.routes[ISSUES] = [{"number": 3, "body": rb.marker(SHA), "html_url": "https://github.com/i/3"}]
+        self.assertEqual(self.go({"verdict": recovered()}, key="k"), 0)
+        (comment,) = self.gh.posted(f"POST repos/{REPO}/issues/3/comments")
+        self.assertIn("**Recovered: the revert deployed and passed its smoke check.**", comment["body"])
+        self.assertIn("**recovery time: 39 min 30 s**", comment["body"])
+        self.assertIn('"packageName": "react"', comment["body"])
+        self.assertEqual(self.gh.posted(f"PATCH repos/{REPO}/issues/3"), [{"state": "closed"}])
         fact = self.sent.call_args.args[1]
-        self.assertEqual((fact["event"], fact["status"], fact["restored_version"], fact["recovered_at"]),
-                         ("deploy.rollback", "restored", V_PREV, "t3"))
+        self.assertEqual((fact["stage"], fact["recovery_seconds"], fact["revert_merge_commit"], fact["quarantine"][0]["packageName"]),
+                         ("recovered", 2370, MERGED, "react"))
         self.assertEqual({q["package"]["name"] for q in self.posts[0]["queries"]}, {"react", "ws"})
 
-    def test_without_an_hq_key_a_vulnerable_restore_or_an_hq_refusal_the_run_is_red(self):
-        e = {"verdict": verdict(), "passes": "0", "restore_status": "restored", "verify": "PASS"}
-        self.assertEqual(self.go(e), 1)
+    def test_a_later_stage_comments_on_the_commits_issue_without_closing_it(self):
+        self.gh.routes[ISSUES] = [{"number": 3, "body": rb.marker(SHA), "html_url": "https://github.com/i/3"}]
+        self.assertEqual(self.go({"verdict": {"decision": "escalate", "stage": "recovery_failed", "sha": SHA,
+                                              "parent": PARENT, "reason": "revert failed"}}, key="k"), 1)
+        self.assertEqual(len(self.gh.posted(f"POST repos/{REPO}/issues/3/comments")), 1)
+        self.assertEqual(self.gh.posted(f"PATCH repos/{REPO}/issues/3"), [])
+
+    def test_a_recovery_that_cannot_be_proved_the_apps_pure_revert_is_escalated(self):
+        self.assertEqual(self.go({"verdict": recovered()}, key="k", app_id=""), 1)
+        self.assertIn("RECOVERY", self.issue()["body"].upper())
+        self.assertIn("the recovery App's ID is not provisioned", self.issue()["body"])
+        self.gh.calls.clear()
+        self.gh.routes[f"repos/{REPO}/issues/5"] = {"performed_via_github_app": {"id": 7}}
+        self.assertEqual(self.go({"verdict": recovered()}, key="k"), 1)
+        self.assertIn("opened by App 7", self.issue()["body"])
+        self.assertEqual(self.posts, [])
+
+    def test_a_vulnerable_recovery_or_a_missing_hq_fact_is_red(self):
+        self.assertEqual(self.go({"verdict": recovered()}, key="k", vulnerable=True), 1)
+        self.assertIn("::error::the recovered lockfile has 1 vulnerable package(s)", self.lines)
+        self.gh.calls.clear()
+        self.assertEqual(self.go({"verdict": recovered()}), 1)
         self.assertIn("::warning::no HQ signing key: no HQ fact sent; the issue is the record", self.lines)
-        self.assertEqual(self.go(e, key="k", vulnerable=True), 1)
-        self.assertIn("**The restored lockfile has 1 vulnerable package(s):**", self.gh.calls[-1][2]["body"])
-        self.assertIn("::error::the restored lockfile has 1 vulnerable package(s)", self.lines)
+
+    def test_an_armed_revert_is_recorded_green_and_the_fact_names_the_pr(self):
+        e = {"verdict": verdict(), "passes": "0", "revert_status": "armed", "revert_pr": 5, "auto_merge": "armed",
+             "revert_url": "https://github.com/glencoe-tech/site/pull/5", "revert_opened_at": "2027-01-02T10:16:00Z"}
+        self.assertEqual(self.go(e, key="k"), 0)
+        body = self.issue()["body"]
+        self.assertTrue(body.startswith(rb.marker(SHA)))
+        self.assertIn("Recovering", body)
+        self.assertNotIn("git revert", body)
+        fact = self.sent.call_args.args[1]
+        self.assertEqual((fact["stage"], fact["revert_pr"], fact["auto_merge"], fact["timeline"]["revert_opened_at"]),
+                         ("revert_opened", "https://github.com/glencoe-tech/site/pull/5", "armed", "2027-01-02T10:16:00Z"))
         self.assertEqual(self.go(e, key="k", status=401), 1)
 
-    def test_escalations_are_recorded_red_and_without_the_revert_command(self):
-        self.assertEqual(self.go({"verdict": verdict(), "passes": "2"}, key="k"), 1)
+    def test_an_unprovisioned_identity_escalates_with_the_owners_command(self):
+        e = {"verdict": verdict(), "passes": "0", "revert_status": "escalated", "revert_reason": rb.NOT_PROVISIONED}
+        self.assertEqual(self.go(e, key="k"), 1)
         body = self.issue()["body"]
-        self.assertIn("**ESCALATE**: flapping: 2 of 3", body)
-        self.assertNotIn("git revert", body)
-        self.assertEqual(self.posts, [])  # no OSV check: nothing was restored
+        self.assertIn("revert identity not provisioned", body)
+        self.assertIn(rb.owner_command(REPO, SHA, True), body)
+        self.assertEqual(self.sent.call_args.args[1]["stage"], "escalated")
 
-    def test_an_escalation_without_a_commit_still_opens_an_issue(self):
+    def test_an_opened_but_unarmed_revert_escalates_without_the_owners_command(self):
+        e = {"verdict": verdict(), "passes": "0", "revert_status": "escalated", "revert_pr": 5, "auto_merge": "not_armed",
+             "revert_url": "u5", "revert_reason": "main has no pull-request rule"}
+        self.assertEqual(self.go(e, key="k"), 1)
+        self.assertNotIn("git revert", self.issue()["body"])
+        self.assertIn("revert PR: u5; auto-merge: not_armed", self.issue()["body"])
+
+    def test_a_failed_revert_and_an_escalation_without_a_commit(self):
+        self.assertEqual(self.go({"verdict": {"decision": "escalate", "stage": "recovery_failed", "sha": SHA,
+                                              "parent": PARENT, "reason": "revert failed"}}, key="k"), 1)
+        self.assertIn("the automatic revert deployed and failed too", self.issue()["body"])
+        self.gh.calls.clear()
         self.assertEqual(self.go({"verdict": {"decision": "escalate", "reason": "no parent"}}), 1)
-        self.assertIn("**ESCALATE**: no parent", self.issue()["body"])
+        self.assertIn("automatic recovery stopped.** no parent", self.issue()["body"])
 
     def test_refusals_open_nothing(self):
         self.assertEqual(self.go({"verdict": {"decision": "refuse", "reason": "stale"}}), 0)
         self.assertEqual(self.gh.calls, [])
 
-    def test_a_transient_failure_gets_one_low_priority_issue_that_does_not_use_up_the_rollback(self):
-        listed = f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100"
-        self.gh.routes[listed] = [{"body": rb.marker(OTHER)}]
+    def test_a_transient_failure_gets_one_low_priority_issue_that_does_not_use_up_the_recovery(self):
+        self.gh.routes[ISSUES] = [{"body": rb.marker(OTHER)}]
         self.assertEqual(self.go({"verdict": verdict(), "passes": "3"}, key="k"), 0)
         issue = self.issue()
         self.assertTrue(issue["title"].startswith(f"[low priority] site {SHA[:12]}: transient"))
         self.assertIn(rb.transient_marker(SHA), issue["body"])
         self.assertNotIn(rb.marker(SHA), issue["body"])
-        self.assertEqual(self.posts, [])
-        self.gh.routes[listed] = [{"body": rb.transient_marker(SHA)}]
+        self.gh.routes[ISSUES] = [{"body": rb.transient_marker(SHA)}]
         self.gh.calls.clear()
         self.assertEqual(self.go({"verdict": verdict(), "passes": "3"}), 0)
         self.assertEqual([c[0] for c in self.gh.calls], ["GET"])
@@ -556,14 +703,13 @@ class Main(unittest.TestCase):
             return dict(line.split("=", 1) for line in f.read().splitlines())
 
     def test_wait_finds_the_pushed_commits_completed_smoke_run(self):
-        path = f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={SHA}&event=push&per_page=20"
         answers = iter([{"workflow_runs": []},
                         {"workflow_runs": [{"id": 8, "head_branch": "main", "status": "in_progress"},
                                            {"id": 3, "head_branch": "main", "status": "completed"},
                                            {"id": 9, "head_branch": "other", "status": "completed"}]},
                         {"workflow_runs": [{"id": 8, "head_branch": "main", "status": "completed",
                                             "conclusion": "failure"}]}])
-        api = Fake({path: lambda: next(answers)})
+        api = Fake({runs_path(SHA): lambda: next(answers)})
         pauses = []
         env = self.env(SHA=SHA, SMOKE_WORKFLOW=CFG["workflow"])
         self.assertEqual(rb.main(["wait"], env, make_gh=lambda t: api, out=self.lines.append, sleep=pauses.append), 0)
@@ -573,9 +719,8 @@ class Main(unittest.TestCase):
     def test_wait_is_red_when_no_smoke_run_completes(self):
         pauses = []
         with mock.patch.object(rb, "WAIT_POLLS", 3):
-            path = f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={SHA}&event=push&per_page=20"
-            code = rb.main(["wait"], self.env(SHA=SHA, SMOKE_WORKFLOW=CFG["workflow"]), make_gh=lambda t: Fake({path: {}}),
-                           out=self.lines.append, sleep=pauses.append)
+            code = rb.main(["wait"], self.env(SHA=SHA, SMOKE_WORKFLOW=CFG["workflow"]),
+                           make_gh=lambda t: Fake({runs_path(SHA): {}}), out=self.lines.append, sleep=pauses.append)
         self.assertEqual((code, len(pauses)), (1, 2))
         self.assertIn("no completed post-deploy-smoke.yml run", self.lines[-1])
 
@@ -591,42 +736,47 @@ class Main(unittest.TestCase):
                        BUILD_CHECK=CFG["check"])
         self.assertEqual(rb.main(["assess"], env, make_gh=lambda t: gh(), out=self.lines.append), 0)
         out = self.outputs()
-        self.assertEqual((out["decision"], out["sha"], out["parent"]), ("rollback", SHA, PARENT))
+        self.assertEqual(out["decision"], "rollback")
         self.assertEqual(json.loads(out["verdict"])["previous_version"], V_PREV)
 
-    def test_restore_writes_restored_or_the_refusal(self):
-        cf = cf_fake(deployments(LIVE, PREV))
-        env = self.env(VERDICT=json.dumps(V), CF_TOKEN="c", CF_ACCOUNT="a", WORKER="w")
-        self.assertEqual(rb.main(["restore"], env, make_gh=lambda t: gh(), make_cf=lambda *a: cf, now=NOW,
-                                 out=self.lines.append), 0)
-        self.assertEqual(self.outputs()["status"], "restored")
+    def test_revert_escalates_when_the_identity_is_missing_and_reports_each_result(self):
+        env = self.env(VERDICT=json.dumps(V))
+        self.assertEqual(rb.main(["revert"], env, make_gh=lambda t: revert_gh(), out=self.lines.append), 0)
+        self.assertEqual(self.outputs(), {"status": "escalated", "reason": rb.NOT_PROVISIONED})
         os.remove(self.out_file)
-        stale = Fake({"deployments": deployments(("d1", V_PREV, 100, None, "2027-01-02T11:00:00Z"))})
-        self.assertEqual(rb.main(["restore"], env, make_gh=lambda t: gh(), make_cf=lambda *a: stale, now=NOW,
-                                 out=self.lines.append), 0)
+        app = app_fake()
+        makers = {"t": revert_gh(), "app-token": app}
+        env.update(APP_ID=APP_ID, APP_TOKEN="app-token")
+        self.assertEqual(rb.main(["revert"], env, make_gh=makers.__getitem__, out=self.lines.append), 0)
+        out = self.outputs()
+        self.assertEqual((out["status"], json.loads(out["details"])["revert_pr"]), ("armed", 5))
+        os.remove(self.out_file)
+        makers["t"] = revert_gh(**{f"repos/{REPO}/commits/main": {"sha": OTHER}})
+        rb.main(["revert"], env, make_gh=makers.__getitem__, out=self.lines.append)
         self.assertEqual(self.outputs()["status"], "refused")
         os.remove(self.out_file)
-        hot = Fake({"deployments": deployments(("d1", V_FAIL, 100, "auto-rollback of 0123456789ab", "2027-01-02T11:00:00Z"))})
-        rb.main(["restore"], env, make_gh=lambda t: gh(), make_cf=lambda *a: hot, now=NOW, out=self.lines.append)
-        self.assertEqual(self.outputs()["status"], "escalated")
+        makers["t"] = revert_gh(**{f"repos/{REPO}/rules/branches/main": []})
+        rb.main(["revert"], env, make_gh=makers.__getitem__, out=self.lines.append)
+        out = self.outputs()
+        self.assertEqual((out["status"], json.loads(out["details"])["auto_merge"]), ("escalated", "not_armed"))
 
     def test_record_reads_the_lockfiles_through_the_contents_api(self):
-        api = Fake({f"repos/{REPO}/contents/package-lock.json?ref={PARENT}":
-                    {"content": base64.b64encode(BEFORE.encode()).decode()},
-                    f"repos/{REPO}/contents/package-lock.json?ref={SHA}":
-                    {"content": base64.b64encode(AFTER.encode()).decode()},
-                    f"POST repos/{REPO}/issues": {"html_url": "u"}})
-        env = self.env(VERDICT=json.dumps(verdict()), PASSES="0", RESTORE_STATUS="restored", VERIFY="PASS",
-                       HQ_SIGNING_KEY="k")
+        routes = revert_gh().routes
+        routes.update({f"repos/{REPO}/contents/package-lock.json?ref={ref}": {"content": base64.b64encode(t.encode()).decode()}
+                       for ref, t in ((PARENT, BEFORE), (SHA, AFTER))})
+        routes.update({ISSUES: [], f"POST repos/{REPO}/issues": {"html_url": "u"}})
+        api = Fake(routes)
+        details = {"revert_pr": 5, "revert_url": "u5", "revert_opened_at": "t", "auto_merge": "armed"}
+        env = self.env(VERDICT=json.dumps(verdict()), PASSES="0", REVERT_STATUS="armed", REVERT_DETAILS=json.dumps(details),
+                       HQ_SIGNING_KEY="k", APP_ID=APP_ID)
         with mock.patch.object(rb, "send_fact", return_value=200) as sent:
-            code = rb.main(["record"], env, make_gh=lambda t: api, post=lambda b: {"results": [{}] * len(b["queries"])},
-                           now=NOW, out=self.lines.append)
+            code = rb.main(["record"], env, make_gh=lambda t: api, post=lambda b: {"results": []}, now=NOW,
+                           out=self.lines.append)
         self.assertEqual(code, 0)
-        self.assertEqual(sent.call_args.args[1]["recovered_at"], "2027-01-02T12:00:00Z")
-        self.assertEqual(sent.call_args.args[3], "site")
-        env["VERIFY"] = "FAIL"
+        self.assertEqual((sent.call_args.args[1]["revert_pr"], sent.call_args.args[3]), ("u5", "site"))
+        env["REVERT_DETAILS"] = "[]"
         with mock.patch.object(rb, "send_fact", return_value=200):
-            self.assertEqual(rb.main(["record"], env, make_gh=lambda t: api, post=None, now=NOW,
+            self.assertEqual(rb.main(["record"], env, make_gh=lambda t: api, post=lambda b: {}, now=NOW,
                                      out=self.lines.append), 1)
 
     def test_bad_input_is_refused(self):
@@ -642,9 +792,7 @@ class Main(unittest.TestCase):
                "SMOKE_STEP": CFG["step"], "BUILD_CHECK": CFG["check"]}
         self.assertEqual(rb.main(["assess"], env, make_gh=lambda t: gh(), out=self.lines.append), 0)
         with mock.patch.object(rb, "osv_post", return_value="p") as made:
-            api = Fake({f"repos/{REPO}/contents/package-lock.json?ref={PARENT}": {},
-                        f"repos/{REPO}/contents/package-lock.json?ref={SHA}": {}})
             self.assertEqual(rb.main(["record"], {**env, "VERDICT": json.dumps({"decision": "refuse"}), "RUN_URL": "u"},
-                                     make_gh=lambda t: api, out=self.lines.append), 0)
+                                     make_gh=lambda t: Fake({}), out=self.lines.append), 0)
         made.assert_called_once()
         self.assertEqual(rb.github("t").__name__, "call")

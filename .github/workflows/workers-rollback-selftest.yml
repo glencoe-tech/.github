@@ -55,6 +55,4 @@ jobs:
           files=(.github/workflows/workers-rollback.yml .github/workflows/workers-rollback-record.yml
             .github/workflows/workers-rollback-selftest.yml)
           "$bin/zizmor" --offline --no-config --no-ignores --persona=pedantic "${files[@]}"
-          # actionlint 1.7.12, the latest release, predates the job.workflow_repository/workflow_sha context.
-          "$bin/actionlint" -config-file quality-profiles/github-actions/actionlint.yaml \
-            -ignore 'property "workflow_(repository|sha)" is not defined' "${files[@]}"
+          "$bin/actionlint" -config-file quality-profiles/github-actions/actionlint.yaml "${files[@]}"
