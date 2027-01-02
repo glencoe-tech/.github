@@ -37,6 +37,7 @@ POLICY_DIR = ".github/policy"
 CONTRACT = POLICY_DIR + "/contract.json"
 IGNORED = POLICY_DIR + "/gitleaksignore"
 OSV_IGNORED = POLICY_DIR + "/osv-scanner.toml"
+FINGERPRINT = re.compile(r"[0-9a-f]{40}:.+:[^:]+:[0-9]+")
 WORKFLOWS = ".github/workflows"
 TRIGGERS = {"pull_request", "push", "workflow_dispatch", "schedule", "workflow_call"}
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
@@ -335,7 +336,8 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
     gitleaks reads `.gitleaks.toml` and `.gitleaksignore` from the directory it scans, and git can be
     told by a committed `.gitattributes`, or a NUL byte, to print a file as binary. A bare copy has no
     files; `--text` and the empty attribute tree cover the rest; `--remerge-diff` shows what a merge itself added.
-    Known false positives are the fingerprints (commit, file, rule, line) in the base's IGNORED file.
+    Known false positives are the fingerprints (commit, file, rule, line) in the base's IGNORED file. Each
+    names its commit: gitleaks reads `file:rule:line` as the same finding in every commit, later ones too.
     A base with no contract (a repo-minimum-gates caller) gets the same scan and the same POLICY_DIR rule.
     """
     with tempfile.TemporaryDirectory() as scratch:
@@ -348,10 +350,10 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
             raise Unverifiable("cannot copy the history")
         env = {"PATH": os.environ["PATH"], "HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_ATTR_SOURCE": git(bare, "hash-object", "-t", "tree", "-w", "/dev/null")}
+        pinned, loose = fingerprints(source, base)
         ignored = os.path.join(scratch, "ignored")
         with open(ignored, "w", encoding="utf-8") as f:
-            if git(source, "ls-tree", base, IGNORED):
-                f.write(git(source, "show", f"{base}:{IGNORED}") + "\n")
+            f.write("".join(p + "\n" for p in pinned))
         # A contract-only change scans only its own commits: it is how a repository records a fingerprint
         # for a finding already on the base (after a squash merge, say), which a full scan would refuse first.
         if git(source, "ls-tree", base, CONTRACT):
@@ -359,6 +361,8 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
             only = proposed is not None
         else:
             only, _, refused = contract_change(source, changed_paths(source, base)[1], required=False)
+        # A fingerprint-only change is the repair for the base's file, so it answers for its own file instead.
+        refused = refused or (fingerprints(source, "HEAD")[1] if only else loose)
         if refused:
             return refused
         scope = f"{changed_paths(source, base)[0]}..refs/heads/scan" if only else "--full-history refs/heads/scan"
@@ -368,6 +372,24 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
     if code not in (0, 9):
         raise Unverifiable(f"gitleaks exited {code}")
     return ["gitleaks found a secret in the history"] if code else []
+
+
+def fingerprints(source: str, ref: str) -> tuple[list[str], list[str]]:
+    """The commit-pinned fingerprints in `ref`'s IGNORED file, and a refusal for each other line."""
+    if not git(source, "ls-tree", ref, IGNORED):
+        return [], []
+    pinned, refused = [], []
+    # Unstripped, so the line numbers are the file's.
+    text = subprocess.run(["git", "-C", source, "show", f"{ref}:{IGNORED}"], capture_output=True, text=True, check=True).stdout
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if FINGERPRINT.fullmatch(line):
+            pinned.append(line)
+        else:
+            refused.append(f"{IGNORED} on {ref}, line {n}: not a commit:file:rule:line fingerprint")
+    return pinned, refused
 
 
 def scan_zizmor(source: str, zizmor: str) -> list[str]:

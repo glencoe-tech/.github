@@ -85,6 +85,7 @@ the route for routine maintenance.
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report: when a command writes it, every test must pass, skipped and todo ones included) and, optionally, `min_tests`, a floor on passing tests. The quality job provides Python 3.15, Node from `.nvmrc` (or `.node-version`) and Go from `go.mod`; anything else a command needs it installs itself |
 
 `.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
+Every entry names its commit: a `file:rule:line` entry, which gitleaks applies to every commit, is refused (comments and blank lines are fine).
 `policy secrets` also runs on a repository with no `contract.json` (`repo-minimum-gates.yml` uses it so):
 the same scan, the same fingerprint file, and the same rule that `.github/policy/` changes in a pull request of its own.
 
