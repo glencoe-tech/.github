@@ -2,3 +2,11 @@
 # false positive is excepted here, by commit and fingerprint, in a reviewed pull request.
 [extend]
 useDefault = true
+
+# The default rules miss a Supabase secret key under a name that does not look secret
+# (`DATABASE_CRED=`, `foo:`). Supabase publishes no fixed length, so the quantifier is open.
+[[rules]]
+id = "supabase-secret-key"
+description = "Supabase secret API key (sb_secret_), which bypasses Row Level Security"
+regex = '''sb_secret_[A-Za-z0-9_-]{20,}'''
+keywords = ["sb_secret_"]
