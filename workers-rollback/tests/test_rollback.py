@@ -469,6 +469,37 @@ class Main(unittest.TestCase):
         with open(self.out_file, encoding="utf-8") as f:
             return dict(line.split("=", 1) for line in f.read().splitlines())
 
+    def test_wait_finds_the_pushed_commits_completed_smoke_run(self):
+        path = f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={SHA}&event=push&per_page=20"
+        answers = iter([{"workflow_runs": []},
+                        {"workflow_runs": [{"id": 8, "head_branch": "main", "status": "in_progress"},
+                                           {"id": 3, "head_branch": "main", "status": "completed"},
+                                           {"id": 9, "head_branch": "other", "status": "completed"}]},
+                        {"workflow_runs": [{"id": 8, "head_branch": "main", "status": "completed",
+                                            "conclusion": "failure"}]}])
+        api = Fake({path: lambda: next(answers)})
+        pauses = []
+        env = self.env(SHA=SHA, SMOKE_WORKFLOW=CFG["workflow"])
+        self.assertEqual(rb.main(["wait"], env, make_gh=lambda t: api, out=self.lines.append, sleep=pauses.append), 0)
+        self.assertEqual(self.outputs(), {"run_id": "8", "conclusion": "failure"})
+        self.assertEqual(pauses, [rb.WAIT_PAUSE] * 2)
+
+    def test_wait_is_red_when_no_smoke_run_completes(self):
+        pauses = []
+        with mock.patch.object(rb, "WAIT_POLLS", 3):
+            path = f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={SHA}&event=push&per_page=20"
+            code = rb.main(["wait"], self.env(SHA=SHA, SMOKE_WORKFLOW=CFG["workflow"]), make_gh=lambda t: Fake({path: {}}),
+                           out=self.lines.append, sleep=pauses.append)
+        self.assertEqual((code, len(pauses)), (1, 2))
+        self.assertIn("no completed post-deploy-smoke.yml run", self.lines[-1])
+
+    def test_wait_takes_an_operators_run_id_as_is(self):
+        self.assertEqual(rb.main(["wait"], self.env(RUN_ID="42"), make_gh=lambda t: Fake({}), out=self.lines.append), 0)
+        self.assertEqual(self.outputs(), {"run_id": "42", "conclusion": "dispatched"})
+        for env, msg in (({"RUN_ID": "4x"}, "RUN_ID must be a run ID"), ({"SHA": "abc"}, "SHA must be a commit SHA")):
+            with self.assertRaisesRegex(SystemExit, msg):
+                rb.main(["wait"], self.env(**env), make_gh=lambda t: Fake({}), out=self.lines.append)
+
     def test_assess_writes_the_decision_and_verdict(self):
         env = self.env(RUN_ID="7", SMOKE_WORKFLOW=CFG["workflow"], SMOKE_JOB=CFG["job"], SMOKE_STEP=CFG["step"])
         self.assertEqual(rb.main(["assess"], env, make_gh=lambda t: gh(), out=self.lines.append), 0)

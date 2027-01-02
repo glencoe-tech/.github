@@ -20,8 +20,14 @@ only in `reprobe`, a job with no credentials.
 
 ## Flow
 
-1. **assess** (GitHub reads only). The caller passes one value, the numeric smoke run ID.
-   Everything else is read back from the API. It refuses unless all of these hold:
+1. **wait** (GitHub reads only, the site's self-hosted lane). The caller runs on every push to
+   `main` and passes that commit. This job waits up to 50 minutes for the commit's smoke run, and
+   only a failed run goes further. An operator can dispatch the caller with a smoke run ID
+   instead. The org policy's zizmor audit refuses a `workflow_run` trigger (`dangerous-triggers`,
+   high), and dispatching from the smoke workflow would need `actions: write`, so the caller
+   waits instead.
+2. **assess** (GitHub reads only). Everything is read back from the API. It refuses unless all of
+   these hold:
    - the run is a completed `push` run of the named smoke workflow on `main` in the same repository;
    - the named smoke **step** failed, and its `post-deploy-smoke` annotation
      (`sha=… version=… verdict=FAIL`) names the run's commit;
@@ -29,18 +35,18 @@ only in `reprobe`, a job with no credentials.
    - no issue already exists for that commit, so a commit is never rolled back twice;
    - the first parent has a verified run (step success, `verdict=PASS`, same commit). The version
      in that run's annotation is what gets restored, not the latest build check.
-2. **reprobe** (no credentials). Builds the failed commit once, then probes three times, at 1, 2
+3. **reprobe** (no credentials). Builds the failed commit once, then probes three times, at 1, 2
    and 4 minutes. 3 of 3 passing means a transient failure, so nothing happens. 1 or 2 passing
    means it is flapping: the rollback is escalated to the owner.
-3. **restore** (the site's main-only environment, Worker-scoped token, GitHub-hosted VM). It
+4. **restore** (the site's main-only environment, Worker-scoped token, GitHub-hosted VM). It
    re-checks `main`'s head and the live 100% version, then refuses in two cases:
    - the deployment history already holds `auto-rollback of <commit>`;
    - another auto-rollback ran in the last 6 hours (this one escalates instead).
 
    Then it deploys the previous version at 100% through the Create Deployment API. `force` is never
    used, so a version whose secrets changed is not restored.
-4. **verify** (the caller's own smoke workflow, at the restored commit).
-5. **record**. Nothing is recorded for a refusal or a transient failure. Every other outcome opens
+5. **verify** (the caller's own smoke workflow, at the restored commit).
+6. **record**. Nothing is recorded for a refusal or a transient failure. Every other outcome opens
    one issue holding:
    - the **urgent** reconcile command (`git revert` of the exact commit, pushed from the owner's
      clone, `gh pr create`), which merges through the normal queue;
@@ -69,7 +75,7 @@ The site needs:
 - a post-deploy smoke workflow whose smoke step writes the annotation above;
 - a Worker-scoped `CF_ROLLBACK_TOKEN` in a `main`-only environment (Terraform plus the owner-run
   script, in glencoe-infra);
-- a thin caller, **locked** in its policy contract, that runs on `workflow_run` and calls
+- a thin caller, **locked** in its policy contract, that runs on pushes to `main` and calls
   `workers-rollback.yml` and `workers-rollback-record.yml` pinned by SHA.
 
 glencoe-web's `.github/workflows/rollback.yml` is the reference caller.

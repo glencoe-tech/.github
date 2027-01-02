@@ -1,18 +1,25 @@
 name: Workers rollback
 
 # Native rollback of a Workers Builds site after its post-deploy smoke check fails on main's head (workers-rollback/).
-# Called from the site's locked caller workflow with one input that matters, the smoke run's ID; everything else is
-# read back from the API. The decision and the restore run this repository's code at the commit the caller pinned
+# Called from the site's locked caller on every push to main (the org policy's zizmor audit refuses a workflow_run
+# trigger): `wait` finds that commit's smoke run on the credential-free lane, and only a failed one goes further. An
+# operator can name a smoke run instead. Everything else is read back from the API. The decision and the restore run this repository's code at the commit the caller pinned
 # (`job.workflow_sha`), never the site's: the failed commit neither decides nor performs its own rollback. The only
 # code from the site that runs is its build and smoke check, in the credential-free `reprobe` job.
 
 on:
   workflow_call:
     inputs:
-      run-id:
-        description: "The post-deploy-smoke run whose completion triggered this"
-        required: true
+      sha:
+        description: "The pushed commit whose smoke run to wait for"
+        required: false
         type: string
+        default: ""
+      run-id:
+        description: "A smoke run an operator names instead; skips the wait"
+        required: false
+        type: string
+        default: ""
       worker:
         description: "The Worker script name"
         required: true
@@ -46,7 +53,7 @@ on:
         required: true
         type: string
       probe-runner:
-        description: "Runner label for the credential-free re-probes"
+        description: "Runner label for the credential-free jobs: the wait and the re-probes"
         required: true
         type: string
     outputs:
@@ -78,8 +85,42 @@ on:
 permissions: {}
 
 jobs:
+  wait:
+    name: wait for the smoke check
+    # Every push waits here, so it runs on the site's self-hosted lane: no credential, no billed minutes.
+    runs-on: ${{ inputs.probe-runner }}
+    timeout-minutes: 55
+    permissions:
+      actions: read # the smoke workflow's runs
+    outputs:
+      run-id: ${{ steps.wait.outputs.run_id }}
+      conclusion: ${{ steps.wait.outputs.conclusion }}
+    steps:
+      - name: this repository at the called commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rollback-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: wait
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          RUN_ID: ${{ inputs.run-id }}
+          SMOKE_WORKFLOW: ${{ inputs.smoke-workflow }}
+        run: python3 -I rollback-tools/workers-rollback/rollback.py wait
+
   assess:
     name: assess
+    needs: wait
+    # A passed, skipped or cancelled smoke run is no regression: nothing runs on a billed runner.
+    if: needs.wait.outputs.conclusion == 'failure' || needs.wait.outputs.conclusion == 'dispatched'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -108,7 +149,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_ID: ${{ inputs.run-id }}
+          RUN_ID: ${{ needs.wait.outputs.run-id }}
           SMOKE_WORKFLOW: ${{ inputs.smoke-workflow }}
           SMOKE_JOB: ${{ inputs.smoke-job }}
           SMOKE_STEP: ${{ inputs.smoke-step }}
@@ -154,6 +195,10 @@ jobs:
     needs: [assess, reprobe]
     if: needs.assess.outputs.decision == 'rollback' && needs.reprobe.outputs.passes == '0'
     environment: ${{ inputs.environment }}
+    # One restore per Worker at a time; the next re-reads the deployment history after this one.
+    concurrency:
+      group: workers-rollback-${{ inputs.worker }}
+      cancel-in-progress: false
     # A credential job: a fresh GitHub-hosted VM, never the runner pool that runs pull-request code (EQS §1 rule 12).
     runs-on: ubuntu-24.04
     timeout-minutes: 5

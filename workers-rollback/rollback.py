@@ -5,6 +5,7 @@ Run only by .github/workflows/workers-rollback.yml and workers-rollback-record.y
 commit those workflows were called at (`job.workflow_sha`), never from the site's repository: the commit that failed
 is not trusted to decide or perform its own rollback. README.md in this folder has the design.
 
+  wait     GitHub reads only, credential-free lane: the smoke run of the pushed commit, once it has completed
   assess   GitHub reads only: is this a confirmed FAIL of main's head, with a verified previous version to restore?
   restore  with the Worker-scoped Cloudflare token: re-check, then deploy the previous version at 100%, never `force`
   record   one issue for the owner (the reconciling revert as one command, quarantine entries), an OSV check of the
@@ -22,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -34,6 +36,7 @@ COOLDOWN = datetime.timedelta(hours=6)
 PROBES = 3
 QUARANTINE_DAYS = 30
 OSV_BATCH = 1000  # OSV's querybatch limit
+WAIT_POLLS, WAIT_PAUSE = 100, 30  # 50 minutes: the smoke job's own timeout is 35
 HQ_URL = "https://hq-events.glencoetech.com/notify"
 CF = "https://api.cloudflare.com/client/v4"
 GH = "https://api.github.com"
@@ -96,6 +99,20 @@ def smoke(gh, repo: str, run_id: int, job_name: str, step_name: str) -> dict:
     sha, version, verdict = found[-1].groups() if found else (None, None, None)
     return {"step": step.get("conclusion"), "sha": sha, "version": version if UUID.fullmatch(version or "") else None,
             "verdict": verdict, "at": step.get("completed_at") or job.get("completed_at")}
+
+
+def wait(gh, repo: str, workflow: str, sha: str, sleep=time.sleep) -> dict:
+    """The newest push run of the smoke workflow on `sha`, once completed. Raises Stop when none completes in time."""
+    name = workflow.rsplit("/", 1)[-1]
+    for i in range(WAIT_POLLS):
+        runs = (gh("GET", f"repos/{repo}/actions/workflows/{name}/runs?head_sha={sha}&event=push&per_page=20")
+                or {}).get("workflow_runs") or []
+        runs = sorted((r for r in runs if r.get("head_branch") == "main"), key=lambda r: r.get("id") or 0)
+        if runs and runs[-1].get("status") == "completed":
+            return {"run_id": str(runs[-1]["id"]), "conclusion": str(runs[-1].get("conclusion"))}
+        if i + 1 < WAIT_POLLS:
+            sleep(WAIT_PAUSE)
+    raise Stop("escalate", f"no completed {name} run for {sha} after {WAIT_POLLS * WAIT_PAUSE // 60} minutes")
 
 
 def marker(sha: str) -> str:
@@ -366,13 +383,32 @@ def need(env, name: str) -> str:
     return value
 
 
-def main(argv, env=os.environ, make_gh=github, make_cf=cloudflare, post=None, now=None, out=print) -> int:
+def main(argv, env=os.environ, make_gh=github, make_cf=cloudflare, post=None, now=None, out=print,
+         sleep=time.sleep) -> int:
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cmd = argv[0] if argv else ""
     repo = need(env, "REPO")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise SystemExit("REPO must be owner/name")
     gh = make_gh(need(env, "GH_TOKEN"))
+    if cmd == "wait":
+        run_id = env.get("RUN_ID") or ""
+        if run_id:  # an operator named the run: the assessment re-checks everything about it
+            if not re.fullmatch(r"[0-9]{1,20}", run_id):
+                raise SystemExit("RUN_ID must be a run ID")
+            found = {"run_id": run_id, "conclusion": "dispatched"}
+        else:
+            sha = need(env, "SHA")
+            if not SHA.fullmatch(sha):
+                raise SystemExit("SHA must be a commit SHA")
+            try:
+                found = wait(gh, repo, need(env, "SMOKE_WORKFLOW"), sha, sleep)
+            except Stop as s:
+                out(f"::error::{s.reason}")
+                return 1
+        out(f"smoke run {found['run_id']}: {found['conclusion']}")
+        output(found, env)
+        return 0
     if cmd == "assess":
         run_id = need(env, "RUN_ID")
         if not re.fullmatch(r"[0-9]{1,20}", run_id):
