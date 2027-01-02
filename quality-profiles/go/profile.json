@@ -82,6 +82,10 @@
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ],
+      "empty_build": {
+        "exit": 5,
+        "message": "no go files to analyze"
+      },
       "loads": [
         "*.go"
       ],

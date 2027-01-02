@@ -489,13 +489,17 @@ findings in that package, `unused` among them, are not seen. A set that names an
 (`windows`, `darwin`, `freebsd`, `netbsd`, `openbsd`, `android` or `linux`: the ones Go builds for on amd64 and
 arm64 alike) builds for that system (`GOOS`) instead of passing it to `-tags`, which cannot turn `unix` off: a
 `//go:build !unix` file is linted under `--build-tags windows`, a `unix && !linux` one under `darwin`. A set
-naming two systems is refused. Architecture suffixes and constraints (`x_amd64.go`) are not covered (see Known
-limits).
+naming two systems is refused. Such a build is a cross build, so cgo is off and a cgo file for that system
+stays a gap. Before 4.0.0 a system's name was only added to `-tags` on top of linux: a set such as
+`e2e,windows` now builds for windows alone, so `linux && e2e` files need a set of their own (`e2e`).
+Architecture suffixes and constraints (`x_amd64.go`) are not covered (see Known limits).
 
 **Go modules.** `./...` stops at a nested `go.mod`, so the lint and coverage checks run once per module,
 from its directory, over the files it holds and no deeper module does, with findings named from the
-repository root. The root always runs (a file in no module is its coverage finding). Each module's own
-dependencies must be present, as for the root.
+repository root. The root always runs (a file in no module is its coverage finding). A module a build
+loads nothing from (a `tools` module of `//go:build tools` files) has no findings from that build, and its
+files stay gaps until a set loads them. A nested module is checked on its own `go.mod` (`GOWORK=off`: a
+root `go.work`'s `./...` does not reach it), so its own dependencies must be present, as for the root.
 
 ## Known limits
 

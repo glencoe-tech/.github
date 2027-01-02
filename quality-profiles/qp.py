@@ -538,8 +538,11 @@ def _per_module(profile: Mapping[str, Any], check: Mapping[str, Any], directory:
                 env: Mapping[str, str] | None, report_root: Path | None) -> list[dict[str, Any]]:
     """Go's `./...` stops at a nested `go.mod`, so each module is its own run, from its own directory, over
     the files it holds and no deeper module does. The root is always one: a file in no module stays its
-    coverage finding. A finding two runs both report (a go.work that reaches a nested module) counts once."""
+    coverage finding. A nested module is checked on its own go.mod: a root go.work's `./...` does not reach
+    it, and one that does not `use` it would refuse it."""
     marker = check["per_module"]
+    inner = {key: value for key, value in check.items() if key != "per_module"}
+    own_module = {**(env if env is not None else os.environ), "GOWORK": "off"}
 
     def module_of(path: str) -> str:
         for parent in PurePosixPath(path).parents:
@@ -551,31 +554,17 @@ def _per_module(profile: Mapping[str, Any], check: Mapping[str, Any], directory:
     units: dict[str, list[str]] = {"": []}
     for path in files:
         units.setdefault(module_of(path), []).append(path)
-    inner = {key: value for key, value in check.items() if key != "per_module"}
     reads = {"files": inner.get("files") or inner.get("loads") or ["*"]}
     # A module with nothing to check is skipped; the root still runs when nothing else does, as it always did.
     chosen = [sub for sub in sorted(units) if _selected(reads, units[sub])] or [""]
     root = report_root or directory
-    runs = []
+    found: list[dict[str, Any]] = []
     for sub in chosen:
         prefix = f"{sub}/" if sub else ""
-        runs.append(run_check(profile, inner, directory / sub if sub else directory,
-                              [path.removeprefix(prefix) for path in units[sub]], env,
-                              report_root=root if sub else report_root))
-
-    def key(item: Mapping[str, Any]) -> str:
-        return json.dumps(item, sort_keys=True)
-
-    counts = [collections.Counter(key(item) for item in run) for run in runs]
-    seen: collections.Counter[str] = collections.Counter()
-    out: list[dict[str, Any]] = []
-    for run in runs:
-        for item in run:
-            name = key(item)
-            if seen[name] < max(count[name] for count in counts):
-                seen[name] += 1
-                out.append(item)
-    return out
+        found.extend(run_check(profile, inner, directory / sub if sub else directory,
+                               [path.removeprefix(prefix) for path in units[sub]], own_module if sub else env,
+                               report_root=root if sub else report_root))
+    return found
 
 
 def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
@@ -672,6 +661,9 @@ def _run_tool(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         if profile.get("_goos"):
             run_env["GOOS"] = profile["_goos"]
         done = _run(argv, cwd=directory, env=run_env)
+    empty = check.get("empty_build")
+    if empty and done.returncode == empty["exit"] and empty["message"] in done.stdout + done.stderr:
+        return []  # this build loads no package here; the coverage check reports every file it leaves out
     if done.returncode not in check.get("ok_exit", [0, 1]):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[:400]}")

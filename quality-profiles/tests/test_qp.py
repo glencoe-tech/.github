@@ -2344,6 +2344,32 @@ class LiveProfiles(unittest.TestCase):
                      if f["rule"] in ("golangci-lint:errcheck", "golangci-lint:unused", "go:file-not-linted")]
         self.assertEqual(sorted(found), sorted([("golangci-lint:errcheck", p) for p in ("a/x.go", "a/inner/y.go", "a/deeper/x.go", "b/x.go")]))
 
+    def test_a_module_only_a_tag_builds_and_a_workspace(self) -> None:
+        """A `tools` module whose files are all `//go:build tools` loads nothing in the default build: that run
+        finds nothing there, the files stay gaps, and the `tools` set lints them. A root go.work changes
+        nothing: its `./...` does not reach a nested module, and each is linted on its own go.mod."""
+        body = 'package {pkg}\n\nimport "os"\n\n// Clean removes a stale file.\nfunc Clean() {{\n\tos.Remove("stale.txt")\n}}\n'
+        about = ("golangci-lint:errcheck", "go:file-not-linted")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "go.mod").write_text("module example.test/r\n\ngo 1.26\n")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n")
+            (repo / "tools").mkdir()
+            (repo / "tools" / "go.mod").write_text("module example.test/tools\n\ngo 1.26\n")
+            (repo / "tools" / "tools.go").write_text("//go:build tools\n\n" + body.format(pkg="tools"))
+
+            def run(*sets: str) -> list[tuple[str, str]]:
+                return sorted((f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=list(sets)) if f["rule"] in about)
+
+            self.assertEqual(run(), [("go:file-not-linted", "tools/tools.go")])
+            self.assertEqual(run("tools"), [("golangci-lint:errcheck", "tools/tools.go")])
+            for sub in ("svc", "other"):
+                (repo / sub).mkdir()
+                (repo / sub / "go.mod").write_text(f"module example.test/{sub}\n\ngo 1.26\n")
+                (repo / sub / "x.go").write_text(body.format(pkg=sub))
+            (repo / "go.work").write_text("go 1.26\n\nuse (\n\t.\n\t./svc\n)\n")
+            self.assertEqual(run("tools"), [("golangci-lint:errcheck", p) for p in ("other/x.go", "svc/x.go", "tools/tools.go")])
+
     def test_code_for_another_operating_system_is_linted_under_its_goos(self) -> None:
         """`//go:build !unix` and `unix && !linux` files are never in a linux build, whatever -tags says. A set
         naming a system (windows, darwin) builds for it: each file is linted under the set that loads it, and

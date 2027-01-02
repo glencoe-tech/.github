@@ -55,6 +55,10 @@
         "--build-tags={build_tags}",
         "./..."
       ],
+      "empty_build": {
+        "exit": 5,
+        "message": "no go files to analyze"
+      },
       "fresh_cache_env": [
         "GOLANGCI_LINT_CACHE"
       ],
@@ -136,12 +140,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "c9626110c109f2dad4cc0a5347204cbd8aaf8ab005e2967d481333cddc4903cd"
+    "profile.json": "16f40e327ce9b4505d42e7221e85abc7772df49fafbdd85cfb905d04ca7102c8"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "ff9716452ba2ea72348897095cb3a9029656d0c8c965b05135d1e8641aeac885",
+  "digest": "a97b0619be004717d74b95808d2b885ac43dccb575d92fcc538c5a4654cfd4f5",
   "effective_sources": [
     {
       "argv": [
