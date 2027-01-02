@@ -142,8 +142,8 @@ The site needs:
 - Workers Builds connected to the repository; its check run (`build-check`) carries each version;
 - a `main`-only environment holding `RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID` (variables),
   `RECOVERY_APP_KEY` and `HQ_SIGNING_KEY` (secrets), with the environment in Terraform;
-- `allow_auto_merge` on the repository, a `pull_request` rule on `main`, the revert-branch ruleset and the
-  `dependency-quarantine` label (both in glencoe-infra), and its name in glencoe-tech/renovate's list of
+- `allow_auto_merge` on the repository, a `pull_request` rule on `main`, the revert-branch ruleset (glencoe-infra), the
+  `dependency-quarantine` label (the record creates it), and its name in glencoe-tech/renovate's list of
   quarantine-issue repositories;
 - a thin caller, **locked** in its policy contract, that calls `workers-rollback.yml` and
   `workers-rollback-record.yml` pinned by SHA and passes the same SHA as `tools-sha`.

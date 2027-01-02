@@ -763,7 +763,7 @@ class Record(unittest.TestCase):
             f"POST repos/{REPO}/issues": lambda: {"html_url": "https://github.com/i/9",
                                                   "labels": [{"name": rb.QUARANTINE_LABEL}]},
             ISSUES: [], f"POST repos/{REPO}/issues/3/comments": {}, f"PATCH repos/{REPO}/issues/3": {},
-            f"repos/{REPO}/pulls/5": revert_pr()})
+            f"POST repos/{REPO}/labels": RuntimeError("POST labels: HTTP 422"), f"repos/{REPO}/pulls/5": revert_pr()})
 
     def go(self, e, key="k", post=None, status=200, app_id=APP_ID, send=None):
         e = dict({"run_url": RUN_URL}, **e)
@@ -847,6 +847,15 @@ class Record(unittest.TestCase):
         self.assertEqual((entry["packageName"], entry["versions"], entry["addedBy"]), ("react", ["18.3.2"], "github-actions[bot]"))
         self.assertEqual(held["title"], "[dependency quarantine] react@18.3.2")
         self.assertEqual(self.go(e, status=401), 1)
+
+    def test_the_label_is_created_when_missing_and_an_issue_without_it_is_red(self):
+        self.gh.routes[f"POST repos/{REPO}/labels"] = {"name": rb.QUARANTINE_LABEL}
+        e = {"verdict": verdict(), "passes": "0", "revert_status": "merged", **MERGED_DETAILS}
+        self.assertEqual(self.go(e), 0)
+        self.assertEqual(self.gh.posted(f"POST repos/{REPO}/labels")[0]["name"], rb.QUARANTINE_LABEL)
+        self.gh.routes[f"POST repos/{REPO}/labels"] = RuntimeError("POST labels: HTTP 403")
+        self.assertEqual(self.go(e), 1)
+        self.assertIn("::error::the issue could not be written: POST labels: HTTP 403", self.lines)
 
     def test_a_quarantine_issue_without_its_label_is_red(self):
         self.gh.routes[f"POST repos/{REPO}/issues"] = {"html_url": "u", "labels": []}
@@ -1085,7 +1094,8 @@ class Main(unittest.TestCase):
 
     def test_record_reads_the_lockfiles_through_the_contents_api_and_falls_back_when_the_run_broke(self):
         routes = self.lockfiles(revert_gh().routes)
-        routes.update({ISSUES: [], f"POST repos/{REPO}/issues": {"html_url": "u", "labels": [{"name": rb.QUARANTINE_LABEL}]}})
+        routes.update({ISSUES: [], f"POST repos/{REPO}/issues": {"html_url": "u", "labels": [{"name": rb.QUARANTINE_LABEL}]},
+                       f"POST repos/{REPO}/labels": {}})
         api = Fake(routes)
         env = self.env(VERDICT=json.dumps(verdict()), PASSES="0", REVERT_STATUS="merged",
                        REVERT_DETAILS=json.dumps(MERGED_DETAILS), HQ_SIGNING_KEY="k", APP_ID=APP_ID)

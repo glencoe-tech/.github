@@ -730,6 +730,12 @@ def quarantine_issue(gh, repo: str, sha: str, entries, changes, run_url: str, is
     """Opens the one quarantine issue for `sha`. Returns a problem, or None."""
     if not entries or any(quarantine_marker(sha) in str(i.get("body")) for i in issues):
         return None
+    try:  # GitHub drops an unknown label from a new issue, so make sure it exists; 422 means it does
+        gh("POST", f"repos/{repo}/labels", {"name": QUARANTINE_LABEL, "color": "B60205",
+                                           "description": "Versions Renovate must not offer (workers-rollback)"})
+    except RuntimeError as e:
+        if "HTTP 422" not in str(e):
+            raise
     made = gh("POST", f"repos/{repo}/issues", {
         "title": f"[dependency quarantine] {', '.join(e['packageName'] + '@' + e['versions'][0] for e in entries)}"[:250],
         "body": quarantine_text(repo, sha, entries, changes, run_url), "labels": [QUARANTINE_LABEL]}) or {}
