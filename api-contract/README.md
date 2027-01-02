@@ -276,3 +276,5 @@ Each self-test case builds a small git history at test time, in a temporary dire
 Every failure case has a positive control, which is the same history without the defect.
 [`.github/workflows/api-contract-selftest.yml`](../.github/workflows/api-contract-selftest.yml)
 runs the full set and also drives a sample of cases through the action itself.
+Its `api-contract self-test (action, every case)` job passes only when every action case passed,
+so a ruleset can require that one name instead of each case.

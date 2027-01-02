@@ -2,11 +2,13 @@ name: api-contract self-test
 
 # Proves the api-contract action (api-contract/) against synthetic fixture histories built at test
 # time: every case asserts PASS or FAIL AND the reason code, and every failure case has a positive
-# control. Two jobs:
+# control. Three jobs:
 #   harness - every case, through the same entry point the action runs (make -C api-contract test,
 #             the command used locally too);
 #   action  - a representative case per check through the composite action itself (uses:
-#             ./api-contract), proving its inputs, environment wiring and outputs.
+#             ./api-contract), proving its inputs, environment wiring and outputs;
+#   actions - one stable result for the whole action matrix, so a ruleset can require it without
+#             naming each case (a renamed case would otherwise leave a required check that never reports).
 #
 # This repository is public, so its own jobs run on GitHub-hosted runners (EQS §1 rule
 # 12). Read-only token; no secrets.
@@ -109,3 +111,18 @@ jobs:
             *" ${EXPECT_REASON} "*) ;;
             *) echo "::error::reasons '${REASONS}' do not include ${EXPECT_REASON}"; exit 1 ;;
           esac
+
+  actions:
+    name: api-contract self-test (action, every case)
+    needs: action
+    # always(): report even when a case fails or is cancelled, so the required check never waits forever.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every action case passed
+        env:
+          RESULT: ${{ needs.action.result }}
+        run: |
+          echo "action matrix: ${RESULT}"
+          [ "${RESULT}" = "success" ] || { echo "::error::action matrix ${RESULT}, expected success"; exit 1; }
