@@ -427,7 +427,8 @@ def required_checks(gh, repo: str) -> set[str]:
 
 
 def failing_checks(gh, repo: str, sha: str, required: set[str]) -> list[str]:
-    """The required checks and statuses on `sha` whose latest result failed."""
+    """The required checks and statuses on `sha` whose latest result failed. With no required status check (a ruleset's
+    required workflow is not one), every failing check counts."""
     latest: dict = {}
     for r in (gh("GET", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []:
         if r.get("id", 0) >= latest.get(r.get("name"), {}).get("id", -1):
@@ -435,7 +436,7 @@ def failing_checks(gh, repo: str, sha: str, required: set[str]) -> list[str]:
     bad = [str(n) for n, r in latest.items() if r.get("status") == "completed" and r.get("conclusion") in BAD_CONCLUSIONS]
     statuses = (gh("GET", f"repos/{repo}/commits/{sha}/status") or {}).get("statuses") or []
     bad += [str(s.get("context")) for s in statuses if s.get("state") in ("failure", "error")]
-    return sorted(b for b in bad if b in required)
+    return sorted(b for b in bad if b in required or not required)
 
 
 ARM = ("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
@@ -484,7 +485,7 @@ def watch(gh, app, repo: str, number: int, node_id: str, head: str, armed: dict,
             raise Stop("escalate", f"auto-merge was turned off on revert PR #{number}",
                        **{**armed, "auto_merge": "not_armed"})
         if failed:
-            raise Stop("escalate", f"revert PR #{number} will not merge by itself: required {', '.join(failed[:10])} "
+            raise Stop("escalate", f"revert PR #{number} will not merge by itself: {'required ' if required else 'check '}{', '.join(failed[:10])} "
                                    "failed", **armed)
         if i + 1 < WATCH_POLLS:
             sleep(WATCH_PAUSE)
@@ -827,7 +828,9 @@ def record(gh, raw, post, repo: str, e: dict, now: datetime.datetime, hq_key: st
         try:
             failed_lock = raw(v["sha"])
             changes = dep_changes(raw(v["parent"]), failed_lock)
-            entries = quarantine(changes, e["run_url"], now.date())
+            # Quarantine only what a merged revert took out: an escalation reverted nothing.
+            if e.get("revert_merge_commit") or v.get("revert_merge_commit"):
+                entries = quarantine(changes, e["run_url"], now.date())
             if stage == "recovered":
                 vulns = reintroduced(post, raw(v["revert_merge_commit"]), failed_lock)
         except (RuntimeError, ValueError) as err:

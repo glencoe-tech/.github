@@ -41,20 +41,7 @@
       "event": "deploy.rollback",
       "failed_version": null,
       "previous_version": null,
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "workflows",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",
@@ -140,20 +127,7 @@
       "event": "deploy.rollback",
       "failed_version": "11111111-1111-1111-1111-111111111111",
       "previous_version": "22222222-2222-2222-2222-222222222222",
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "PR #5 is not a pure revert of aaaaaaaaaaaa: it was opened by App None, not the recovery App 42; auto-merge not armed",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",
@@ -187,20 +161,7 @@
       "event": "deploy.rollback",
       "failed_version": "11111111-1111-1111-1111-111111111111",
       "previous_version": "22222222-2222-2222-2222-222222222222",
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",
@@ -234,20 +195,7 @@
       "event": "deploy.rollback",
       "failed_version": "11111111-1111-1111-1111-111111111111",
       "previous_version": "22222222-2222-2222-2222-222222222222",
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "revert identity not provisioned: RECOVERY_APP_ID, RECOVERY_APP_CLIENT_ID or RECOVERY_APP_KEY is missing from the environment",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",
@@ -524,20 +472,7 @@
       "event": "deploy.rollback",
       "failed_version": "11111111-1111-1111-1111-111111111111",
       "previous_version": "22222222-2222-2222-2222-222222222222",
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "the revert job did not run or did not finish: a crash, a timeout, or GitHub-hosted runners stopped (an exhausted Actions allowance stops them without a message)",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",
@@ -691,20 +626,7 @@
       "event": "deploy.rollback",
       "failed_version": "11111111-1111-1111-1111-111111111111",
       "previous_version": "22222222-2222-2222-2222-222222222222",
-      "quarantine": [
-        {
-          "added": "2027-01-02",
-          "addedBy": "github-actions[bot]",
-          "datasource": "npm",
-          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
-          "expires": "2027-02-01",
-          "packageName": "react",
-          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
-          "versions": [
-            "18.3.2"
-          ]
-        }
-      ],
+      "quarantine": [],
       "reason": "revert PR #5 has not merged within 30 minutes",
       "recovery_seconds": null,
       "repository": "glencoe-tech/site",

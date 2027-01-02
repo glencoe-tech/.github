@@ -90,9 +90,10 @@ credentials.
      - the PR is not merged by then;
      - it is closed;
      - auto-merge is turned off;
-     - a check or status that `main`'s rulesets require fails on the proven head. Other checks, and
-       a cancelled or stale run (usually superseded by a newer one), do not count; a real stall
-       reaches the timeout;
+     - a check or status that `main`'s rulesets require fails on the proven head. When they
+       require none (glencoe-web's gate is a ruleset-required workflow, which is not a required
+       status check), any failing check or status counts. A cancelled or stale run (usually
+       superseded by a newer one) never counts; a real stall reaches the timeout;
      - the head moves from the proven commit. Auto-merge is disarmed first;
      - the PR cannot be read: a transient API error (5xx, 429, no answer) is retried up to 3 polls
        in a row, any other error stops at once.
@@ -108,13 +109,16 @@ credentials.
    1. It sends the signed `deploy.rollback` HQ fact **first**. It is capped at HQ's limits (reason
       1,000 characters, 1,000 changes, 64 KiB), and the reason counts what was left out.
    2. It writes the issue for the failed commit: a comment per stage, closed at recovery.
-   3. For a confirmed failure, it opens **one dependency-quarantine issue** (label
+   3. When a revert merged (seen by the revert job's watch, or known from the assessment of the
+      revert's own deploy), it opens **one dependency-quarantine issue** (label
       `dependency-quarantine`, a ` ```json quarantine ` block of `quarantine.json` entries for
       each direct dependency whose version the failed commit changed, each expiring after 30
       days). It is **recorded; enforced once the Renovate reader lands** (glencoe-tech/renovate#58).
       From then, Renovate holds those versions **in this repository only** (`matchRepositories`)
       until each entry expires or the issue is closed. Innocent co-bumps in the failed commit are
-      held in this repository too.
+      held in this repository too. An escalation reverted nothing, so it quarantines nothing; its
+      fact still lists the dependency changes. The issue is never edited after it is opened: the
+      reader ignores an edited one.
 
    Transitive versions are listed but not enforced. Renovate does not update them directly, so a
    package rule cannot hold them. An issue created without its label is red.

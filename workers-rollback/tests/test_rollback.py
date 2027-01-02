@@ -566,6 +566,26 @@ class Revert(unittest.TestCase):
         self.assertEqual(rb.required_checks(Fake({RULES_MAIN: None}), REPO), set())
         self.assertEqual(rb.required_checks(Fake({RULES_MAIN: [{"type": "required_status_checks"}]}), REPO), set())
 
+    def test_with_no_required_status_check_every_failing_check_counts(self):
+        # R1: glencoe-web's gate is a ruleset-required workflow, which is not a required status check.
+        rules = {RULES_MAIN: [{"type": "pull_request"}, {"type": "workflows", "parameters": {"workflows": [
+            {"path": ".github/workflows/policy.yml", "repository_id": 1}]}}]}
+        superseded = {"check_runs": [{"id": 1, "name": "policy", "status": "completed", "conclusion": "failure"},
+                                     {"id": 2, "name": "policy", "status": "completed", "conclusion": "cancelled"},
+                                     {"id": 3, "name": "verify", "status": "completed", "conclusion": "stale"},
+                                     {"id": 4, "name": "preview", "status": "in_progress", "conclusion": None}]}
+        # A superseded failure, a cancelled or stale run and one still running never stop the watch.
+        self.assertEqual(self.go(revert_gh(**rules, **{HEAD_CHECKS: superseded}))["revert_merge_commit"], MERGED)
+        failing = {"check_runs": [{"id": 5, "name": "policy", "status": "completed", "conclusion": "failure"}]}
+        for checks, status, named in ((failing, {"statuses": []}, "policy"),
+                                      ({"check_runs": []}, {"statuses": [{"context": "lint", "state": "error"}]}, "lint")):
+            with self.subTest(named=named), mock.patch.object(rb, "WATCH_POLLS", 4):
+                s = self.stop(revert_gh(**rules, **{HEAD_CHECKS: checks, HEAD_STATUS: status}), app_fake())
+                self.assertEqual(s.decision, "escalate")
+                self.assertIn(f"will not merge by itself: check {named} failed", s.reason)
+        self.assertEqual(rb.failing_checks(revert_gh(**{HEAD_CHECKS: failing}), REPO, REVERT_HEAD, set()), ["policy"])
+        self.assertEqual(rb.failing_checks(revert_gh(**{HEAD_CHECKS: failing}), REPO, REVERT_HEAD, {"verify"}), [])
+
     def test_the_armed_revert_is_reported_before_it_is_watched(self):
         seen = []
         g = revert_gh()
@@ -955,6 +975,28 @@ class Record(unittest.TestCase):
         self.assertEqual(self.go(e), 1)
         self.assertIn("Auto-merge is still armed: the revert may still merge after this and recover by itself",
                       self.issues()[0]["body"])
+
+    def test_only_a_merged_revert_opens_a_quarantine_issue(self):
+        # Q2e: an escalation reverted nothing, so it quarantines nothing; the changes are still reported.
+        stall = dict(MERGED_DETAILS, merged_at=None, revert_merge_commit=None)
+        for e in ({"verdict": verdict(), "passes": "0", "revert_status": "escalated", "revert_reason": rb.NOT_PROVISIONED},
+                  {"verdict": verdict(), "passes": "0", "revert_status": "escalated", "revert_reason": "stall", **stall},
+                  {"verdict": verdict(), "passes": "0"}):
+            with self.subTest(e=e.get("revert_reason")):
+                self.gh.calls.clear()
+                self.assertEqual(self.go(e), 1)
+                self.assertEqual(len(self.issues()), 1)
+                self.assertEqual(self.facts[-1]["quarantine"], [])
+                self.assertEqual([c["name"] for c in self.facts[-1]["dependency_changes"] if c["direct"]], ["react"])
+        # Merged: by the revert job's watch, or known from the assessment of the revert's own deploy.
+        for e in ({"verdict": verdict(), "passes": "0", "revert_status": "merged", **MERGED_DETAILS},
+                  {"verdict": {"decision": "escalate", "stage": "recovery_failed", "sha": SHA, "parent": PARENT,
+                               "revert_merge_commit": MERGED, "reason": "the revert's deploy failed its smoke check"}}):
+            with self.subTest(e=e.get("revert_status", "recovery_failed")):
+                self.gh.calls.clear()
+                self.go(e)
+                self.assertEqual(len(self.issues()), 2)
+                self.assertEqual([q["packageName"] for q in self.facts[-1]["quarantine"]], ["react"])
 
     def test_a_later_stage_comments_on_the_commits_issue_without_closing_it(self):
         self.gh.routes[ISSUES] = [{"number": 3, "body": rb.marker(SHA), "html_url": "https://github.com/i/3"}]
