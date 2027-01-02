@@ -327,9 +327,24 @@ def build_tag_sets(values: Iterable[str] | None) -> tuple[str, ...]:
         if not isinstance(value, str) or not _TAG_SET.fullmatch(value):
             raise QualityError(f"--build-tags {value!r}: expected tags joined by commas (letters, digits, _ and .)")
         canonical = ",".join(sorted(set(value.split(","))))
+        split_tag_set(canonical)  # refuses two systems in one set
         if canonical not in sets:
             sets.append(canonical)
     return tuple(sets)
+
+
+# A tag set naming one of these builds for that system (GOOS) instead: `-tags` cannot turn `unix` off, so a
+# `//go:build !unix` file is loaded only with GOOS set. Only systems Go builds for on amd64 and arm64 alike.
+GOOS_TAGS = frozenset({"android", "darwin", "freebsd", "linux", "netbsd", "openbsd", "windows"})
+
+
+def split_tag_set(tag_set: str | None) -> tuple[str | None, str | None]:
+    """A tag set as (the tags for -tags, or None; the GOOS it names, or None)."""
+    names = tag_set.split(",") if tag_set else []
+    systems = [name for name in names if name in GOOS_TAGS]
+    if len(systems) > 1:
+        raise QualityError(f"--build-tags {tag_set!r}: names {len(systems)} operating systems; a build has one GOOS")
+    return ",".join(name for name in names if name not in GOOS_TAGS) or None, (systems[0] if systems else None)
 
 
 def _takes_build_tags(profile: Mapping[str, Any]) -> bool:
@@ -465,6 +480,8 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     if check["parser"] == "python-nesting":
         return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
+    if check.get("per_module"):
+        return _per_module(profile, check, directory, files, env, report_root)
     if profile.get("build_tags") and any("{build_tags}" in arg for arg in check.get("argv", [])):
         return _across_tag_sets(profile, check, directory, files, env, report_root)
     if check["parser"] == "tsc-coverage":
@@ -510,6 +527,57 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     return found
 
 
+def _from_root(path: str, directory: Path, report_root: Path | None) -> str:
+    """A path relative to `directory`, named from `report_root` when the tool ran in a subdirectory of it."""
+    if report_root is None:
+        return path
+    return Path(os.path.relpath(os.path.normpath(directory / path), report_root)).as_posix()
+
+
+def _per_module(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
+                env: Mapping[str, str] | None, report_root: Path | None) -> list[dict[str, Any]]:
+    """Go's `./...` stops at a nested `go.mod`, so each module is its own run, from its own directory, over
+    the files it holds and no deeper module does. The root is always one: a file in no module stays its
+    coverage finding. A finding two runs both report (a go.work that reaches a nested module) counts once."""
+    marker = check["per_module"]
+
+    def module_of(path: str) -> str:
+        for parent in PurePosixPath(path).parents:
+            sub = "" if str(parent) == "." else str(parent)
+            if sub and (directory / sub / marker).is_file():
+                return sub
+        return ""
+
+    units: dict[str, list[str]] = {"": []}
+    for path in files:
+        units.setdefault(module_of(path), []).append(path)
+    inner = {key: value for key, value in check.items() if key != "per_module"}
+    reads = {"files": inner.get("files") or inner.get("loads") or ["*"]}
+    # A module with nothing to check is skipped; the root still runs when nothing else does, as it always did.
+    chosen = [sub for sub in sorted(units) if _selected(reads, units[sub])] or [""]
+    root = report_root or directory
+    runs = []
+    for sub in chosen:
+        prefix = f"{sub}/" if sub else ""
+        runs.append(run_check(profile, inner, directory / sub if sub else directory,
+                              [path.removeprefix(prefix) for path in units[sub]], env,
+                              report_root=root if sub else report_root))
+
+    def key(item: Mapping[str, Any]) -> str:
+        return json.dumps(item, sort_keys=True)
+
+    counts = [collections.Counter(key(item) for item in run) for run in runs]
+    seen: collections.Counter[str] = collections.Counter()
+    out: list[dict[str, Any]] = []
+    for run in runs:
+        for item in run:
+            name = key(item)
+            if seen[name] < max(count[name] for count in counts):
+                seen[name] += 1
+                out.append(item)
+    return out
+
+
 def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
                      env: Mapping[str, str] | None, report_root: Path | None) -> list[dict[str, Any]]:
     """Run the check once under the default build and once under each build-tag set, so a file a build
@@ -526,8 +594,12 @@ def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], direc
         raise QualityError(f"{profile['name']}/{check['id']}: a check that builds with tags must say how its runs "
                            "combine (across_tag_sets: any or every)")
     sets = (None, *profile["build_tags"])
-    runs = [run_check({**profile, "build_tags": (), "_tag_set": tag_set}, check, directory, files, env, report_root)
-            for tag_set in sets]
+
+    def one_build(tag_set: str | None) -> dict[str, Any]:
+        tags, goos = split_tag_set(tag_set)
+        return {**profile, "build_tags": (), "_tag_set": tags, "_goos": goos}
+
+    runs = [run_check(one_build(tag_set), check, directory, files, env, report_root) for tag_set in sets]
 
     def key(item: Mapping[str, Any]) -> str:
         return json.dumps(item, sort_keys=True)
@@ -544,9 +616,10 @@ def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], direc
             raise QualityError(f"{profile['name']}/{check['id']}: whole_build needs loaded_by naming a go-list check")
         selected = _selected(lister, files)
         for tag_set in sets:
-            unloaded = {item["path"] for item in _run_tool({**profile, "build_tags": (), "_tag_set": tag_set}, lister,
+            unloaded = {item["path"] for item in _run_tool(one_build(tag_set), lister,
                                                            directory, selected, dict(env if env is not None else os.environ))}
-            loaded.append({path for path in selected if path not in unloaded})
+            # Named as the runs name their findings: from the repository, when this is a nested module.
+            loaded.append({_from_root(path, directory, report_root) for path in selected if path not in unloaded})
     # A finding is kept as many times as the one run that reports it most: two identical findings on one line
     # (two unchecked calls) stay two, as they are without tags, so no fingerprint changes when tags are added.
     counts = [collections.Counter(key(item) for item in run) for run in runs]
@@ -596,6 +669,8 @@ def _run_tool(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     # Each variable named in `fresh_cache_env` points at a new, empty directory for this run only.
     with tempfile.TemporaryDirectory(prefix="qp-cache-") as cache:
         run_env = {**env, **{name: cache for name in check.get("fresh_cache_env", [])}}
+        if profile.get("_goos"):
+            run_env["GOOS"] = profile["_goos"]
         done = _run(argv, cwd=directory, env=run_env)
     if done.returncode not in check.get("ok_exit", [0, 1]):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "

@@ -1,6 +1,6 @@
 {
   "name": "go",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "not_analysed": ["golangci-lint:typecheck"],
   "coverage_gaps": ["go:file-not-linted"],
   "applies": [
@@ -58,6 +58,7 @@
     {
       "id": "lint",
       "tool": "golangci-lint",
+      "per_module": "go.mod",
       "parser": "golangci-json",
       "argv": [
         "run",
@@ -92,6 +93,7 @@
     {
       "id": "coverage",
       "tool": "go",
+      "per_module": "go.mod",
       "parser": "go-list",
       "rule": "file-not-linted",
       "message": "this file is not in any package the linter loads (a build constraint no --build-tags set satisfies, a nested module, a testdata or underscore directory); it is not checked",
@@ -267,7 +269,7 @@
       "fixture": "build-constrained"
     },
     {
-      "rule": "go:file-not-linted",
+      "rule": "golangci-lint:errcheck",
       "fixture": "nested-module"
     },
     {

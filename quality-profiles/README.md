@@ -485,8 +485,17 @@ error. A caller must take the sets from the default branch, so that a pull reque
 code its own check sees (dropping a set only turns its files into coverage gaps, which fail). Identical
 findings on one line are kept as many times as one run reports them. A set that breaks the build is
 reported as `golangci-lint:typecheck` (not analysed, so it fails), and while it stands the linter's other
-findings in that package, `unused` among them, are not seen. A file for another platform
-(`x_windows.go`) is a platform, not a tag: tags do not cover it (see Known limits).
+findings in that package, `unused` among them, are not seen. A set that names an operating system
+(`windows`, `darwin`, `freebsd`, `netbsd`, `openbsd`, `android` or `linux`: the ones Go builds for on amd64 and
+arm64 alike) builds for that system (`GOOS`) instead of passing it to `-tags`, which cannot turn `unix` off: a
+`//go:build !unix` file is linted under `--build-tags windows`, a `unix && !linux` one under `darwin`. A set
+naming two systems is refused. Architecture suffixes and constraints (`x_amd64.go`) are not covered (see Known
+limits).
+
+**Go modules.** `./...` stops at a nested `go.mod`, so the lint and coverage checks run once per module,
+from its directory, over the files it holds and no deeper module does, with findings named from the
+repository root. The root always runs (a file in no module is its coverage finding). Each module's own
+dependencies must be present, as for the root.
 
 ## Known limits
 
@@ -507,14 +516,12 @@ findings in that package, `unused` among them, are not seen. A file for another 
   `.open-next`, `.wrangler`, lock files) is not checked even when it is tracked. A repository that
   tracks a `.next`-style build directory gets no finding for it and no report that it was left out.
 - **Go, as the reviewer found on real repositories:**
-  - The Go checks run from the repository root. A repository with no `go.mod` there (modules only in
-    subdirectories) has every Go file reported as `go:file-not-linted`.
   - Third-party imports need the modules present. With none downloaded and no network, the linter
     reports type-check errors for every importing package instead of its real findings.
-  - `go list` uses the build of the machine it runs on, so a file with a `GOOS` or `GOARCH` suffix
-    for another platform (`x_windows.go`, `x_amd64.go` on arm64) is reported as not linted. That is
-    accurate; until the profile lints each platform the repository builds for, it is a coverage gap that
-    only a dated exception can let through.
+  - `go list` uses the architecture of the machine it runs on, so a file with a `GOARCH` suffix or
+    constraint for another one (`x_amd64.go` on arm64) is reported as not linted. That is accurate; it is
+    a coverage gap that only a dated exception can let through. Another operating system is covered by a
+    set naming it (Go build tags, above).
   - A `/*line file:N*/` or `//line` directive makes the linter report a finding at the file and line
     the directive names, so a finding can be attributed to another file in the repository. A finding
     attributed outside the repository is an error.

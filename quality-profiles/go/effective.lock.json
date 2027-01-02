@@ -23,6 +23,7 @@
         1
       ],
       "parser": "go-list",
+      "per_module": "go.mod",
       "rule": "file-not-linted",
       "tool": "go"
     },
@@ -65,6 +66,7 @@
         "*.go"
       ],
       "parser": "golangci-json",
+      "per_module": "go.mod",
       "tool": "golangci-lint",
       "whole_build": {
         "loaded_by": "coverage",
@@ -134,12 +136,12 @@
   },
   "configuration": {
     "golangci.json": "b643906f6c0d8810958c22aaf2d52330ee3452b37294e60809e90ea093e5f877",
-    "profile.json": "78570948d6f503880c5a56c51991816ce77cf873a32343a87b591267649ba54e"
+    "profile.json": "c9626110c109f2dad4cc0a5347204cbd8aaf8ab005e2967d481333cddc4903cd"
   },
   "coverage_gaps": [
     "go:file-not-linted"
   ],
-  "digest": "b9021a26f748945729aeb7aeec745975026fe536eba5575b4a2237521ac599f4",
+  "digest": "ff9716452ba2ea72348897095cb3a9029656d0c8c965b05135d1e8641aeac885",
   "effective_sources": [
     {
       "argv": [
@@ -172,8 +174,8 @@
     "gecq:suppression-revive-disable",
     "go:file-not-linted",
     "go:file-not-linted",
-    "go:file-not-linted",
     "gofmt:format",
+    "golangci-lint:errcheck",
     "golangci-lint:errcheck",
     "golangci-lint:errcheck",
     "golangci-lint:errorlint",
@@ -358,5 +360,5 @@
     "gofmt": "go1.27.5",
     "golangci-lint": "2.16.0"
   },
-  "version": "3.0.0"
+  "version": "4.0.0"
 }
