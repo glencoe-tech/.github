@@ -1,6 +1,7 @@
 """Every rule is exercised failing as well as passing, against real Git repositories."""
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -474,9 +475,6 @@ class Secrets(Repository):
     # Built at run time, so this file holds no secret.
     LEAK = "token = 'ghp_" + "".join("aB3dE5gH7jK9mN1pQ2sT4vW6xY8zC0fL5rU7"[i] for i in range(36)) + "'\n"
 
-    def scan(self):
-        return self.check("secrets", gitleaks=tool("gitleaks"))
-
     def test_clean(self):
         code, out = self.scan()
         self.assertEqual(code, 0, out)
@@ -519,6 +517,61 @@ class Secrets(Repository):
         self.write(".gitleaksignore", f"{head}:a.py:github-pat:1\n{head}:a.py:generic-api-key:1\na.py:github-pat:1\n")
         self.commit()
         self.refuses(self.scan(), "found a secret")
+
+    def contract_text(self, locked, extra=None, indent=None):
+        c = copy.deepcopy(CONTRACT)
+        c["locked"].update(locked)
+        c.update(extra or {})
+        return json.dumps(c, indent=indent)
+
+    def in_history(self, path, text):
+        """`text` at `path` in one commit of the base's history, then gone; an ordinary change scans it all."""
+        git(self.dir, "checkout", "-q", "-B", "main", "base")
+        self.write(path, text)
+        self.commit("planted")
+        git(self.dir, "checkout", "-q", "base", "--", policy.CONTRACT)
+        if path != policy.CONTRACT:
+            git(self.dir, "rm", "-q", path)
+        self.commit("restored")
+        git(self.dir, "branch", "-f", "planted")
+        self.write("x.py", "x = 1\n")
+        self.commit()
+        return self.scan(base="planted")
+
+    def scan(self, base="base"):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = policy.main(["secrets", self.dir, "--base", base, "--gitleaks", tool("gitleaks")])
+        return code, out.getvalue()
+
+    def test_a_lock_digest_is_not_a_secret(self):
+        # generic-api-key reads `"deploy-api.yml": "<sha256>"` as a key named *api*; the policy's own digest is not one.
+        digests = {"deploy-api.yml": hashlib.sha256(b"deploy").hexdigest(), "Api-Contract.YAML": hashlib.sha256(b"contract").hexdigest()}
+        for indent in (None, 2):
+            with self.subTest(indent=indent):
+                git(self.dir, "checkout", "-q", "-B", "main", "base")
+                self.write(policy.CONTRACT, self.contract_text(digests, indent=indent))
+                self.commit()
+                code, out = self.scan()  # the contract-only change
+                self.assertEqual(code, 0, out)
+                code, out = self.in_history(policy.CONTRACT, self.contract_text(digests, indent=indent))
+                self.assertEqual(code, 0, out)  # every later pull request, which scans the whole history
+
+    def test_a_secret_beside_the_lock_digests_is_still_found(self):
+        hexkey = "".join("0123456789abcdef"[(i * 7 + 3) % 16] for i in range(64))
+        mixed = "".join("aB3dE5gH7jK9mN1pQ2sT4vW6xY8zC0fL5rU7"[(i * 5) % 36] for i in range(40))
+        digest = {"deploy-api.yml": hashlib.sha256(b"deploy").hexdigest()}
+        planted = {
+            # Each is what a leak in or near the contract looks like; the real digest beside it stays excepted.
+            "a high-entropy value under a workflow name": (policy.CONTRACT, self.contract_text({**digest, "deploy-api.yml": mixed})),
+            "a hex value under a name that is no workflow": (policy.CONTRACT, self.contract_text({**digest, "api_key": hexkey})),
+            "a GitHub token in the contract": (policy.CONTRACT, self.contract_text(digest, {"note": self.LEAK.split("'")[1]})),
+            "the digest shape in another file": (policy.POLICY_DIR + "/contract.copy.json", self.contract_text(digest)),
+            "the digest shape outside the policy directory": ("contract.json", self.contract_text(digest)),
+        }
+        for name, (path, text) in planted.items():
+            with self.subTest(name):
+                self.refuses(self.in_history(path, text), "found a secret")
 
     def test_a_file_git_calls_binary(self):
         self.write("a.py", "\0\n" + self.LEAK)

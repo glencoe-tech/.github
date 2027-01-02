@@ -1,4 +1,15 @@
 # The only gitleaks configuration policy.py uses. Repositories cannot change or extend it. A known
-# false positive is excepted here, by commit and fingerprint, in a reviewed pull request.
+# false positive in a repository is excepted by fingerprint in its `.github/policy/gitleaksignore`.
 [extend]
 useDefault = true
+
+# The contract's own lock digests. generic-api-key reads `"deploy-api.yml": "<sha256>"` as an API
+# key named by the workflow. Only that exact shape, only in the contract, only for that rule: any
+# other value, key or file is still scanned.
+[[allowlists]]
+description = "policy contract: a workflow's lock digest"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^\.github/policy/contract\.json$''']
+regexTarget = "match"
+regexes = ['''^[\w.-]*\.(?i:ya?ml)"\s*:\s*"[0-9a-f]{64}"$''']

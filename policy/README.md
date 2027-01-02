@@ -85,6 +85,8 @@ the route for routine maintenance.
 | `quality` | the commands `policy quality` runs (`{policy}` is the base's `.github/policy/`, `{report}` a Vitest JSON report: when a command writes it, every test must pass, skipped and todo ones included) and, optionally, `min_tests`, a floor on passing tests. The quality job provides Python 3.15, Node from `.nvmrc` (or `.node-version`) and Go from `go.mod`; anything else a command needs it installs itself |
 
 `.github/policy/gitleaksignore` holds known false positives, one fingerprint (commit, file, rule, line) each.
+The contract's own lock digests need none: `policy/gitleaks.toml` excepts, for `generic-api-key` only,
+a `"<workflow>.yml": "<64 hex>"` match in `.github/policy/contract.json` (a workflow named `*api*` read as a key name).
 
 `.github/policy/osv-scanner.toml` holds exceptions to the vulnerability check, in osv-scanner's own
 format and only as `[[IgnoredVulns]]` entries, each with an `id`, a `reason` and an unquoted
