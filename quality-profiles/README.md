@@ -20,7 +20,7 @@ workflow in this or any other repository runs them, and no repository is enrolle
 | Python | `python` | Ruff 0.15.20 (lint and format), mypy 2.2.0 strict, against the repository's own environment (`--target-python`) | 20 |
 | Go | `go` | golangci-lint 2.16.0 (generated files included, and a generated-code header hides nothing; no issue caps; linter directives are findings), gofmt and `go list` (Go 1.27.5) | 23 |
 | OpenTofu and Terraform (`*.tf`, `*.tofu`) | `opentofu` | OpenTofu 1.11.5 `fmt`, tflint 0.63.1 | 6 |
-| PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them) | `sql-postgres` | squawk 2.43.0 | 6 |
+| PostgreSQL (`*.sql`, `*.psql`, `*.pgsql`: migrations, and tests, seeds, queries and scripts read as psql runs them; not D1 migrations) | `sql-postgres` | squawk 2.43.0 | 6 |
 | Shell | `shell` | ShellCheck 0.11.0, shfmt 3.13.1 | 4 |
 | GitHub Actions | `github-actions` | actionlint 1.7.12 (with ShellCheck for `run:` steps), zizmor 1.33.1 (`--strict-collection`) | 6 |
 | Dockerfiles (`Dockerfile`, `Dockerfile.*`, `Dockerfile-*`, `*.dockerfile`, `Containerfile`) | `docker` | hadolint 2.16.1 | 6 |
@@ -158,6 +158,15 @@ reports 10,905, all in SQL that is not PostgreSQL as squawk reads it: Cloudflare
 (2,825), ClickHouse migrations in axentra-core, and an axentra-core schema whose statements are separated by a
 `-- >>>AXSTMT<<<` marker instead of semicolons (7,713). Those repositories cannot pass this profile until their
 SQL is checked in its own dialect or written as PostgreSQL scripts.
+
+**sql-postgres 2.0.0: Cloudflare D1 migrations are SQLite, not PostgreSQL** (`"disowns": ["d1-migrations"]`). A
+`*.sql` file directly in the `migrations_dir` of a D1 binding (default `migrations`, from the directory of the
+`wrangler.toml`, `wrangler.json` or `wrangler.jsonc` that declares it; top level and every `env`) is not claimed
+by sql-postgres. No profile checks SQLite, so such a file is listed by `census --unchecked` as `sqlite (a
+Cloudflare D1 migration): no profile checks it`, which the gate refuses: disowning changes the reason a file fails,
+never whether it passes, so pointing `migrations_dir` at PostgreSQL only makes that SQL unchecked. A wrangler
+configuration that cannot be read stops the run when the tree has any `*.sql`. Dropping a claimed path is a review
+item, hence the major. vendro's five D1 migrations move from `squawk:syntax-error` to unchecked SQLite.
 
 **Python 3.0.0: mypy reads the repository's own environment, and nothing in it runs.** A repository's
 lock usually pins its own mypy, so installing it into the toolchain's interpreter replaces the pinned mypy

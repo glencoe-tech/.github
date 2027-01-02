@@ -1142,6 +1142,108 @@ class DeclaresNothing(unittest.TestCase):
             self.assertFalse(qp._declares_nothing(Path(directory) / "missing.d.ts"))
 
 
+class D1Migrations(unittest.TestCase):
+    """sql-postgres 2.0.0: a D1 binding's migrations are SQLite. They leave sql-postgres and are listed as code no
+    profile checks, so the gate refuses them as unchecked instead of reading them as PostgreSQL."""
+
+    JSONC = """// wrangler
+{
+  "name": "site", // "d1_databases": "not this one"
+  "routes": ["https://example.com/*"],
+  /* D1 */
+  "d1_databases": [
+    { "binding": "DB", "database_name": "d", "database_id": "x", "migrations_dir": "worker/migrations", },
+  ],
+}
+"""
+    SQLITE = "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT) STRICT;\n"
+    POSTGRES = "CREATE TABLE t (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY);\n"
+
+    def repo(self, directory: str, files: Mapping[str, str]) -> Path:
+        return Census._repo(directory, files)
+
+    def sql(self) -> dict:
+        return qp.load_profile("sql-postgres", ROOT)
+
+    def test_d1_migrations_are_unchecked_sqlite_and_the_rest_stays_postgres(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {
+                "wrangler.jsonc": self.JSONC, "worker/migrations/0001_a.sql": self.SQLITE,
+                "worker/migrations/0002_b.sql": self.SQLITE, "worker/migrations/seed/x.sql": self.POSTGRES,
+                "db/migrations/0001.sql": self.POSTGRES, "scripts/report.sql": "select 1;\n"})
+            files = qp.listing(repo)[0]
+            self.assertEqual(qp.claimed(self.sql(), files, repo),
+                             ["db/migrations/0001.sql", "scripts/report.sql", "worker/migrations/seed/x.sql"])
+            self.assertIn("sql-postgres", qp.census(files, ROOT, repo))
+            unchecked = {item["path"]: item["kind"] for item in qp.unchecked_code(repo)}
+            self.assertEqual(unchecked, {path: "sqlite (a Cloudflare D1 migration): no profile checks it"
+                                         for path in ("worker/migrations/0001_a.sql", "worker/migrations/0002_b.sql")})
+
+    def test_a_tree_of_d1_migrations_only_needs_no_postgres_and_is_refused_as_unchecked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"wrangler.jsonc": self.JSONC, "worker/migrations/0001_a.sql": self.SQLITE,
+                                         "src/a.py": "X = 1\n"})
+            self.assertNotIn("sql-postgres", qp.census(qp.listing(repo)[0], ROOT, repo))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1)
+            self.assertEqual([item["path"] for item in json.loads(out.getvalue())], ["worker/migrations/0001_a.sql"])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["census", str(repo)]), 0)
+            self.assertNotIn("sql-postgres", json.loads(out.getvalue()))
+            with self.assertRaisesRegex(qp.QualityError, "no file in .* matches the profile"):
+                qp.run_profile("sql-postgres", repo, ROOT)
+
+    def test_the_default_directory_environments_and_toml(self) -> None:
+        toml = ('[[d1_databases]]\nbinding = "DB"\ndatabase_name = "d"\ndatabase_id = "x"\n\n'
+                '[[env.staging.d1_databases]]\nbinding = "DB"\ndatabase_name = "s"\ndatabase_id = "y"\n'
+                'migrations_dir = "../../db/staging"\n')
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"apps/api/wrangler.toml": toml, "apps/api/migrations/0001.sql": self.SQLITE,
+                                         "db/staging/0001.sql": self.SQLITE, "migrations/0001.sql": self.POSTGRES,
+                                         "apps/web/wrangler.json": '{"name": "web"}', "apps/web/migrations/1.sql": self.POSTGRES})
+            self.assertEqual(qp.claimed(self.sql(), qp.listing(repo)[0], repo), ["apps/web/migrations/1.sql", "migrations/0001.sql"])
+
+    def test_a_wrangler_configuration_that_cannot_be_read_stops_the_run(self) -> None:
+        broken = {"wrangler.toml": "d1_databases = [", "wrangler.jsonc": '{"d1_databases": [ /* open',
+                  "wrangler.json": '{"d1_databases": {"binding": "DB"}}',
+                  "x/wrangler.json": '{"d1_databases": [{"binding": "DB", "migrations_dir": 7}]}',
+                  "y/wrangler.json": '{"env": ["staging"]}', "z/wrangler.json": '{"env": {"s": null}}',
+                  "w/wrangler.toml": '[[env.staging]]\nname = "s"\n'}
+        for config, text in broken.items():
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as directory:
+                repo = self.repo(directory, {config: text, "migrations/0001.sql": self.POSTGRES})
+                with self.assertRaisesRegex(qp.QualityError, "env is not" if "env" in text else "."):
+                    qp.census(qp.listing(repo)[0], ROOT, repo)
+                with self.assertRaises(qp.QualityError):
+                    qp.unchecked_code(repo)
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"wrangler.toml": "d1_databases = [", "src/a.py": "X = 1\n"})
+            self.assertEqual(qp.unchecked_code(repo), [], "no SQL, so the configuration is not read")
+
+    def test_pointing_a_binding_at_postgres_only_makes_it_unchecked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"wrangler.json": '\ufeff{"d1_databases": [{"binding": "DB", "migrations_dir": "db/migrations"}]}',
+                                         "db/migrations/0001.sql": self.POSTGRES, "src/a.py": "X = 1\n"})
+            self.assertNotIn("sql-postgres", qp.census(qp.listing(repo)[0], ROOT, repo))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1, "refused, never passed")
+            self.assertEqual([item["path"] for item in json.loads(out.getvalue())], ["db/migrations/0001.sql"])
+
+    def test_a_url_in_a_jsonc_string_is_not_a_comment(self) -> None:
+        self.assertEqual(qp._jsonc(self.JSONC)["routes"], ["https://example.com/*"])
+
+    def test_an_unknown_kind_is_refused_and_a_change_is_a_review(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"migrations/0001.sql": self.POSTGRES})
+            with self.assertRaisesRegex(qp.QualityError, "unknown kind"):
+                qp.claimed({**self.sql(), "disowns": ["sqlite"]}, qp.listing(repo)[0], repo)
+        base = {"version": "1.0.0", "applies": ["*.sql"]}
+        verdict = qp.classify(base, {**base, "disowns": ["d1-migrations"]})
+        self.assertIn(("review", "disowns changed: which files the profile leaves to no profile"),
+                      [(c["direction"], c["change"]) for c in verdict["changes"]])
+        self.assertTrue(verdict["weakens"])
+
+
 class SuppressionCalibration(unittest.TestCase):
     """Directives a tool needs are not suppressions (CTO, 2026-12-17: "distinguish actual suppression from
     necessary compiler, test and build directives"). Each case was measured on the estate's repositories;
@@ -2555,6 +2657,23 @@ class LiveProfiles(unittest.TestCase):
             (repo / "scripts" / "g.sql").write_text("SELECT 1;\n\\! rm -rf \"$HOME/x\"\n")
             with self.assertRaisesRegex(qp.QualityError, "line 2: psql runs a shell command"):
                 qp.run_profile("sql-postgres", repo, ROOT)
+
+    def test_a_d1_migration_is_not_read_as_postgres(self) -> None:
+        """vendro: squawk read D1 (SQLite) migrations as PostgreSQL and reported syntax errors; now only the
+        PostgreSQL beside them is checked, and the D1 file is unchecked code."""
+        wrangler = '{"d1_databases": [{"binding": "DB", "migrations_dir": "worker/migrations"},],}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Census._repo(directory, {"wrangler.jsonc": wrangler,
+                                            "worker/migrations/0001.sql": "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT) STRICT;\n",
+                                            "db/migrations/0001.sql": "CREATE INDEX i ON t (c);\n"})
+            found = sorted((f["rule"], f["path"]) for f in qp.run_profile("sql-postgres", repo, ROOT))
+            self.assertIn(("squawk:require-concurrent-index-creation", "db/migrations/0001.sql"), found)
+            self.assertEqual([path for _, path in found if path.startswith("worker/")], [])
+            self.assertEqual([item["path"] for item in qp.unchecked_code(repo)], ["worker/migrations/0001.sql"])
+            (repo / "wrangler.jsonc").unlink()
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            self.assertIn(("squawk:syntax-error", "worker/migrations/0001.sql"),
+                          [(f["rule"], f["path"]) for f in qp.run_profile("sql-postgres", repo, ROOT)])
 
     def test_a_carriage_return_in_code_hides_nothing(self) -> None:
         """The reviewer's bypass, live: with a marker comment present, `a /\r*p` stays a division in the copy, so

@@ -73,16 +73,70 @@ def load_profile(name: str, root: Path = ROOT) -> dict[str, Any]:
     return profile
 
 
-def census(paths: Iterable[str], root: Path = ROOT) -> list[str]:
+def census(paths: Iterable[str], root: Path = ROOT, directory: Path | None = None) -> list[str]:
     """Profiles a tree needs. A technology present with no profile selected is how a repository
-    would drop a check, so the gate derives the list itself."""
+    would drop a check, so the gate derives the list itself. With the tree's `directory`, the files a
+    profile disowns (`disowned`) do not count for it."""
     listed = list(paths)
     needed = []
     for name in profile_names(root):
-        patterns = load_profile(name, root).get("applies") or []
-        if any(fnmatch(path, pattern) for path in listed for pattern in patterns):
+        profile = load_profile(name, root)
+        if profile.get("applies") and claimed(profile, listed, directory):
             needed.append(name)
     return needed
+
+
+def claimed(profile: Mapping[str, Any], paths: Sequence[str], directory: Path | None) -> list[str]:
+    """The paths the profile's `applies` matches, less the ones it disowns in the tree at `directory`."""
+    matched = [path for path in paths if any(fnmatch(path, pattern) for pattern in profile.get("applies") or ["*"])]
+    foreign = disowned(profile, directory, paths) if directory is not None and matched else {}
+    return [path for path in matched if path not in foreign]
+
+
+WRANGLER_CONFIGS = ("wrangler.toml", "wrangler.json", "wrangler.jsonc")
+
+
+def disowned(profile: Mapping[str, Any], directory: Path, paths: Sequence[str]) -> dict[str, str]:
+    """Files the profile's `applies` matches but whose language it does not check, with what they are.
+    `d1-migrations`: the SQLite migrations of a Cloudflare D1 binding, the `*.sql` files directly in its
+    `migrations_dir` (wrangler's default `migrations`) beside the wrangler configuration that declares it."""
+    out: dict[str, str] = {}
+    for kind in profile.get("disowns") or []:
+        if kind != "d1-migrations":
+            raise QualityError(f"{profile['name']}: disowns an unknown kind of file: {kind}")
+        sql = [path for path in paths if path.endswith(".sql")]
+        if not sql:
+            continue  # no migration to tell apart, so no wrangler configuration is read
+        dirs = {d for config in paths if PurePosixPath(config).name in WRANGLER_CONFIGS
+                for d in _d1_migration_dirs(directory, config)}
+        out.update({path: "sqlite (a Cloudflare D1 migration)" for path in sql if PurePosixPath(path).parent.as_posix() in dirs})
+    return out
+
+
+def _d1_migration_dirs(directory: Path, config: str) -> list[str]:
+    """Each D1 binding's migrations directory, from the repository root. A configuration that cannot be
+    read stops the run: guessing would claim SQLite as PostgreSQL, or drop PostgreSQL from the check."""
+    try:
+        text = (directory / config).read_text(encoding="utf-8-sig")
+        data = tomllib.loads(text) if config.endswith(".toml") else _jsonc(text)
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise QualityError(f"{config}: cannot be read, so its D1 migrations cannot be told apart ({error})") from error
+    environments = data.get("env", {}) if isinstance(data, dict) else {}
+    if not isinstance(environments, dict) or not all(isinstance(e, dict) for e in environments.values()):
+        raise QualityError(f"{config}: env is not a table of environments")
+    scopes = [data, *environments.values()]
+    out = []
+    for scope in scopes:
+        bindings = scope.get("d1_databases", []) if isinstance(scope, dict) else None
+        if not isinstance(bindings, list) or not all(isinstance(b, dict) for b in bindings):
+            raise QualityError(f"{config}: d1_databases is not a list of bindings")
+        for binding in bindings:
+            where = binding.get("migrations_dir", "migrations")
+            if not isinstance(where, str) or not where.strip():
+                raise QualityError(f"{config}: a D1 binding's migrations_dir is not a path")
+            joined = os.path.normpath(os.path.join(PurePosixPath(config).parent.as_posix(), where))
+            out.append(PurePosixPath(joined).as_posix())
+    return out
 
 
 # Code no profile checks. A file is listed when no profile's `applies` claims it and it is source in a
@@ -171,10 +225,16 @@ def unchecked_code(directory: Path, root: Path = ROOT) -> list[dict[str, str]]:
     listed = set(files)
     if not files and not unchecked:
         raise QualityError(f"{directory}: no file is listed; a census over nothing is not a pass")
-    claims = [(name, pattern) for name in profile_names(root) for pattern in load_profile(name, root).get("applies") or []]
+    profiles = [load_profile(name, root) for name in profile_names(root)]
+    claims = [(profile["name"], pattern) for profile in profiles for pattern in profile.get("applies") or []]
+    owned = {path for profile in profiles if profile.get("applies") for path in claimed(profile, files, directory)}
+    foreign = {path: kind for profile in profiles for path, kind in disowned(profile, directory, files).items()}
     out = [{"path": item["path"], "kind": "not checked (" + item["message"].split(";")[0] + ")"} for item in unchecked]
     for path in files:
-        if any(fnmatch(path, pattern) for _, pattern in claims):
+        if path in owned:
+            continue
+        if path in foreign:
+            out.append({"path": path, "kind": f"{foreign[path]}: no profile checks it"})
             continue
         name = Path(path).name
         if (name in NOT_CODE_NAMES or Path(path).suffix.lower() in NOT_CODE_SUFFIXES
@@ -1165,8 +1225,7 @@ def _run_profile(profile: Mapping[str, Any], name: str, directory: Path, files: 
     # When this function lists the tree itself, the paths Git lists but that cannot be checked are
     # part of the result: a run that left them out would report a clean tree it never read.
     everything, unchecked = (list(files), []) if files is not None else listing(directory)
-    listed = [path for path in everything
-              if any(fnmatch(path, pattern) for pattern in profile.get("applies") or ["*"])]
+    listed = claimed(profile, everything, directory)
     if not listed:
         raise QualityError(f"{name}: no file in {directory} matches the profile; a check over nothing is not a pass")
     # Every tool the profile names, not only the one a check starts: a tool can call another (actionlint
@@ -1808,6 +1867,8 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "tool_commands": {tool: {"argv": spec["argv"], "version_argv": spec["version_argv"]}
                           for tool, spec in sorted(profile["tools"].items())},
         "applies": list(profile.get("applies", [])),
+        # Only where declared, so a profile that disowns nothing keeps the lock it had.
+        **({"disowns": sorted(profile["disowns"])} if profile.get("disowns") else {}),
         # Every file of the profile except its fixtures and this lock, by content hash. The rule list
         # above is sampled per file class; this is what makes any other change to the configuration
         # (an override for one directory, a formatter option) show up as a difference.
@@ -1947,6 +2008,8 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
         add("review", "effective sources changed: what the lock asks the tools")
     if old.get("applies", []) != new.get("applies", []):
         add("review", "applies changed: which files the profile covers")
+    if old.get("disowns", []) != new.get("disowns", []):
+        add("review", "disowns changed: which files the profile leaves to no profile")
     if old.get("tool_commands", {}) != new.get("tool_commands", {}):
         add("review", "tool command changed: how a tool is found or started")
     before, after = old.get("configuration", {}), new.get("configuration", {})
@@ -2368,7 +2431,7 @@ def shrink(inventory: Mapping[str, Any], current: Sequence[Mapping[str, Any]]) -
 def collect(directory: Path, root: Path = ROOT, target_python: str | None = None,
             build_tags: Iterable[str] | None = None) -> list[dict[str, Any]]:
     files, findings = listing(directory)
-    names = census(files, root)
+    names = census(files, root, directory)
     if not names:
         raise QualityError(f"{directory}: no profile applies; nothing was checked")
     tag_sets = build_tag_sets(build_tags)
@@ -2428,7 +2491,7 @@ def _dispatch(options: argparse.Namespace) -> int:
             found = unchecked_code(directory)
             print(json.dumps(found, indent=2))
             return int(bool(found))
-        needed = census(tree(directory))
+        needed = census(tree(directory), directory=directory)
         print(json.dumps(needed))
         if not needed:
             # A census over nothing is not a pass: the caller would run no profile and report success.
