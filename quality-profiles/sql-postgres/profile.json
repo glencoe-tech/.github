@@ -1,8 +1,11 @@
 {
   "name": "sql-postgres",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "not_analysed": [
     "squawk:syntax-error"
+  ],
+  "disowns": [
+    "d1-migrations"
   ],
   "applies": [
     "*.sql",
