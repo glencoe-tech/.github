@@ -654,6 +654,84 @@ class Secrets(Repository):
         git(self.dir, "branch", "-f", "base")
         self.assertEqual(self.scan()[0], 2)
 
+    # `file:rule:line` excepts that finding in every commit, later ones too: only commit-pinned entries.
+    LOOSE = "a.py:github-pat:1"
+
+    def test_a_commit_less_fingerprint_on_the_base_is_refused(self):
+        start = self.head()
+        for contract in (True, False):
+            with self.subTest(contract=contract):
+                git(self.dir, "checkout", "-q", "-B", "main", start)
+                git(self.dir, "branch", "-f", "base", start)
+                if not contract:
+                    self.without_contract()
+                self.write(policy.IGNORED, f"# reviewed\n\n{self.LOOSE}\n")
+                self.commit()
+                git(self.dir, "branch", "-f", "base")
+                self.write("b.py", "x = 1\n")
+                self.commit()
+                code, out = self.scan()
+                self.refuses((code, out), f"{policy.IGNORED} on base, line 3: not a commit:file:rule:line fingerprint")
+                self.assertNotIn(self.LOOSE, out)
+
+    def test_a_commit_less_fingerprint_cannot_be_proposed(self):
+        start = self.head()
+        for contract in (True, False):
+            with self.subTest(contract=contract):
+                git(self.dir, "checkout", "-q", "-B", "main", start)
+                git(self.dir, "branch", "-f", "base", start)
+                if not contract:
+                    self.without_contract()
+                self.write("a.py", self.LEAK)
+                self.commit("squashed")
+                squashed = self.head()
+                git(self.dir, "branch", "-f", "base")
+                self.write(policy.IGNORED, f"{squashed}:a.py:github-pat:1\n{self.LOOSE}\n")
+                self.commit()
+                code, out = self.scan()
+                self.refuses((code, out), f"{policy.IGNORED} on HEAD, line 2: not a commit:file:rule:line fingerprint")
+                self.assertNotIn(self.LOOSE, out)
+
+    def test_commit_pinned_fingerprints_with_comments_and_blank_lines(self):
+        self.write("a.py", self.LEAK)
+        self.commit("squashed")
+        squashed = self.head()
+        git(self.dir, "branch", "-f", "base")
+        self.write(policy.IGNORED, f"# a test key, reviewed\n\n  {squashed}:a.py:github-pat:1  \n\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        git(self.dir, "branch", "-f", "base")
+        self.write("c.py", "x = 1\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
+    def test_a_pinned_looking_entry_is_not_a_path_with_a_colon(self):
+        # gitleaks would read `c:creds.env:rule:1` as the commit-less key of a file named `c:creds.env`.
+        name = "0" * 40 + ":creds.env"
+        self.write(policy.IGNORED, f"{name}:github-pat:1\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write(name, self.LEAK)
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_a_fingerprint_change_repairs_a_commit_less_base_entry_without_using_it(self):
+        self.write(policy.IGNORED, f"{policy.POLICY_DIR}/notes.txt:github-pat:1\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        # The repair may not lean on the entry it replaces.
+        self.write(policy.POLICY_DIR + "/notes.txt", self.LEAK)
+        self.write(policy.IGNORED, "")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+        git(self.dir, "checkout", "-q", "-B", "main", "base")
+        self.write(policy.IGNORED, "# nothing to except\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
     def test_a_missing_scanner_is_not_a_pass(self):
         self.assertEqual(self.check("secrets", gitleaks="/no/such/gitleaks")[0], 2)
         self.assertEqual(self.check("secrets", gitleaks=shutil.which("false"))[0], 2)
