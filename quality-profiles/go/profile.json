@@ -84,7 +84,8 @@
       ],
       "empty_build": {
         "exit": 5,
-        "message": "no go files to analyze"
+        "message": "no go files to analyze",
+        "confirmed_by": "coverage"
       },
       "loads": [
         "*.go"

@@ -839,6 +839,26 @@ class BuildTags(unittest.TestCase):
         lint = next(c for c in profile["checks"] if c["id"] == "lint")
         self.assertFalse(any("windows" in arg for arg in qp._expand(lint["argv"], {**profile, "_tag_set": None, "_goos": "windows"})))
 
+    def test_no_go_files_to_analyze_is_believed_only_when_the_listing_loads_nothing(self) -> None:
+        """golangci-lint's exit 5 is an empty result only when the same build's `go list` loads none of the files."""
+        profile = {**qp.load_profile("go"), "build_tags": (), "_tag_set": None, "_goos": None}
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            listing = json.dumps({"Dir": str(root), "GoFiles": ["a.go"]})
+
+            def fake(loaded: bool):
+                def run(argv, **_options):
+                    if "golangci-lint" in argv[0]:
+                        return subprocess.CompletedProcess(argv, 5, "", "no go files to analyze")
+                    return subprocess.CompletedProcess(argv, 0, listing if loaded else "", "")
+                return run
+
+            with mock.patch.object(qp, "_run", fake(loaded=False)):
+                self.assertEqual(qp._run_tool(profile, lint, root, ["a.go"], {}), [])
+            with mock.patch.object(qp, "_run", fake(loaded=True)), self.assertRaisesRegex(qp.QualityError, "exited 5"):
+                qp._run_tool(profile, lint, root, ["a.go"], {})
+
     def test_a_profile_that_builds_without_tags_refuses_them(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "x.sh").write_text("#!/bin/sh\necho hi\n")
@@ -2346,8 +2366,9 @@ class LiveProfiles(unittest.TestCase):
 
     def test_a_module_only_a_tag_builds_and_a_workspace(self) -> None:
         """A `tools` module whose files are all `//go:build tools` loads nothing in the default build: that run
-        finds nothing there, the files stay gaps, and the `tools` set lints them. A root go.work changes
-        nothing: its `./...` does not reach a nested module, and each is linted on its own go.mod."""
+        finds nothing there, the files stay gaps, and the `tools` set lints them. Under a root go.work, a nested
+        module the workspace uses runs inside it (it imports a sibling with no replace line), and one it does
+        not use runs on its own go.mod."""
         body = 'package {pkg}\n\nimport "os"\n\n// Clean removes a stale file.\nfunc Clean() {{\n\tos.Remove("stale.txt")\n}}\n'
         about = ("golangci-lint:errcheck", "go:file-not-linted")
         with tempfile.TemporaryDirectory() as directory:
@@ -2363,12 +2384,13 @@ class LiveProfiles(unittest.TestCase):
 
             self.assertEqual(run(), [("go:file-not-linted", "tools/tools.go")])
             self.assertEqual(run("tools"), [("golangci-lint:errcheck", "tools/tools.go")])
-            for sub in ("svc", "other"):
+            for sub in ("svc", "other", "lib"):
                 (repo / sub).mkdir()
                 (repo / sub / "go.mod").write_text(f"module example.test/{sub}\n\ngo 1.26\n")
                 (repo / sub / "x.go").write_text(body.format(pkg=sub))
-            (repo / "go.work").write_text("go 1.26\n\nuse (\n\t.\n\t./svc\n)\n")
-            self.assertEqual(run("tools"), [("golangci-lint:errcheck", p) for p in ("other/x.go", "svc/x.go", "tools/tools.go")])
+            (repo / "svc" / "use.go").write_text('package svc\n\nimport "example.test/lib"\n\n// Run cleans.\nfunc Run() { lib.Clean() }\n')
+            (repo / "go.work").write_text("go 1.26\n\nuse (\n\t.\n\t./svc\n\t./lib\n)\n")
+            self.assertEqual(run("tools"), [("golangci-lint:errcheck", p) for p in ("lib/x.go", "other/x.go", "svc/x.go", "tools/tools.go")])
 
     def test_code_for_another_operating_system_is_linted_under_its_goos(self) -> None:
         """`//go:build !unix` and `unix && !linux` files are never in a linux build, whatever -tags says. A set

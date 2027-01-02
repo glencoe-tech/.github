@@ -538,11 +538,12 @@ def _per_module(profile: Mapping[str, Any], check: Mapping[str, Any], directory:
                 env: Mapping[str, str] | None, report_root: Path | None) -> list[dict[str, Any]]:
     """Go's `./...` stops at a nested `go.mod`, so each module is its own run, from its own directory, over
     the files it holds and no deeper module does. The root is always one: a file in no module stays its
-    coverage finding. A nested module is checked on its own go.mod: a root go.work's `./...` does not reach
-    it, and one that does not `use` it would refuse it."""
+    coverage finding. A root go.work's `./...` does not reach a nested module either: one the workspace
+    `use`s runs inside it (its siblings resolve as in its own builds); any other runs on its own go.mod."""
     marker = check["per_module"]
     inner = {key: value for key, value in check.items() if key != "per_module"}
-    own_module = {**(env if env is not None else os.environ), "GOWORK": "off"}
+    base_env = dict(env if env is not None else os.environ)
+    used = _workspace_modules(directory, base_env)
 
     def module_of(path: str) -> str:
         for parent in PurePosixPath(path).parents:
@@ -562,9 +563,23 @@ def _per_module(profile: Mapping[str, Any], check: Mapping[str, Any], directory:
     for sub in chosen:
         prefix = f"{sub}/" if sub else ""
         found.extend(run_check(profile, inner, directory / sub if sub else directory,
-                               [path.removeprefix(prefix) for path in units[sub]], own_module if sub else env,
+                               [path.removeprefix(prefix) for path in units[sub]],
+                               env if not sub or sub in used else {**base_env, "GOWORK": "off"},
                                report_root=root if sub else report_root))
     return found
+
+
+def _workspace_modules(directory: Path, env: Mapping[str, str]) -> set[str]:
+    """The module directories a go.work at `directory` uses, relative to it ("." for the root)."""
+    if not (directory / "go.work").is_file():
+        return set()
+    done = _run(["go", "work", "edit", "-json"], cwd=directory, env=env)
+    if done.returncode != 0:
+        raise QualityError(f"go.work could not be read: {done.stderr.strip()[:300]}")
+    try:
+        return {PurePosixPath(os.path.normpath(use["DiskPath"])).as_posix() for use in json.loads(done.stdout).get("Use") or []}
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise QualityError(f"go.work could not be read: {error}") from error
 
 
 def _across_tag_sets(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str],
@@ -663,7 +678,12 @@ def _run_tool(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
         done = _run(argv, cwd=directory, env=run_env)
     empty = check.get("empty_build")
     if empty and done.returncode == empty["exit"] and empty["message"] in done.stdout + done.stderr:
-        return []  # this build loads no package here; the coverage check reports every file it leaves out
+        # Believed only when the same build's listing loads none of the files; the coverage check then
+        # reports every one. Anything else is the tool failing, never an empty result.
+        lister = next(c for c in profile["checks"] if c["id"] == empty["confirmed_by"])
+        listed = _selected(lister, selected)
+        if {item["path"] for item in _run_tool(profile, lister, directory, listed, env)} >= set(listed):
+            return []
     if done.returncode not in check.get("ok_exit", [0, 1]):
         raise QualityError(f"{profile['name']}/{check['id']}: {check['tool']} exited {done.returncode}: "
                            f"{(done.stderr or done.stdout).strip()[:400]}")

@@ -498,8 +498,10 @@ Architecture suffixes and constraints (`x_amd64.go`) are not covered (see Known 
 from its directory, over the files it holds and no deeper module does, with findings named from the
 repository root. The root always runs (a file in no module is its coverage finding). A module a build
 loads nothing from (a `tools` module of `//go:build tools` files) has no findings from that build, and its
-files stay gaps until a set loads them. A nested module is checked on its own `go.mod` (`GOWORK=off`: a
-root `go.work`'s `./...` does not reach it), so its own dependencies must be present, as for the root.
+files stay gaps until a set loads them (golangci-lint's "no go files to analyze" is believed only when the
+same build's `go list` loads none of them). A root `go.work`'s `./...` does not reach a nested module either:
+one the workspace uses runs inside it, any other on its own `go.mod` (`GOWORK=off`). Each module's
+dependencies must be present, as for the root.
 
 ## Known limits
 
