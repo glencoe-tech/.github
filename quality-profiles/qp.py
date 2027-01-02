@@ -122,7 +122,7 @@ def _d1_migration_dirs(directory: Path, config: str) -> list[str]:
     except (OSError, UnicodeDecodeError, ValueError) as error:
         raise QualityError(f"{config}: cannot be read, so its D1 migrations cannot be told apart ({error})") from error
     environments = data.get("env", {}) if isinstance(data, dict) else {}
-    if not isinstance(environments, dict):
+    if not isinstance(environments, dict) or not all(isinstance(e, dict) for e in environments.values()):
         raise QualityError(f"{config}: env is not a table of environments")
     scopes = [data, *environments.values()]
     out = []

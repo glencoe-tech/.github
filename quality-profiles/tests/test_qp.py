@@ -1207,11 +1207,12 @@ class D1Migrations(unittest.TestCase):
         broken = {"wrangler.toml": "d1_databases = [", "wrangler.jsonc": '{"d1_databases": [ /* open',
                   "wrangler.json": '{"d1_databases": {"binding": "DB"}}',
                   "x/wrangler.json": '{"d1_databases": [{"binding": "DB", "migrations_dir": 7}]}',
-                  "y/wrangler.json": '{"env": ["staging"]}'}
+                  "y/wrangler.json": '{"env": ["staging"]}', "z/wrangler.json": '{"env": {"s": null}}',
+                  "w/wrangler.toml": '[[env.staging]]\nname = "s"\n'}
         for config, text in broken.items():
             with self.subTest(config=config), tempfile.TemporaryDirectory() as directory:
                 repo = self.repo(directory, {config: text, "migrations/0001.sql": self.POSTGRES})
-                with self.assertRaises(qp.QualityError):
+                with self.assertRaisesRegex(qp.QualityError, "env is not" if "env" in text else "."):
                     qp.census(qp.listing(repo)[0], ROOT, repo)
                 with self.assertRaises(qp.QualityError):
                     qp.unchecked_code(repo)
