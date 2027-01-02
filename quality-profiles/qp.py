@@ -787,6 +787,35 @@ def _on_project(argv: Sequence[str], project: str) -> list[str]:
 DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
 
 
+LINE_BREAK = re.compile("[\n\r\u2028\u2029]")
+
+
+def _declares_nothing(path: Path) -> bool:
+    """A declaration file of comments and whitespace only, such as Vite's `/// <reference types="vite/client" />`
+    (a triple-slash directive is a comment): skipLibCheck skips no declaration in it. What a reference brings in
+    is listed by tsc and judged as its own file."""
+    try:
+        text = path.read_bytes().decode("utf-8").removeprefix("\ufeff")
+    except (OSError, UnicodeDecodeError):
+        return False
+    i = 0
+    while i < len(text):
+        if text[i] in " \t\n\r\v\f":
+            i += 1
+        elif text.startswith("//", i):
+            # tsc ends a line comment at any of its four line breaks, not only at "\n".
+            end = LINE_BREAK.search(text, i)
+            i = end.start() if end else len(text)
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                return False
+            i = end + 2
+        else:
+            return False
+    return True
+
+
 def _tsc_output(profile: Mapping[str, Any], check: Mapping[str, Any], argv: Sequence[str], where: Path,
                 env: Mapping[str, str] | None, sub: str) -> str:
     done = _run(_expand(profile["tools"][check["tool"]]["argv"] + list(argv), profile), cwd=where, env=env)
@@ -801,7 +830,7 @@ def _tsc_covered(profile: Mapping[str, Any], check: Mapping[str, Any], directory
     """The selected files the type check really checks. The projects are the ones the `types` check runs
     (`_projects`); each lists its files (`tsc --listFilesOnly`, which follows `files`, `include`,
     `exclude`, `extends` and imports) and shows its effective options (`tsc --showConfig`). Under
-    `skipLibCheck` tsc checks no declaration file, so a listed `.d.ts` is not counted."""
+    `skipLibCheck` tsc checks no declaration file, so a listed `.d.ts` is not counted unless it declares nothing."""
     root = directory.resolve()
     covered: set[str] = set()
     for sub, project in _projects(directory, check["project"], files):
@@ -821,7 +850,7 @@ def _tsc_covered(profile: Mapping[str, Any], check: Mapping[str, Any], directory
                 path = Path(text).resolve().relative_to(root).as_posix()
             except ValueError:
                 continue  # the standard library and packages outside the repository
-            if not (skip_declarations and DECLARATION.search(path)):
+            if not (skip_declarations and DECLARATION.search(path)) or _declares_nothing(root / path):
                 covered.add(path)
     return covered
 
@@ -832,7 +861,7 @@ def _tsc_coverage(profile: Mapping[str, Any], check: Mapping[str, Any], director
 
     A file it does not check is a finding: outside every package, excluded, in a directory whose
     tsconfig holds no file of its own, left out by every project a solution-style tsconfig references
-    (`_projects`), or a declaration file under `skipLibCheck`. Narrowing
+    (`_projects`), or a declaration file under `skipLibCheck` that declares something. Narrowing
     a tsconfig therefore produces new findings. The linter types files on its own (`_untyped_retry`)."""
     covered = _tsc_covered(profile, check, directory, files, env)
     out = []
