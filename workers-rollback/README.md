@@ -45,7 +45,7 @@ only in `reprobe`, a job with no credentials.
 
    Then it deploys the previous version at 100% through the Create Deployment API. `force` is never
    used, so a version whose secrets changed is not restored.
-5. **verify** (the caller's own smoke workflow, at the restored commit).
+5. **verify** (no credentials). Builds the restored commit and runs the caller's probe against the live site.
 6. **record**. Nothing is recorded for a refusal or a transient failure. Every other outcome opens
    one issue holding:
    - the **urgent** reconcile command (`git revert` of the exact commit, pushed from the owner's

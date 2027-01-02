@@ -81,6 +81,9 @@ on:
       restored-at:
         description: "When the restored version went live"
         value: ${{ jobs.restore.outputs.restored_at }}
+      verify:
+        description: "PASS or FAIL: the probe against the restored commit, after the restore"
+        value: ${{ jobs.verify.outputs.verdict }}
 
 permissions: {}
 
@@ -231,3 +234,34 @@ jobs:
           VERDICT: ${{ needs.assess.outputs.verdict }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I rollback-tools/workers-rollback/rollback.py restore
+
+  verify:
+    name: verify recovery
+    needs: [assess, restore]
+    if: needs.restore.outputs.status == 'restored'
+    runs-on: ${{ inputs.probe-runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read # check out the restored commit to build it
+    outputs:
+      verdict: ${{ steps.probe.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.assess.outputs.parent }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: build the restored commit and probe the live site
+        id: probe
+        env:
+          BUILD: ${{ inputs.build }}
+          PROBE: ${{ inputs.probe }}
+        run: |
+          set -uo pipefail
+          verdict=FAIL
+          # The restore confirmed the deployment through the API; give the edge a moment before the first probe.
+          if bash -c "$BUILD" && sleep 30 && bash -c "$PROBE"; then verdict=PASS; fi
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          [ "$verdict" = PASS ]
