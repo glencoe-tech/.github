@@ -6,6 +6,11 @@ name: repo-minimum-gates
 #
 # Callers pin this workflow by commit SHA (EQS §1 rule 5 — no mutable refs in CI).
 #
+# SECRET SCAN: policy.py's (policy/README.md), at this workflow's own revision, with the central rules.
+# No file in the repository can configure it: .gitleaks.toml, .gitleaksignore and inline
+# gitleaks:allow are ignored. A known false positive is a reviewed fingerprint in the caller's
+# .github/policy/gitleaksignore, read from the base and changed in a pull request of its own.
+#
 # RUNNERS (EQS §1 rule 12): reusable jobs run on the caller's runner. Private callers use the
 # default below. PUBLIC callers pass `runs-on: ubuntu-latest`: public repositories and fork code
 # run on GitHub-hosted runners, never on a self-hosted lane. The retired
@@ -38,32 +43,39 @@ jobs:
     # A JSON array is decoded into a label list; a bare label is passed through as a string.
     runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     steps:
+      # The same steps as policy.yml's security job: the scanner and its rules come from this
+      # workflow's own pinned revision, never from the repository under test.
+      - name: the policy is the pinned one
+        env:
+          POLICY: ${{ job.workflow_repository }}@${{ job.workflow_sha }}
+        run: |
+          [[ "$POLICY" =~ ^glencoe-tech/\.github@[0-9a-f]{40}$ ]] || { echo "::error::unexpected policy source $POLICY"; exit 1; }
+          echo "policy source: $POLICY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the policy revision is on the policy repository's main
+        run: git -C policy-source merge-base --is-ancestor HEAD origin/main || { echo "::error::policy revision $(git -C policy-source rev-parse HEAD) is not on main"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
           fetch-depth: 0 # scan history, not just the tip — leaked-then-deleted is still leaked
-      - name: install gitleaks (pinned, checksum-verified)
-        env:
-          GITLEAKS_VERSION: "8.24.3"
-          GITLEAKS_SHA256: "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c"
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: tools
         run: |
-          set -euo pipefail
-          # Tools install into the per-job $RUNNER_TEMP, never the shared /usr/local or /tmp:
-          # eighteen runner slots share one box, so two jobs installing the same binary race
-          # (GNU install truncates the destination then chmods it — a reader that execs in that
-          # window gets EACCES), and a fixed /tmp path collides outright.
-          mkdir -p "${RUNNER_TEMP}/bin"
-          # GITHUB_PATH only affects LATER steps, so export for this one too.
-          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
-          export PATH="${RUNNER_TEMP}/bin:${PATH}"
-          curl -fsSL --retry 3 \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            -o gitleaks.tgz
-          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum --check --strict -
-          tar -xzf gitleaks.tgz gitleaks
-          install -m0755 gitleaks "${RUNNER_TEMP}/bin/gitleaks"
-          gitleaks version
+          python3 -I -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r policy-source/policy/requirements.txt
+          policy-source/policy/install-tools.sh "$RUNNER_TEMP/policy-bin"
       - name: scan
-        run: gitleaks detect --source . --redact --no-banner
+        env:
+          BASE: ${{ format('origin/{0}', github.base_ref || github.event.repository.default_branch || github.ref_name) }}
+        run: python3 -I policy-source/policy/policy.py secrets source --base "$BASE" --gitleaks "$RUNNER_TEMP/policy-bin/gitleaks"
 
   build:
     name: build (must succeed on PR)

@@ -10,7 +10,8 @@ policy.py profiles  SOURCE --base REF --policy-root DIR --image IMAGE   run the 
 policy.py lock      SOURCE                       print each workflow's digest, for a contract's `locked`
 
 The contract is SOURCE's `.github/policy/`, read from REF (the protected base branch), never from the
-commit under test. It changes through a pull request that changes nothing else. Exit codes: 0 pass,
+commit under test. It changes through a pull request that changes nothing else. `secrets` alone runs
+without a contract, so repo-minimum-gates can give every repository this scan. Exit codes: 0 pass,
 1 refused, 2 could not check. Only 0 is a pass.
 """
 from __future__ import annotations
@@ -152,22 +153,32 @@ def contract(source: str, base: str) -> tuple[dict, dict | None, list[str]]:
     # The no-regressions baseline is not a rule but a list of findings: a pull request that fixes some removes
     # them in the same change. `policy profiles` refuses any change to it but a shrink.
     inventory = declared["profiles"].get("baseline", {}).get("inventory")
-    changed = [p for p in changed if p != inventory]
+    _, proposed, refused = contract_change(source, [p for p in changed if p != inventory])
+    return declared, proposed, refused
+
+
+def contract_change(source: str, changed: list[str], required: bool = True) -> tuple[bool, dict | None, list[str]]:
+    """Whether `changed` touches only POLICY_DIR, the contract HEAD proposes, and the refusals.
+
+    With `required` false (a base with no contract), HEAD need not propose one, but one it adds must be valid.
+    """
     own = [p for p in changed if p.startswith(POLICY_DIR + "/")]
     if not own:
-        return declared, None, []
+        return False, None, []
     if len(own) != len(changed):
         others = sorted(set(changed) - set(own))
-        return declared, None, [f"{POLICY_DIR}/ changes together with {len(others)} other file(s), {', '.join(others[:3])}"
-                                f"{' …' if len(others) > 3 else ''}: change the contract in a pull request of its own, "
-                                "merged before the change it allows"]
-    try:
-        proposed = load(source, "HEAD")
-    except Unverifiable as e:
-        return declared, None, [f"the proposed contract is not valid, and every later pull request would fail on it: {e}"]
+        return False, None, [f"{POLICY_DIR}/ changes together with {len(others)} other file(s), {', '.join(others[:3])}"
+                             f"{' …' if len(others) > 3 else ''}: change the contract in a pull request of its own, "
+                             "merged before the change it allows"]
+    proposed = None
+    if required or git(source, "ls-tree", "HEAD", CONTRACT):
+        try:
+            proposed = load(source, "HEAD")
+        except Unverifiable as e:
+            return False, None, [f"the proposed contract is not valid, and every later pull request would fail on it: {e}"]
     print(f"::warning title=Contract change::this pull request changes only {POLICY_DIR}/ ({', '.join(own)}). "
           "Merging it changes the rules every later pull request is checked against. Read the diff before merging.")
-    return declared, proposed, []
+    return True, proposed, []
 
 
 # --- workflows -----------------------------------------------------------------------------------
@@ -325,6 +336,7 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
     told by a committed `.gitattributes`, or a NUL byte, to print a file as binary. A bare copy has no
     files; `--text` and the empty attribute tree cover the rest; `--remerge-diff` shows what a merge itself added.
     Known false positives are the fingerprints (commit, file, rule, line) in the base's IGNORED file.
+    A base with no contract (a repo-minimum-gates caller) gets the same scan and the same POLICY_DIR rule.
     """
     with tempfile.TemporaryDirectory() as scratch:
         bare = os.path.join(scratch, "history.git")
@@ -342,10 +354,14 @@ def scan_secrets(source: str, base: str, gitleaks: str) -> list[str]:
                 f.write(git(source, "show", f"{base}:{IGNORED}") + "\n")
         # A contract-only change scans only its own commits: it is how a repository records a fingerprint
         # for a finding already on the base (after a squash merge, say), which a full scan would refuse first.
-        _, proposed, refused = contract(source, base)
+        if git(source, "ls-tree", base, CONTRACT):
+            _, proposed, refused = contract(source, base)
+            only = proposed is not None
+        else:
+            only, _, refused = contract_change(source, changed_paths(source, base)[1], required=False)
         if refused:
             return refused
-        scope = f"{changed_paths(source, base)[0]}..refs/heads/scan" if proposed is not None else "--full-history refs/heads/scan"
+        scope = f"{changed_paths(source, base)[0]}..refs/heads/scan" if only else "--full-history refs/heads/scan"
         code = run([gitleaks, "git", bare, "--gitleaks-ignore-path", ignored, "--config", os.path.join(HERE, "gitleaks.toml"), "--redact=100", "--no-banner",
                     "--no-color", "--verbose", "--ignore-gitleaks-allow", "--exit-code", "9",
                     f"--log-opts=--text --remerge-diff {scope}"], scratch, env)
