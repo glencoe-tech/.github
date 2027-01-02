@@ -826,6 +826,39 @@ class BuildTags(unittest.TestCase):
         listing = next(c for c in profile["checks"] if c["id"] == "coverage")
         self.assertEqual(qp._expand(listing["argv"], {**profile, "_tag_set": "a,b"})[1], "-tags=a,b")
 
+    def test_a_set_naming_an_operating_system_builds_for_it(self) -> None:
+        """`-tags` cannot turn `unix` off, so a system's name sets GOOS instead, and never reaches -tags."""
+        self.assertEqual(qp.split_tag_set("e2e,windows"), ("e2e", "windows"))
+        self.assertEqual(qp.split_tag_set("windows"), (None, "windows"))
+        self.assertEqual(qp.split_tag_set("integration"), ("integration", None))
+        self.assertEqual(qp.split_tag_set(None), (None, None))
+        self.assertEqual(qp.split_tag_set("plan9"), ("plan9", None))  # not built on amd64 and arm64 alike: a tag
+        with self.assertRaisesRegex(qp.QualityError, "names 2 operating systems"):
+            qp.build_tag_sets(["darwin,windows"])
+        profile = qp.load_profile("go")
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        self.assertFalse(any("windows" in arg for arg in qp._expand(lint["argv"], {**profile, "_tag_set": None, "_goos": "windows"})))
+
+    def test_no_go_files_to_analyze_is_believed_only_when_the_listing_loads_nothing(self) -> None:
+        """golangci-lint's exit 5 is an empty result only when the same build's `go list` loads none of the files."""
+        profile = {**qp.load_profile("go"), "build_tags": (), "_tag_set": None, "_goos": None}
+        lint = next(c for c in profile["checks"] if c["id"] == "lint")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            listing = json.dumps({"Dir": str(root), "GoFiles": ["a.go"]})
+
+            def fake(loaded: bool):
+                def run(argv, **_options):
+                    if "golangci-lint" in argv[0]:
+                        return subprocess.CompletedProcess(argv, 5, "", "no go files to analyze")
+                    return subprocess.CompletedProcess(argv, 0, listing if loaded else "", "")
+                return run
+
+            with mock.patch.object(qp, "_run", fake(loaded=False)):
+                self.assertEqual(qp._run_tool(profile, lint, root, ["a.go"], {}), [])
+            with mock.patch.object(qp, "_run", fake(loaded=True)), self.assertRaisesRegex(qp.QualityError, "exited 5"):
+                qp._run_tool(profile, lint, root, ["a.go"], {})
+
     def test_a_profile_that_builds_without_tags_refuses_them(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "x.sh").write_text("#!/bin/sh\necho hi\n")
@@ -2305,9 +2338,81 @@ class LiveProfiles(unittest.TestCase):
         fail = ROOT / "go" / "fixtures" / "fail"
         generated = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / "generated-unchecked", ROOT)}
         self.assertIn(("golangci-lint:errcheck", "gen.go"), generated)
-        for fixture, path in (("build-constrained", "hidden.go"), ("nested-module", "svc/svc.go"), ("testdata-file", "testdata/sample.go")):
+        for fixture, path in (("build-constrained", "hidden.go"), ("testdata-file", "testdata/sample.go")):
             found = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / fixture, ROOT)}
             self.assertEqual(found, {("go:file-not-linted", path)}, fixture)
+        nested = {(f["rule"], f["path"]) for f in qp.run_profile("go", fail / "nested-module", ROOT)}
+        self.assertIn(("golangci-lint:errcheck", "svc/svc.go"), nested)
+        self.assertEqual({path for _, path in nested}, {"svc/svc.go"})
+
+    def test_every_go_module_is_linted_from_its_own_directory(self) -> None:
+        """`./...` stops at a nested go.mod, so each module is its own run. Findings are named from the
+        repository root; a module's files are checked once; modules with no root module beside them are
+        checked too; and a helper only a nested module's tagged code calls is not unused."""
+        body = 'package {pkg}\n\nimport "os"\n\n// Clean removes a stale file.\nfunc Clean() {{\n\tos.Remove("stale.txt")\n}}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for sub, pkg in (("a", "a"), ("a/deeper", "deeper"), ("b", "b")):
+                (repo / sub).mkdir(parents=True)
+                (repo / sub / "go.mod").write_text(f"module example.test/{sub}\n\ngo 1.26\n")
+                (repo / sub / "x.go").write_text(body.format(pkg=pkg))
+            (repo / "a" / "inner").mkdir()
+            (repo / "a" / "inner" / "y.go").write_text(body.format(pkg="inner"))
+            (repo / "b" / "helper.go").write_text("package b\n\nfunc helper() int { return 1 }\n")
+            (repo / "b" / "special.go").write_text("//go:build special\n\npackage b\n\nvar _ = helper()\n")
+            found = [(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=["special"])
+                     if f["rule"] in ("golangci-lint:errcheck", "golangci-lint:unused", "go:file-not-linted")]
+        self.assertEqual(sorted(found), sorted([("golangci-lint:errcheck", p) for p in ("a/x.go", "a/inner/y.go", "a/deeper/x.go", "b/x.go")]))
+
+    def test_a_module_only_a_tag_builds_and_a_workspace(self) -> None:
+        """A `tools` module whose files are all `//go:build tools` loads nothing in the default build: that run
+        finds nothing there, the files stay gaps, and the `tools` set lints them. Under a root go.work, a nested
+        module the workspace uses runs inside it (it imports a sibling with no replace line), and one it does
+        not use runs on its own go.mod."""
+        body = 'package {pkg}\n\nimport "os"\n\n// Clean removes a stale file.\nfunc Clean() {{\n\tos.Remove("stale.txt")\n}}\n'
+        about = ("golangci-lint:errcheck", "go:file-not-linted")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "go.mod").write_text("module example.test/r\n\ngo 1.26\n")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n")
+            (repo / "tools").mkdir()
+            (repo / "tools" / "go.mod").write_text("module example.test/tools\n\ngo 1.26\n")
+            (repo / "tools" / "tools.go").write_text("//go:build tools\n\n" + body.format(pkg="tools"))
+
+            def run(*sets: str) -> list[tuple[str, str]]:
+                return sorted((f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=list(sets)) if f["rule"] in about)
+
+            self.assertEqual(run(), [("go:file-not-linted", "tools/tools.go")])
+            self.assertEqual(run("tools"), [("golangci-lint:errcheck", "tools/tools.go")])
+            for sub in ("svc", "other", "lib"):
+                (repo / sub).mkdir()
+                (repo / sub / "go.mod").write_text(f"module example.test/{sub}\n\ngo 1.26\n")
+                (repo / sub / "x.go").write_text(body.format(pkg=sub))
+            (repo / "svc" / "use.go").write_text('package svc\n\nimport "example.test/lib"\n\n// Run cleans.\nfunc Run() { lib.Clean() }\n')
+            (repo / "go.work").write_text("go 1.26\n\nuse (\n\t.\n\t./svc\n\t./lib\n)\n")
+            self.assertEqual(run("tools"), [("golangci-lint:errcheck", p) for p in ("lib/x.go", "other/x.go", "svc/x.go", "tools/tools.go")])
+
+    def test_code_for_another_operating_system_is_linted_under_its_goos(self) -> None:
+        """`//go:build !unix` and `unix && !linux` files are never in a linux build, whatever -tags says. A set
+        naming a system (windows, darwin) builds for it: each file is linted under the set that loads it, and
+        stays a coverage finding until one does."""
+        body = 'package main\n\nimport "os"\n\n// {name} removes a stale file.\nfunc {name}() {{\n\tos.Remove("stale.txt")\n}}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            shutil.copy(ROOT / "go" / "fixtures" / "fail" / "build-constrained" / "go.mod", repo / "go.mod")
+            (repo / "main.go").write_text("// Package main runs.\npackage main\n\nfunc main() {}\n")
+            (repo / "nounix.go").write_text("//go:build !unix\n\n" + body.format(name="NoUnix"))
+            (repo / "bsd.go").write_text("//go:build unix && !linux\n\n" + body.format(name="Bsd"))
+            about = ("golangci-lint:errcheck", "go:file-not-linted")
+
+            def run(*sets: str) -> set[tuple[str, str]]:
+                return {(f["rule"], f["path"]) for f in qp.run_profile("go", repo, ROOT, build_tags=list(sets)) if f["rule"] in about}
+
+            self.assertEqual(run(), {("go:file-not-linted", "nounix.go"), ("go:file-not-linted", "bsd.go")})
+            self.assertEqual(run("windows"), {("golangci-lint:errcheck", "nounix.go"), ("go:file-not-linted", "bsd.go")})
+            self.assertEqual(run("windows", "darwin"), {("golangci-lint:errcheck", "nounix.go"), ("golangci-lint:errcheck", "bsd.go")})
+            # A tag that is no system still cannot reach them: they stay gaps, never a silent pass.
+            self.assertEqual(run("nounix"), {("go:file-not-linted", "nounix.go"), ("go:file-not-linted", "bsd.go")})
 
     def test_hand_written_go_that_claims_to_be_generated_is_linted(self) -> None:
         """Seven ways to write the header, each on a file with an unused helper and an ineffectual assignment.
