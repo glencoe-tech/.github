@@ -787,6 +787,9 @@ def _on_project(argv: Sequence[str], project: str) -> list[str]:
 DECLARATION = re.compile(r"\.d\.(?:[^/.]+\.)?[cm]?ts$")
 
 
+LINE_BREAK = re.compile("[\n\r\u2028\u2029]")
+
+
 def _declares_nothing(path: Path) -> bool:
     """A declaration file of comments and whitespace only, such as Vite's `/// <reference types="vite/client" />`
     (a triple-slash directive is a comment): skipLibCheck skips no declaration in it. What a reference brings in
@@ -800,8 +803,9 @@ def _declares_nothing(path: Path) -> bool:
         if text[i] in " \t\n\r\v\f":
             i += 1
         elif text.startswith("//", i):
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end + 1
+            # tsc ends a line comment at any of its four line breaks, not only at "\n".
+            end = LINE_BREAK.search(text, i)
+            i = end.start() if end else len(text)
         elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             if end < 0:
