@@ -582,6 +582,78 @@ class Secrets(Repository):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(policy.main(["secrets", shallow, "--base", "HEAD", "--gitleaks", tool("gitleaks")]), 2)
 
+    # A repository with no contract: what a repo-minimum-gates caller is.
+    def without_contract(self):
+        git(self.dir, "rm", "-q", "-r", policy.POLICY_DIR)
+        self.commit("no contract")
+        git(self.dir, "branch", "-f", "base")
+
+    def head(self):
+        return subprocess.run(["git", "-C", self.dir, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def test_without_a_contract_the_full_history_is_scanned(self):
+        self.without_contract()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        self.write("a.py", self.LEAK)
+        self.commit()
+        git(self.dir, "rm", "-q", "a.py")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_without_a_contract_repository_settings_are_ignored(self):
+        self.without_contract()
+        self.write("a.py", self.LEAK.rstrip() + " # gitleaks:allow\n")
+        self.commit()
+        leaked = self.head()
+        self.write(".gitleaks.toml", "[extend]\nuseDefault = true\n[allowlist]\npaths = ['''.*''']\n")
+        self.write(".gitleaksignore", f"{leaked}:a.py:github-pat:1\na.py:github-pat:1\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_without_a_contract_a_mixed_change_is_refused(self):
+        self.without_contract()
+        self.write("a.py", "x = 1\n")
+        self.write(policy.IGNORED, "")
+        self.commit()
+        self.refuses(self.scan(), "in a pull request of its own")
+
+    def test_without_a_contract_a_fingerprint_change_records_a_base_finding(self):
+        self.without_contract()
+        self.write("a.py", self.LEAK)
+        self.commit("squashed")
+        squashed = self.head()
+        git(self.dir, "branch", "-f", "base")
+        self.refuses(self.scan(), "found a secret")
+        self.write(policy.IGNORED, f"{squashed}:a.py:github-pat:1\n")
+        self.commit()
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+        git(self.dir, "branch", "-f", "base")
+        self.write("b.py", self.LEAK)
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_without_a_contract_a_fingerprint_change_cannot_except_its_own_leak(self):
+        self.without_contract()
+        self.write(policy.POLICY_DIR + "/notes.txt", self.LEAK)
+        self.commit()
+        self.write(policy.IGNORED, f"{self.head()}:{policy.POLICY_DIR}/notes.txt:github-pat:1\n")
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
+    def test_without_a_contract_a_proposed_contract_must_be_valid(self):
+        self.without_contract()
+        self.write(policy.CONTRACT, "{}")
+        self.commit()
+        self.refuses(self.scan(), "the proposed contract is not valid")
+
+    def test_an_invalid_contract_on_the_base_is_not_a_pass(self):
+        self.write(policy.CONTRACT, "not json")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.assertEqual(self.scan()[0], 2)
+
     def test_a_missing_scanner_is_not_a_pass(self):
         self.assertEqual(self.check("secrets", gitleaks="/no/such/gitleaks")[0], 2)
         self.assertEqual(self.check("secrets", gitleaks=shutil.which("false"))[0], 2)
