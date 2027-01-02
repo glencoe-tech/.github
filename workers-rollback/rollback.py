@@ -50,7 +50,11 @@ WORKFLOWS_DIR = ".github/workflows/"
 COMPARE_FILES_CAP = 300  # GitHub's compare lists at most 300 files
 WATCH_POLLS, WATCH_PAUSE = 60, 30  # 30 minutes for the revert PR's checks and merge
 REVERT_WINDOW = datetime.timedelta(hours=6)  # at most one automatic revert per repository in this window
-BAD_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
+# A cancelled or stale run is usually superseded by a newer one not yet reported; a real stall hits the timeout.
+BAD_CONCLUSIONS = {"failure", "timed_out", "action_required", "startup_failure"}
+WATCH_RETRIES = 3  # consecutive unreadable polls before the watchdog gives up
+TRANSIENT = re.compile(r"HTTP (?:5\d\d|429)\b|unreachable")
+ADVISORY_MAX = 50  # advisory IDs per package in the fact
 WRANGLER_FILES = ("wrangler.json", "wrangler.jsonc", "wrangler.toml")
 # Configuration a revert cannot undo safely: Durable Object migrations and bindings to stored data.
 STATEFUL_KEYS = ("migrations", "durable_objects", "d1_databases", "kv_namespaces", "r2_buckets", "queues",
@@ -415,8 +419,15 @@ def reintroduced(post, restored: str, failed: str) -> list[dict]:
     return osv(post, set(lock_entries(restored).values()) - set(lock_entries(failed).values()))
 
 
-def failing_checks(gh, repo: str, sha: str) -> list[str]:
-    """The checks and statuses on `sha` whose latest result failed."""
+def required_checks(gh, repo: str) -> set[str]:
+    """The status checks main's rulesets require: the only ones that can stop auto-merge."""
+    rules = gh("GET", f"repos/{repo}/rules/branches/main") or []
+    return {str(c.get("context")) for r in rules if r.get("type") == "required_status_checks"
+            for c in (r.get("parameters") or {}).get("required_status_checks") or []}
+
+
+def failing_checks(gh, repo: str, sha: str, required: set[str]) -> list[str]:
+    """The required checks and statuses on `sha` whose latest result failed."""
     latest: dict = {}
     for r in (gh("GET", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []:
         if r.get("id", 0) >= latest.get(r.get("name"), {}).get("id", -1):
@@ -424,7 +435,7 @@ def failing_checks(gh, repo: str, sha: str) -> list[str]:
     bad = [str(n) for n, r in latest.items() if r.get("status") == "completed" and r.get("conclusion") in BAD_CONCLUSIONS]
     statuses = (gh("GET", f"repos/{repo}/commits/{sha}/status") or {}).get("statuses") or []
     bad += [str(s.get("context")) for s in statuses if s.get("state") in ("failure", "error")]
-    return sorted(bad)
+    return sorted(b for b in bad if b in required)
 
 
 ARM = ("mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
@@ -433,11 +444,26 @@ DISARM = "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId
 
 
 def watch(gh, app, repo: str, number: int, node_id: str, head: str, armed: dict, sleep=time.sleep) -> dict:
-    """Until the armed revert merges: escalate when it stalls, is closed, loses auto-merge, fails a check, or its
-    head moves from the proven commit (then auto-merge is disarmed first)."""
-    off = 0
+    """Until the armed revert merges: escalate when it stalls, is closed, loses auto-merge, fails a required check, or
+    its head moves from the proven commit (then auto-merge is disarmed first). A transient API error is retried; when
+    the PR cannot be read, the escalation still carries the armed PR."""
+    off = misses = 0
+    required = None
     for i in range(WATCH_POLLS):
-        pr = gh("GET", f"repos/{repo}/pulls/{number}") or {}
+        try:
+            pr = gh("GET", f"repos/{repo}/pulls/{number}") or {}
+            if required is None:
+                required = required_checks(gh, repo)
+            failed = [] if pr.get("merged") or pr.get("state") != "open" else failing_checks(gh, repo, head, required)
+        except RuntimeError as e:
+            misses += 1
+            if misses >= WATCH_RETRIES or not TRANSIENT.search(str(e)):
+                raise Stop("escalate", f"revert PR #{number} could not be watched ({e}); auto-merge is still "
+                                       f"{armed['auto_merge']}, so it may still merge and recover by itself",
+                           **armed) from None
+            sleep(WATCH_PAUSE)
+            continue
+        misses = 0
         now_head = (pr.get("head") or {}).get("sha")
         if pr.get("merged"):
             if now_head != head:
@@ -457,18 +483,17 @@ def watch(gh, app, repo: str, number: int, node_id: str, head: str, armed: dict,
         if off >= 2:
             raise Stop("escalate", f"auto-merge was turned off on revert PR #{number}",
                        **{**armed, "auto_merge": "not_armed"})
-        failed = failing_checks(gh, repo, head)
         if failed:
-            raise Stop("escalate", f"revert PR #{number} will not merge by itself: {', '.join(failed[:10])} failed",
-                       **armed)
+            raise Stop("escalate", f"revert PR #{number} will not merge by itself: required {', '.join(failed[:10])} "
+                                   "failed", **armed)
         if i + 1 < WATCH_POLLS:
             sleep(WATCH_PAUSE)
-    raise Stop("escalate", f"revert PR #{number} has not merged within {WATCH_POLLS * WATCH_PAUSE // 60} minutes",
-               **armed)
+    raise Stop("escalate", f"revert PR #{number} has not merged within {WATCH_POLLS * WATCH_PAUSE // 60} minutes; "
+                           "auto-merge is still armed, so it may still merge and recover by itself", **armed)
 
 
 def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str, post, raw, now: datetime.datetime,
-           sleep=time.sleep) -> dict:
+           sleep=time.sleep, on_armed=lambda armed: None) -> dict:
     """Open the pure revert of the failed commit with the App's token `app`, prove it from Git with `gh`, then arm
     auto-merge only while main requires pull requests, the revert branch is guarded and the revert brings back no
     vulnerability; then watch it merge. Every required check still runs on the PR; nothing bypasses."""
@@ -532,6 +557,7 @@ def revert(gh, app, repo: str, v: dict, app_id: str, run_url: str, post, raw, no
         raise Stop("escalate", f"auto-merge could not be armed on PR #{number}: {e}", **opened,
                    auto_merge="not_armed") from None
     armed = {**opened, "revert_head": checked, "auto_merge": "armed"}
+    on_armed(armed)
     return {**armed, **watch(gh, app, repo, number, pr.get("node_id"), checked, armed, sleep)}
 
 
@@ -599,9 +625,10 @@ def owner_command(repo: str, sha: str, merge: bool) -> str:
     """The fallback when automation cannot open the revert: one command from the owner's clone."""
     short = sha[:12]
     mainline = "-m 1 " if merge else ""
-    return (f"git fetch origin main && git switch -c revert/{short} origin/main && "
-            f"git revert --no-edit {mainline}{sha} && git push -u origin revert/{short} && "
-            f"gh pr create -R {repo} --base main --head revert/{short} --fill")
+    branch = f"manual-revert/{short}"  # never revert/: that ruleset admits only the recovery App
+    return (f"git fetch origin main && git switch -c {branch} origin/main && "
+            f"git revert --no-edit {mainline}{sha} && git push -u origin {branch} && "
+            f"gh pr create -R {repo} --base main --head {branch} --fill")
 
 
 def sign(secret: str, ts: str, body: str) -> str:
@@ -670,6 +697,10 @@ def fact_of(repo: str, e: dict, stage: str, why: str, changes, vulns, entries) -
     # HQ takes a revert PR and its auto-merge state together, or neither.
     f["auto_merge"] = None if f["revert_pr"] is None else (f["auto_merge"] or "not_armed")
     left = []
+    cut_ids = sum(max(0, len(x["ids"]) - ADVISORY_MAX) for x in f["restored_vulnerabilities"])
+    if cut_ids:
+        f["restored_vulnerabilities"] = [{**x, "ids": x["ids"][:ADVISORY_MAX]} for x in f["restored_vulnerabilities"]]
+        left.append(f"{cut_ids} more advisory IDs not listed")
     for key, limit in LIST_MAX.items():
         if len(f[key]) > limit:
             left.append(f"{len(f[key]) - limit} more {key.replace('_', ' ')} not listed")
@@ -701,6 +732,9 @@ def issue_text(repo: str, f: dict, stage: str, why: str, merge: bool) -> list[st
              "- timeline: " + ", ".join(f"{k} {t[k] or 'n/a'}" for k in t)]
     if f["recovery_seconds"] is not None:
         lines.append(f"- **recovery time: {duration(f['recovery_seconds'])}** (failed deploy to smoke PASS)")
+    if stage == "escalated" and f["auto_merge"] == "armed":
+        lines += ["", "Auto-merge is still armed: the revert may still merge after this and recover by itself. "
+                  "Its merge runs this flow again, which records the recovery or the failure. Close the PR to stop it."]
     if stage == "escalated" and f["commit"] and not f["revert_pr"]:
         lines += ["", "**Urgent:** production still serves the failed change. Revert it from your clone, then merge "
                   "the PR through the normal queue:", "", "```sh", owner_command(repo, f["commit"], merge), "```"]
@@ -717,9 +751,10 @@ def issue_text(repo: str, f: dict, stage: str, why: str, merge: bool) -> list[st
 def quarantine_text(repo: str, sha: str, entries: list[dict], changes: list[dict], run_url: str) -> str:
     transitive = sorted({f"{c['name']}@{c['to']}" for c in changes if not c["direct"] and c["to"]})
     lines = [quarantine_marker(sha), f"**Dependency quarantine** after the failed deploy of `{sha}` ({run_url}).", "",
-             f"glencoe-tech/renovate reads open `{QUARANTINE_LABEL}` issues that github-actions[bot] opened in "
-             f"{repo}, and offers none of these versions to any repository until each entry expires. Close this "
-             "issue to lift it early.", "", "```json quarantine", json.dumps({"entries": entries}, indent=2), "```"]
+             "Recorded; enforced once the Renovate reader lands (glencoe-tech/renovate#58). From then, Renovate "
+             f"reads open `{QUARANTINE_LABEL}` issues that github-actions[bot] opened in {repo} and offers none of "
+             f"these versions to {repo} (this repository only) until each entry expires. Close this issue to lift it "
+             "early.", "", "```json quarantine", json.dumps({"entries": entries}, indent=2), "```"]
     if transitive:
         lines += ["", "Not enforced: transitive versions the failed commit installed. Renovate does not update them "
                   "directly, so a package rule cannot hold them; lockfile maintenance can bring them back: "
@@ -867,6 +902,7 @@ NOT_PROVISIONED = ("revert identity not provisioned: RECOVERY_APP_ID, RECOVERY_A
 
 
 def main(argv, env=os.environ, make_gh=github, post=None, now=None, out=print, sleep=time.sleep) -> int:
+    fixed = now
     now = now or datetime.datetime.now(datetime.timezone.utc)
     cmd = argv[0] if argv else ""
     repo = need(env, "REPO")
@@ -915,8 +951,15 @@ def main(argv, env=os.environ, make_gh=github, post=None, now=None, out=print, s
             out(f"::error::{NOT_PROVISIONED}")
             output({"status": "escalated", "reason": NOT_PROVISIONED}, env)
             return 0
+        def on_armed(armed):  # HQ hears of the armed revert now, not only once it merges or stalls
+            f = fact_of(repo, {"verdict": v, "run_url": run_url, **armed}, "revert_opened",
+                        f"revert PR #{armed['revert_pr']} is armed: it merges once every required check passes, and "
+                        "this run watches it", [], [], [])
+            deliver(env.get("HQ_SIGNING_KEY", ""), f, fixed or datetime.datetime.now(datetime.timezone.utc),
+                    env.get("HQ_PRODUCER") or repo.split("/")[1], out)
+
         try:
-            r = revert(gh, make_gh(token), repo, v, app_id, run_url, post or osv_post(), raw, now, sleep)
+            r = revert(gh, make_gh(token), repo, v, app_id, run_url, post or osv_post(), raw, now, sleep, on_armed)
         except Stop as s:
             out(f"{s.decision}: {s.reason}")
             output({"status": "refused" if s.decision == "refuse" else "escalated", "reason": s.reason,

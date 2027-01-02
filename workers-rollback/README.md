@@ -60,7 +60,9 @@ credentials.
    site's recovery App, scoped to the one repository with `contents` and `pull_requests` write.
    The App has no `workflows` permission.
    - **The identity is missing** (`RECOVERY_APP_ID`, `RECOVERY_APP_CLIENT_ID`, `RECOVERY_APP_KEY`):
-     it escalates with "revert identity not provisioned" and the owner's command.
+     it escalates with "revert identity not provisioned" and the owner's command. That command
+     pushes `manual-revert/<sha12>`, never `revert/<sha12>`: the revert-branch ruleset admits
+     only the recovery App, so break-glass must not need it.
    - **Before anything is opened:**
      - it re-checks `main`'s head;
      - at most **one automatic revert per repository per 6 hours**: a second failure in that
@@ -82,15 +84,22 @@ credentials.
      revert-branch ruleset, whose only bypass actor is the recovery App). Otherwise the PR stays
      open, unarmed, and the flow escalates. Every unarmed escalation names the PR, with
      `auto_merge: not_armed`.
-   - **It arms auto-merge** (squash, pinned to the proven head OID), on this PR only.
+   - **It arms auto-merge** (squash, pinned to the proven head OID), on this PR only, and sends
+     the signed `revert_opened` HQ fact (`auto_merge: armed`) at once, before the watch.
    - **It watches the PR for up to 30 minutes.** It escalates when:
      - the PR is not merged by then;
      - it is closed;
      - auto-merge is turned off;
-     - any check or status on the proven head fails;
-     - the head moves from the proven commit. Auto-merge is disarmed first.
+     - a check or status that `main`'s rulesets require fails on the proven head. Other checks, and
+       a cancelled or stale run (usually superseded by a newer one), do not count; a real stall
+       reaches the timeout;
+     - the head moves from the proven commit. Auto-merge is disarmed first;
+     - the PR cannot be read: a transient API error (5xx, 429, no answer) is retried up to 3 polls
+       in a row, any other error stops at once.
 
-     A merge whose head is not the proven commit escalates too.
+     A merge whose head is not the proven commit escalates too. Every watch escalation carries the
+     PR and its auto-merge state. When auto-merge is still armed, the issue says the merge may
+     still land and recover by itself; its merge runs this flow again, which records the result.
 5. **Redeploy and verify.** The merge deploys through Workers Builds like any other commit. It
    is a **fresh build of the reverted tree, not the artifact that was deployed before**
    (toolchain, lockfile resolution and runtime can differ). Its smoke run triggers this flow
@@ -101,8 +110,11 @@ credentials.
    2. It writes the issue for the failed commit: a comment per stage, closed at recovery.
    3. For a confirmed failure, it opens **one dependency-quarantine issue** (label
       `dependency-quarantine`, a ` ```json quarantine ` block of `quarantine.json` entries for
-      each direct upgrade). glencoe-tech/renovate reads these open issues and enforces them
-      estate-wide until each entry expires or the issue is closed.
+      each direct dependency whose version the failed commit changed, each expiring after 30
+      days). It is **recorded; enforced once the Renovate reader lands** (glencoe-tech/renovate#58).
+      From then, Renovate holds those versions **in this repository only** (`matchRepositories`)
+      until each entry expires or the issue is closed. Innocent co-bumps in the failed commit are
+      held in this repository too.
 
    Transitive versions are listed but not enforced. Renovate does not update them directly, so a
    package rule cannot hold them. An issue created without its label is red.

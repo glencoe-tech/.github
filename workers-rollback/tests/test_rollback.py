@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import datetime
+import fnmatch
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -342,11 +344,14 @@ class Dependencies(unittest.TestCase):
 
 
 def seq(*answers):
-    """Successive answers, the last one repeated."""
+    """Successive answers, the last one repeated; an exception is raised."""
     left = list(answers)
 
     def answer():
-        return left.pop(0) if len(left) > 1 else left[0]
+        a = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(a, Exception):
+            raise a
+        return a
     return answer
 
 
@@ -372,7 +377,8 @@ def revert_gh(**over):
         f"repos/{REPO}/pulls/5/commits?per_page=3": [{"sha": REVERT_HEAD}],
         f"repos/{REPO}/git/commits/{REVERT_HEAD}": {"parents": [{"sha": SHA}], "tree": {"sha": PARENT_TREE}},
         f"repos/{REPO}/issues/5": {"performed_via_github_app": {"id": 42}},
-        RULES_MAIN: [{"type": "deletion"}, {"type": "pull_request"}],
+        RULES_MAIN: [{"type": "deletion"}, {"type": "pull_request"}, {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "policy"}, {"context": "verify"}, {"context": "ci/legacy"}]}}],
         RULES_BRANCH: [{"type": "creation"}, {"type": "update"}],
         HEAD_CHECKS: {"check_runs": [{"id": 2, "name": "policy", "status": "completed", "conclusion": "success"},
                                      {"id": 1, "name": "policy", "status": "completed", "conclusion": "failure"},
@@ -512,12 +518,18 @@ class Revert(unittest.TestCase):
     def test_the_watchdog_escalates_every_way_an_armed_revert_can_stall(self):
         pr5 = f"repos/{REPO}/pulls/5"
         cases = [
-            ({pr5: seq(OPEN_PR, OPEN_PR)}, {}, "has not merged within 2 minutes", "armed"),
+            ({pr5: seq(OPEN_PR, OPEN_PR)}, {}, "has not merged within 2 minutes; auto-merge is still armed, so it may "
+             "still merge and recover by itself", "armed"),
             ({pr5: seq(OPEN_PR, dict(OPEN_PR, state="closed"))}, {}, "was closed without merging", "armed"),
             ({pr5: seq(OPEN_PR, dict(OPEN_PR, auto_merge=None))}, {}, "auto-merge was turned off", "not_armed"),
             ({HEAD_CHECKS: {"check_runs": [{"id": 9, "name": "policy", "status": "completed", "conclusion": "failure"}]},
               HEAD_STATUS: {"statuses": [{"context": "ci/legacy", "state": "error"}]}}, {},
-             "will not merge by itself: ci/legacy, policy failed", "armed"),
+             "will not merge by itself: required ci/legacy, policy failed", "armed"),
+            # N2: an unreadable PR escalates with the armed PR, after WATCH_RETRIES transient errors, or at once.
+            ({pr5: seq(OPEN_PR, *[RuntimeError("GET pulls/5: HTTP 502")] * 3)}, {},
+             "could not be watched (GET pulls/5: HTTP 502); auto-merge is still armed, so it may still merge", "armed"),
+            ({pr5: seq(OPEN_PR, RuntimeError("GET pulls/5: HTTP 404"))}, {}, "could not be watched (GET pulls/5: HTTP 404)",
+             "armed"),
             # M6: a push after the proof disarms auto-merge before anything else.
             ({pr5: seq(OPEN_PR, dict(OPEN_PR, head={"ref": BRANCH, "sha": OTHER}))},
              {"POST graphql": seq({"data": {}}, {"data": {}})}, f"pushed to after it was proven (now {OTHER}): "
@@ -537,6 +549,31 @@ class Revert(unittest.TestCase):
                                  (5, state, REVERT_HEAD))
                 if "disarm" in reason:
                     self.assertIn("disablePullRequestAutoMerge", self.app.posted("POST graphql")[-1]["query"])
+
+    def test_transient_errors_are_retried_and_only_required_checks_count(self):
+        # N2: up to WATCH_RETRIES - 1 transient errors in a row are retried.
+        blips = [RuntimeError("GET pulls/5: HTTP 503"), RuntimeError("GET pulls/5: unreachable (reset)")]
+        pauses = []
+        r = self.go(revert_gh(**{f"repos/{REPO}/pulls/5": seq(OPEN_PR, *blips, OPEN_PR, RuntimeError("HTTP 429"),
+                                                                MERGED_PR)}), pauses=pauses)
+        self.assertEqual((r["revert_merge_commit"], len(pauses)), (MERGED, 4))
+        # N6: a failing check main does not require, and a cancelled (superseded) run, never stop the watch.
+        checks = {"check_runs": [{"id": 1, "name": "preview", "status": "completed", "conclusion": "failure"},
+                                 {"id": 2, "name": "policy", "status": "completed", "conclusion": "cancelled"},
+                                 {"id": 3, "name": "verify", "status": "completed", "conclusion": "stale"}]}
+        status = {"statuses": [{"context": "lint", "state": "failure"}]}
+        self.assertEqual(self.go(revert_gh(**{HEAD_CHECKS: checks, HEAD_STATUS: status}))["revert_merge_commit"], MERGED)
+        self.assertEqual(rb.required_checks(Fake({RULES_MAIN: None}), REPO), set())
+        self.assertEqual(rb.required_checks(Fake({RULES_MAIN: [{"type": "required_status_checks"}]}), REPO), set())
+
+    def test_the_armed_revert_is_reported_before_it_is_watched(self):
+        seen = []
+        g = revert_gh()
+        rb.revert(g, app_fake(), REPO, V, APP_ID, RUN_URL, osv_fake(), LOCKS.__getitem__, NOW, [].append,
+                  lambda armed: seen.append((dict(armed), len(g.calls))))
+        ((armed, calls_then),) = seen
+        self.assertEqual((armed["auto_merge"], armed["revert_pr"], armed["revert_head"]), ("armed", 5, REVERT_HEAD))
+        self.assertLess(calls_then, len(g.calls))  # before the watch polls the PR
 
     def test_auto_merge_off_once_is_not_yet_a_stall(self):
         pr5 = seq(OPEN_PR, dict(OPEN_PR, auto_merge=None), OPEN_PR, MERGED_PR)
@@ -623,9 +660,19 @@ class RealGit(unittest.TestCase):
         git(self.work, "commit", "-q", "-m", f"change {name}")
         return git(self.work, "rev-parse", "HEAD")
 
+    def test_the_owners_branch_is_never_under_the_revert_ruleset(self):
+        # N1: refs/heads/revert/** admits only the recovery App; break-glass must not depend on it.
+        for merge in (True, False):
+            command = rb.owner_command(REPO, SHA, merge)
+            refs = set(re.findall(r"(?:-c|origin|--head) (\S+)", command)) - {"main"}
+            self.assertEqual(refs, {f"manual-revert/{SHA[:12]}"})
+            for ref in refs:
+                self.assertFalse(fnmatch.fnmatchcase(f"refs/heads/{ref}", "refs/heads/revert/*"))
+                self.assertFalse(f"refs/heads/{ref}".startswith("refs/heads/revert/"))
+
     def run_owner(self, sha, merge, clone):
         command = rb.owner_command(REPO, sha, merge)
-        self.assertTrue(command.endswith(f"gh pr create -R {REPO} --base main --head revert/{sha[:12]} --fill"))
+        self.assertTrue(command.endswith(f"gh pr create -R {REPO} --base main --head manual-revert/{sha[:12]} --fill"))
         local = command.split(" && gh pr create")[0]
         subprocess.run(["bash", "-c", local], cwd=clone, check=True, capture_output=True)
         return git(clone, "rev-parse", "HEAD")
@@ -649,9 +696,9 @@ class RealGit(unittest.TestCase):
         git(self.work, "push", "-q", "origin", "main")
         head = self.run_owner(failed, True, self.fresh_clone())
         self.assertEqual(git(self.work, "rev-parse", f"{parent}^{{tree}}"),
-                         git(self.origin, "rev-parse", f"refs/heads/revert/{failed[:12]}^{{tree}}"))
-        self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/revert/{failed[:12]}"), head)
-        self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/revert/{failed[:12]}^"), failed)
+                         git(self.origin, "rev-parse", f"refs/heads/manual-revert/{failed[:12]}^{{tree}}"))
+        self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/manual-revert/{failed[:12]}"), head)
+        self.assertEqual(git(self.origin, "rev-parse", f"refs/heads/manual-revert/{failed[:12]}^"), failed)
 
     def test_the_owners_command_reverts_a_plain_commit_alone_even_after_main_moved(self):
         self.commit("a.txt", "1")
@@ -754,6 +801,14 @@ class Outcome(unittest.TestCase):
         self.assertIn("1 more quarantine not listed", g["reason"])
         self.assertEqual(rb.fact_of(REPO, {"verdict": {}, "run_url": RUN_URL}, "escalated", " ", [], [], [])["reason"],
                          "no reason recorded")
+        # N5: at most ADVISORY_MAX advisory IDs per package; the rest are counted.
+        many = [{"name": "ws", "version": "8.16.0", "ids": [f"GHSA-{i}" for i in range(70)]},
+                {"name": "a", "version": "1.0.0", "ids": ["GHSA-a"]}]
+        h = rb.fact_of(REPO, e, "escalated", "why", [], many, [])
+        self.assertEqual([len(x["ids"]) for x in h["restored_vulnerabilities"]], [50, 1])
+        self.assertIn("20 more advisory IDs not listed", h["reason"])
+        self.assertEqual(hq_contract.problems(h, REPO), [])
+        self.assertEqual(len(many[0]["ids"]), 70)  # the input is not changed
 
 
 class Record(unittest.TestCase):
@@ -846,6 +901,11 @@ class Record(unittest.TestCase):
         (entry,) = json.loads(block)["entries"]
         self.assertEqual((entry["packageName"], entry["versions"], entry["addedBy"]), ("react", ["18.3.2"], "github-actions[bot]"))
         self.assertEqual(held["title"], "[dependency quarantine] react@18.3.2")
+        self.assertEqual(entry["expires"], (NOW.date() + datetime.timedelta(days=30)).isoformat())
+        # N4: recorded now, enforced only once the Renovate reader lands, and then in this repository only.
+        self.assertIn("Recorded; enforced once the Renovate reader lands (glencoe-tech/renovate#58)", held["body"])
+        self.assertIn(f"these versions to {REPO} (this repository only)", held["body"])
+        self.assertNotIn("any repository", held["body"])
         self.assertEqual(self.go(e, status=401), 1)
 
     def test_the_label_is_created_when_missing_and_an_issue_without_it_is_red(self):
@@ -886,6 +946,15 @@ class Record(unittest.TestCase):
         self.assertNotIn("git revert", body)
         self.assertIn("**The revert reintroduces 1 vulnerable package(s):**", body)
         self.assertEqual(self.facts[-1]["restored_vulnerabilities"][0]["version"], "8.16.0")
+        self.assertNotIn("may still merge", body)
+        # A watchdog stop with auto-merge still armed: the merge may still land and recover by itself.
+        self.gh.calls.clear()
+        stall = dict(MERGED_DETAILS, merged_at=None, revert_merge_commit=None)
+        e = {"verdict": verdict(), "passes": "0", "revert_status": "escalated",
+             "revert_reason": "revert PR #5 has not merged within 30 minutes", **stall}
+        self.assertEqual(self.go(e), 1)
+        self.assertIn("Auto-merge is still armed: the revert may still merge after this and recover by itself",
+                      self.issues()[0]["body"])
 
     def test_a_later_stage_comments_on_the_commits_issue_without_closing_it(self):
         self.gh.routes[ISSUES] = [{"number": 3, "body": rb.marker(SHA), "html_url": "https://github.com/i/3"}]
@@ -945,6 +1014,28 @@ class Record(unittest.TestCase):
 HQ_FACTS = os.path.join(os.path.dirname(__file__), "hq-facts.json")
 
 
+def early_fact():
+    """N3: the revert_opened fact main sends as soon as the revert is armed, before the watch."""
+    sent = []
+    routes = revert_gh().routes
+    routes.update({f"repos/{REPO}/contents/package-lock.json?ref={ref}": {"content": base64.b64encode(t.encode()).decode()}
+                   for ref, t in LOCKS.items()})
+    makers = {"t": Fake(routes), "app-token": app_fake()}
+    env = {"REPO": REPO, "GH_TOKEN": "t", "RUN_URL": RUN_URL, "VERDICT": json.dumps(verdict()), "APP_ID": APP_ID,
+           "APP_TOKEN": "app-token", "HQ_SIGNING_KEY": "k"}
+    polls_then = []
+
+    def send(key, fact, now, producer):
+        sent.append((key, fact, now, producer))
+        polls_then.append(sum(1 for c in makers["t"].calls if c[1] == f"repos/{REPO}/pulls/5"))
+        return 200
+
+    with mock.patch.object(rb, "send_fact", side_effect=send):
+        rb.main(["revert"], env, make_gh=makers.__getitem__, post=osv_fake(), now=NOW, out=[].append,
+                sleep=lambda s: None)
+    return sent, polls_then
+
+
 class HqContract(unittest.TestCase):
     """B2: a fact from every producer path, checked against HQ's contract and kept in hq-facts.json, which
     glencoe-hq-bot's tests run through its real validator."""
@@ -996,6 +1087,10 @@ class HqContract(unittest.TestCase):
             with self.subTest(path=name):
                 self.assertEqual(hq_contract.problems(fact, REPO), [])
             facts[name] = fact
+        ((key, armed, at, producer),), polls = early_fact()
+        with self.subTest(path="armed (early)"):
+            self.assertEqual(hq_contract.problems(armed, REPO), [])
+        facts["armed (early)"] = armed
         stages = {f["stage"] for f in facts.values()}
         self.assertEqual(stages, set(hq_contract.STAGES))
         if os.environ.get("UPDATE_HQ_FACTS"):  # pragma: no cover - run by hand after a contract change
@@ -1075,6 +1170,30 @@ class Main(unittest.TestCase):
         routes.update({f"repos/{REPO}/contents/package-lock.json?ref={ref}": {"content": base64.b64encode(t.encode()).decode()}
                        for ref, t in ((PARENT, BEFORE), (SHA, AFTER))})
         return routes
+
+    def test_the_armed_revert_reaches_hq_before_the_watch(self):
+        ((key, f, at, producer),), polls = early_fact()
+        self.assertEqual((key, at, producer, polls), ("k", NOW, "site", [1]))  # one PR read (the proof), no poll yet
+        self.assertEqual((f["stage"], f["auto_merge"], f["revert_pr"], f["commit"]),
+                         ("revert_opened", "armed", "https://github.com/glencoe-tech/site/pull/5", SHA))
+        self.assertEqual((f["timeline"]["revert_opened_at"], f["timeline"]["merged_at"]), ("2027-01-02T10:16:00Z", None))
+        self.assertIn("revert PR #5 is armed", f["reason"])
+        # Without a key: a warning, the revert goes on.
+        lines = []
+        env = self.env(VERDICT=json.dumps(verdict()), APP_ID=APP_ID, APP_TOKEN="app-token")
+        makers = {"t": Fake(self.lockfiles(revert_gh().routes)), "app-token": app_fake()}
+        rb.main(["revert"], env, make_gh=makers.__getitem__, post=osv_fake(), now=NOW, out=lines.append,
+                sleep=lambda s: None)
+        self.assertIn("::warning::no HQ signing key: no HQ fact sent; the issue is the record", lines)
+        self.assertEqual(self.outputs()["status"], "merged")
+        # The real clock when main is not given one.
+        stamps = []
+        with mock.patch.object(rb, "send_fact", side_effect=lambda k, fact, now, p: stamps.append(now) or 200):
+            makers = {"t": Fake(self.lockfiles(revert_gh(**{PULLS: []}).routes)), "app-token": app_fake()}
+            rb.main(["revert"], dict(env, HQ_SIGNING_KEY="k"), make_gh=makers.__getitem__, post=osv_fake(),
+                    out=lines.append, sleep=lambda s: None)
+        self.assertEqual(len(stamps), 1)
+        self.assertIsNotNone(stamps[0].tzinfo)
 
     def test_revert_reports_each_result(self):
         env = self.env(VERDICT=json.dumps(V))

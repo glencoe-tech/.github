@@ -1,5 +1,31 @@
 {
   "facts": {
+    "armed (early)": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "revert PR #5 is armed: it merges once every required check passes, and this run watches it",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "revert_opened",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
     "assess escalated": {
       "auto_merge": null,
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
