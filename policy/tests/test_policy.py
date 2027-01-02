@@ -707,6 +707,16 @@ class Secrets(Repository):
         code, out = self.scan()
         self.assertEqual(code, 0, out)
 
+    def test_a_pinned_looking_entry_is_not_a_path_with_a_colon(self):
+        # gitleaks would read `c:creds.env:rule:1` as the commit-less key of a file named `c:creds.env`.
+        name = "0" * 40 + ":creds.env"
+        self.write(policy.IGNORED, f"{name}:github-pat:1\n")
+        self.commit()
+        git(self.dir, "branch", "-f", "base")
+        self.write(name, self.LEAK)
+        self.commit()
+        self.refuses(self.scan(), "found a secret")
+
     def test_a_fingerprint_change_repairs_a_commit_less_base_entry_without_using_it(self):
         self.write(policy.IGNORED, f"{policy.POLICY_DIR}/notes.txt:github-pat:1\n")
         self.commit()
