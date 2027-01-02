@@ -1,0 +1,35 @@
+name: workers-rollback self-test
+
+# Runs the Workers rollback's unit tests (every refusal and escalation fails as well as passes, and the owner's
+# revert command against a real Git repository), with 100% line and branch coverage.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workers-rollback-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: workers-rollback self-test
+    # This repository is public: its own jobs run on GitHub-hosted runners (EQS §1 rule 12).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: unit tests, 100% line and branch coverage
+        run: |
+          python3 -I -m pip install --quiet --disable-pip-version-check coverage==7.6.10
+          python3 -I -m coverage run --branch --source=workers-rollback -m unittest discover -s workers-rollback/tests -v
+          python3 -I -m coverage report -m --fail-under=100 --include='workers-rollback/rollback.py'

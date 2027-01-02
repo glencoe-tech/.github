@@ -1,0 +1,188 @@
+name: Workers rollback
+
+# Native rollback of a Workers Builds site after its post-deploy smoke check fails on main's head (workers-rollback/).
+# Called from the site's locked caller workflow with one input that matters, the smoke run's ID; everything else is
+# read back from the API. The decision and the restore run this repository's code at the commit the caller pinned
+# (`job.workflow_sha`), never the site's: the failed commit neither decides nor performs its own rollback. The only
+# code from the site that runs is its build and smoke check, in the credential-free `reprobe` job.
+
+on:
+  workflow_call:
+    inputs:
+      run-id:
+        description: "The post-deploy-smoke run whose completion triggered this"
+        required: true
+        type: string
+      worker:
+        description: "The Worker script name"
+        required: true
+        type: string
+      account-id:
+        description: "The Cloudflare account that holds the Worker"
+        required: true
+        type: string
+      smoke-workflow:
+        description: "Path of the site's post-deploy smoke workflow"
+        required: true
+        type: string
+      smoke-job:
+        description: "Name of its smoke job"
+        required: true
+        type: string
+      smoke-step:
+        description: "Name of the step whose conclusion is the verdict"
+        required: true
+        type: string
+      build:
+        description: "Shell command that builds the failed commit for the re-probes"
+        required: true
+        type: string
+      probe:
+        description: "Shell command that checks the live site against that build; exit 0 is PASS"
+        required: true
+        type: string
+      environment:
+        description: "The site's main-only environment holding CF_ROLLBACK_TOKEN"
+        required: true
+        type: string
+      probe-runner:
+        description: "Runner label for the credential-free re-probes"
+        required: true
+        type: string
+    outputs:
+      decision:
+        description: "rollback, refuse or escalate (assessment)"
+        value: ${{ jobs.assess.outputs.decision }}
+      verdict:
+        description: "The assessment, as JSON"
+        value: ${{ jobs.assess.outputs.verdict }}
+      parent:
+        description: "The restored commit"
+        value: ${{ jobs.assess.outputs.parent }}
+      passes:
+        description: "Re-probes that passed, of 3"
+        value: ${{ jobs.reprobe.outputs.passes }}
+      restore-status:
+        description: "restored, refused or escalated"
+        value: ${{ jobs.restore.outputs.status }}
+      restore-reason:
+        description: "Why the restore was refused or escalated"
+        value: ${{ jobs.restore.outputs.reason }}
+      deployment:
+        description: "The rollback deployment's ID"
+        value: ${{ jobs.restore.outputs.deployment }}
+      restored-at:
+        description: "When the restored version went live"
+        value: ${{ jobs.restore.outputs.restored_at }}
+
+permissions: {}
+
+jobs:
+  assess:
+    name: assess
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # commits: main's head and the failed commit's parents
+      actions: read # the smoke runs and their jobs
+      checks: read # the smoke job's annotation: commit, Workers version, verdict
+      issues: read # an issue for this commit means it was already handled
+    outputs:
+      decision: ${{ steps.assess.outputs.decision }}
+      verdict: ${{ steps.assess.outputs.verdict }}
+      sha: ${{ steps.assess.outputs.sha }}
+      parent: ${{ steps.assess.outputs.parent }}
+    steps:
+      - name: this repository at the called commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rollback-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: assess
+        id: assess
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          SMOKE_WORKFLOW: ${{ inputs.smoke-workflow }}
+          SMOKE_JOB: ${{ inputs.smoke-job }}
+          SMOKE_STEP: ${{ inputs.smoke-step }}
+        run: python3 -I rollback-tools/workers-rollback/rollback.py assess
+
+  reprobe:
+    name: re-probe with backoff
+    needs: assess
+    if: needs.assess.outputs.decision == 'rollback'
+    runs-on: ${{ inputs.probe-runner }}
+    # One build, then three probes 1, 2 and 4 minutes apart.
+    timeout-minutes: 30
+    permissions:
+      contents: read # check out the failed commit to build it
+    outputs:
+      passes: ${{ steps.probe.outputs.passes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.assess.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: build and probe three times
+        id: probe
+        env:
+          BUILD: ${{ inputs.build }}
+          PROBE: ${{ inputs.probe }}
+        run: |
+          set -uo pipefail
+          bash -c "$BUILD" || { echo "::error::cannot build the failed commit"; exit 1; }
+          passes=0
+          # Every probe runs: a regression that passes once in three is flapping, and is escalated, never dropped.
+          for pause in 60 120 240; do
+            sleep "$pause"
+            if bash -c "$PROBE"; then passes=$((passes + 1)); fi
+          done
+          echo "passes=$passes" >> "$GITHUB_OUTPUT"
+
+  restore:
+    name: restore the previous version
+    needs: [assess, reprobe]
+    if: needs.assess.outputs.decision == 'rollback' && needs.reprobe.outputs.passes == '0'
+    environment: ${{ inputs.environment }}
+    # A credential job: a fresh GitHub-hosted VM, never the runner pool that runs pull-request code (EQS §1 rule 12).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # main's head, re-checked at action time
+    outputs:
+      status: ${{ steps.restore.outputs.status }}
+      reason: ${{ steps.restore.outputs.reason }}
+      deployment: ${{ steps.restore.outputs.deployment }}
+      restored_at: ${{ steps.restore.outputs.restored_at }}
+    steps:
+      - name: this repository at the called commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rollback-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: restore
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_TOKEN: ${{ secrets.CF_ROLLBACK_TOKEN }}
+          CF_ACCOUNT: ${{ inputs.account-id }}
+          WORKER: ${{ inputs.worker }}
+          REPO: ${{ github.repository }}
+          VERDICT: ${{ needs.assess.outputs.verdict }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I rollback-tools/workers-rollback/rollback.py restore

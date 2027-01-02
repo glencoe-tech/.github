@@ -1,0 +1,87 @@
+name: Workers rollback record
+
+# The record of a Workers rollback (workers-rollback/): one issue for the owner with the reconciling revert as one
+# command and the quarantine entries, an OSV check of the restored lockfile, and the HQ fact when the site's
+# environment holds a signing key. Runs this repository's code at the called commit; reads the site's lockfiles
+# through the API, never by running its code. Red whenever a person must act.
+
+on:
+  workflow_call:
+    inputs:
+      verdict:
+        description: "workers-rollback.yml's verdict output"
+        required: true
+        type: string
+      passes:
+        description: "Re-probes that passed"
+        required: false
+        type: string
+        default: ""
+      restore-status:
+        description: "restored, refused or escalated"
+        required: false
+        type: string
+        default: ""
+      restore-reason:
+        description: "Why the restore was refused or escalated"
+        required: false
+        type: string
+        default: ""
+      deployment:
+        description: "The rollback deployment's ID"
+        required: false
+        type: string
+        default: ""
+      restored-at:
+        description: "When the restored version went live"
+        required: false
+        type: string
+        default: ""
+      verify:
+        description: "The post-deploy smoke verdict on the restored commit"
+        required: false
+        type: string
+        default: ""
+      environment:
+        description: "The site's main-only environment, which may hold HQ_SIGNING_KEY"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  record:
+    name: record
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # both lockfiles, through the contents API
+      issues: write # the owner's issue: the record, the reconciling command, the quarantine entries
+    steps:
+      - name: this repository at the called commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rollback-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERDICT: ${{ inputs.verdict }}
+          PASSES: ${{ inputs.passes }}
+          RESTORE_STATUS: ${{ inputs.restore-status }}
+          RESTORE_REASON: ${{ inputs.restore-reason }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          RESTORED_AT: ${{ inputs.restored-at }}
+          VERIFY: ${{ inputs.verify }}
+          HQ_SIGNING_KEY: ${{ secrets.HQ_SIGNING_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          python3 -I rollback-tools/workers-rollback/rollback.py record | tee -a "$GITHUB_STEP_SUMMARY"
