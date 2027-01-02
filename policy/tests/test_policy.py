@@ -546,7 +546,8 @@ class Secrets(Repository):
 
     def test_a_lock_digest_is_not_a_secret(self):
         # generic-api-key reads `"deploy-api.yml": "<sha256>"` as a key named *api*; the policy's own digest is not one.
-        digests = {"deploy-api.yml": hashlib.sha256(b"deploy").hexdigest(), "Api-Contract.YAML": hashlib.sha256(b"contract").hexdigest()}
+        digests = {"deploy-api.yml": hashlib.sha256(b"deploy").hexdigest(), "Api-Contract.YAML": hashlib.sha256(b"contract").hexdigest(),
+                   "release-api.yml": [hashlib.sha256(b"old").hexdigest(), hashlib.sha256(b"new").hexdigest()]}
         for indent in (None, 2):
             with self.subTest(indent=indent):
                 git(self.dir, "checkout", "-q", "-B", "main", "base")
@@ -563,11 +564,14 @@ class Secrets(Repository):
         digest = {"deploy-api.yml": hashlib.sha256(b"deploy").hexdigest()}
         planted = {
             # Each is what a leak in or near the contract looks like; the real digest beside it stays excepted.
-            "a high-entropy value under a workflow name": (policy.CONTRACT, self.contract_text({**digest, "deploy-api.yml": mixed})),
+            "a high-entropy value under a workflow name": (policy.CONTRACT, self.contract_text({**digest, "ci-api.yml": mixed})),
             "a hex value under a name that is no workflow": (policy.CONTRACT, self.contract_text({**digest, "api_key": hexkey})),
+            "upper-case hex under a workflow name": (policy.CONTRACT, self.contract_text({**digest, "ci-api.yml": hexkey.upper()})),
+            "65 hex characters under a workflow name": (policy.CONTRACT, self.contract_text({**digest, "ci-api.yml": hexkey + "a"})),
             "a GitHub token in the contract": (policy.CONTRACT, self.contract_text(digest, {"note": self.LEAK.split("'")[1]})),
             "the digest shape in another file": (policy.POLICY_DIR + "/contract.copy.json", self.contract_text(digest)),
             "the digest shape outside the policy directory": ("contract.json", self.contract_text(digest)),
+            "the digest shape in a nested copy of the path": ("x/" + policy.CONTRACT, self.contract_text(digest)),
         }
         for name, (path, text) in planted.items():
             with self.subTest(name):
