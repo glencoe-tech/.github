@@ -1109,6 +1109,34 @@ class Census(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue()), ["python"])
 
 
+class DeclaresNothing(unittest.TestCase):
+    """Only comments and whitespace declare nothing; anything else in the file is a declaration to check."""
+
+    CASES = {
+        "": True,
+        '/// <reference types="vite/client" />\n': True,
+        '\ufeff// a\r\n/* b\n c */\t/// <reference path="x.d.ts"/>': True,
+        "/* unterminated": False,
+        "declare const v: number;\n": False,
+        '/// <reference types="vite/client" />\nexport {};\n': False,
+        "/* a */ x": False,
+        "// a\nx": False,
+        "\u00a0": False,
+        "\x1c": False,
+    }
+
+    def test_only_comments_and_whitespace_declare_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "env.d.ts"
+            for text, expected in self.CASES.items():
+                with self.subTest(text=text):
+                    path.write_text(text, encoding="utf-8")
+                    self.assertIs(qp._declares_nothing(path), expected)
+            path.write_bytes(b"// \xff\n")
+            self.assertFalse(qp._declares_nothing(path), "undecodable bytes are not read as comments")
+            self.assertFalse(qp._declares_nothing(Path(directory) / "missing.d.ts"))
+
+
 class SuppressionCalibration(unittest.TestCase):
     """Directives a tool needs are not suppressions (CTO, 2026-12-17: "distinguish actual suppression from
     necessary compiler, test and build directives"). Each case was measured on the estate's repositories;
@@ -2910,6 +2938,39 @@ class LiveTypeCoverage(unittest.TestCase):
             config = self.CONFIG.replace('"skipLibCheck": true', '"skipLibCheck": false')
             repo = self.repo(directory, {"tsconfig.json": config, "src/env.d.ts": declaration, "src/a.ts": self.GOOD})
             self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("tsc:TS2304", "src/env.d.ts", 1)])
+
+    VITE_ENV = '/// <reference types="vite/client" />\n'
+    LIB = '/// <reference lib="es2022" />\n'
+
+    def test_a_declaration_file_of_references_only_declares_nothing_to_check(self) -> None:
+        """Vite's src/vite-env.d.ts under skipLibCheck: only comments, so skipLibCheck skips no declaration."""
+        cases = {
+            "references and comments": ("// env\n/* types */\n" + self.LIB + "/// a note\n", []),
+            "reference and a declaration": (self.LIB + "declare const v: number;\n",
+                                            [("gecq:not-type-checked", "src/env.d.ts", 1)]),
+            "a declaration only": ("export declare const v: number;\n", [("gecq:not-type-checked", "src/env.d.ts", 1)]),
+            "a declaration after a comment closes": ("/* a */ declare const v: number;\n",
+                                                     [("gecq:not-type-checked", "src/env.d.ts", 1)]),
+            # skipLibCheck also hides an unresolved reference; what it would have declared stays missing in checked code.
+            "an unresolved reference": ('/// <reference types="missing" />\n', [("tsc:TS2304", "src/a.ts", 1)]),
+        }
+        for case, (text, expected) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                user = "export const e = missingGlobal;\n" if case == "an unresolved reference" else self.GOOD
+                repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": user, "src/env.d.ts": text})
+                self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), expected)
+
+    def test_a_reference_only_declaration_file_still_needs_a_project(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG, "src/a.ts": self.GOOD, "types/env.d.ts": self.VITE_ENV})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "types/env.d.ts", 1)])
+
+    def test_a_declaration_file_a_reference_pulls_in_is_judged_itself(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"tsconfig.json": self.CONFIG.replace('["src"]', '["src/a.ts", "src/env.d.ts"]'),
+                                         "src/a.ts": self.GOOD, "src/env.d.ts": '/// <reference path="../types/real.d.ts" />\n',
+                                         "types/real.d.ts": "declare const v: number;\n"})
+            self.assertEqual(self.run_ids(repo, {"types", "type-coverage"}), [("gecq:not-type-checked", "types/real.d.ts", 1)])
 
     def test_a_tsconfig_cannot_turn_off_strict_builtin_iterator_return(self) -> None:
         config = self.CONFIG.replace('"strict": true', '"strict": true, "strictBuiltinIteratorReturn": false, "lib": ["ES2022"]')

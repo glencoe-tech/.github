@@ -545,6 +545,9 @@ dependencies must be present, as for the root.
   its own directory, with findings named from the repository root. A file none of those projects
   checks is `gecq:not-type-checked`: outside every package, excluded, reachable only from a tsconfig in a
   directory with no TypeScript of its own, or a declaration file (`.d.ts`) under `skipLibCheck`. A
+  declaration file of comments only, such as Vite's `/// <reference types="vite/client" />`, declares nothing
+  to check and counts as checked; a file it references is judged on its own, and one declaration makes it a
+  finding. Under `skipLibCheck` tsc does not report a reference it cannot resolve. A
   solution-style tsconfig (`"files": []`, no `include`, with `references`) checks nothing itself and
   `tsc -p` does not follow its references, so qp checks the projects it references instead, recursively
   (Vite's `tsconfig.app.json` and `tsconfig.node.json`, or a monorepo's packages), each with `-p <file>`.
