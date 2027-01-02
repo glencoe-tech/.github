@@ -33,3 +33,28 @@ jobs:
           python3 -I -m pip install --quiet --disable-pip-version-check coverage==7.6.10
           python3 -I -m coverage run --branch --source=workers-rollback -m unittest discover -s workers-rollback/tests -v
           python3 -I -m coverage report -m --fail-under=100 --include='workers-rollback/rollback.py'
+
+  lint:
+    name: workers-rollback workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: zizmor (the policy's pinned build and flags) and actionlint
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          bash policy/install-tools.sh "$bin"
+          archive="$(mktemp)"
+          curl -fsSL --retry 6 --retry-all-errors -o "$archive" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check --strict -
+          tar -xzf "$archive" -C "$bin" actionlint
+          files=(.github/workflows/workers-rollback.yml .github/workflows/workers-rollback-record.yml
+            .github/workflows/workers-rollback-selftest.yml)
+          "$bin/zizmor" --offline --no-config --no-ignores --persona=pedantic "${files[@]}"
+          # actionlint 1.7.12, the latest release, predates the job.workflow_repository/workflow_sha context.
+          "$bin/actionlint" -config-file quality-profiles/github-actions/actionlint.yaml \
+            -ignore 'property "workflow_(repository|sha)" is not defined' "${files[@]}"

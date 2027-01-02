@@ -25,6 +25,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -115,8 +116,32 @@ def wait(gh, repo: str, workflow: str, sha: str, sleep=time.sleep) -> dict:
     raise Stop("escalate", f"no completed {name} run for {sha} after {WAIT_POLLS * WAIT_PAUSE // 60} minutes")
 
 
+BUILD_APP = "cloudflare-workers-and-pages"
+VERSION_LINE = re.compile(r"^Version ID: *([0-9a-f-]{36})\s*$", re.M)
+
+
+def build_version(gh, repo: str, sha: str, check: str) -> str | None:
+    """The Workers version Cloudflare's own check run reports for `sha`'s latest successful build, else None.
+
+    Written by the Workers Builds app, never by a job of the site's, so no code in the failed commit can set it.
+    """
+    runs = (gh("GET", f"repos/{repo}/commits/{sha}/check-runs?check_name={urllib.parse.quote(check)}&per_page=100")
+            or {}).get("check_runs") or []
+    runs = sorted((r for r in runs if (r.get("app") or {}).get("slug") == BUILD_APP and r.get("name") == check),
+                  key=lambda r: (str(r.get("started_at")), r.get("id") or 0))
+    if not runs or runs[-1].get("conclusion") != "success":
+        return None
+    m = VERSION_LINE.search(str((runs[-1].get("output") or {}).get("summary")))
+    return m.group(1) if m and UUID.fullmatch(m.group(1)) else None
+
+
 def marker(sha: str) -> str:
     return f"<!-- workers-rollback:{sha} -->"
+
+
+def transient_marker(sha: str) -> str:
+    """A different marker: a transient record must not count as this commit's one automatic rollback."""
+    return f"<!-- workers-rollback-transient:{sha} -->"
 
 
 def assess(gh, repo: str, run_id: int, cfg: dict) -> dict:
@@ -136,8 +161,8 @@ def _assess(gh, repo, run_id, cfg):
     seen = smoke(gh, repo, run_id, cfg["job"], cfg["step"])
     if seen["step"] != "failure" or seen["verdict"] != "FAIL":
         raise Stop("refuse", f"the smoke step did not fail ({seen['step']}, verdict {seen['verdict']}): no regression")
-    if seen["sha"] != sha or not seen["version"]:
-        raise Stop("escalate", f"the smoke run checked {seen['sha']} version {seen['version']}, not a version of {sha}")
+    if seen["sha"] != sha:
+        raise Stop("escalate", f"the smoke run annotated {seen['sha']}, not the run's commit {sha}")
     head = (gh("GET", f"repos/{repo}/commits/main") or {}).get("sha")
     if head != sha:
         raise Stop("refuse", f"stale: main is now {head}; its own check decides")
@@ -152,25 +177,32 @@ def _assess(gh, repo, run_id, cfg):
     name = cfg["workflow"].rsplit("/", 1)[-1]
     runs = (gh("GET", f"repos/{repo}/actions/workflows/{name}/runs?head_sha={parent}&event=push&per_page=20")
             or {}).get("workflow_runs") or []
-    previous = None
-    for r in runs:
-        ok = smoke(gh, repo, r.get("id"), cfg["job"], cfg["step"])
-        if ok["step"] == "success" and ok["verdict"] == "PASS" and ok["sha"] == parent and ok["version"]:
-            previous = ok["version"]
-            break
-    if previous is None:
-        raise Stop("escalate", f"the previous commit {parent} has no verified deploy with a recorded version")
-    if previous == seen["version"]:
-        raise Stop("escalate", f"the failed and the verified deploy report the same version {previous}")
+    verified = next((ok for ok in (smoke(gh, repo, r.get("id"), cfg["job"], cfg["step"]) for r in runs)
+                     if ok["step"] == "success" and ok["verdict"] == "PASS" and ok["sha"] == parent), None)
+    if verified is None:
+        raise Stop("escalate", f"the previous commit {parent} has no verified deploy")
+    # Both versions come from Cloudflare's check runs, not from the annotations, which the smoke job's code can write.
+    failed, previous = build_version(gh, repo, sha, cfg["check"]), build_version(gh, repo, parent, cfg["check"])
+    if not failed or not previous:
+        raise Stop("escalate", f"no successful Workers Build version for {sha if not failed else parent}")
+    for note, built, commit in ((seen["version"], failed, sha), (verified["version"], previous, parent)):
+        if note and note != built:
+            raise Stop("escalate", f"the smoke check of {commit} annotated version {note}; Cloudflare built {built}")
+    if previous == failed:
+        raise Stop("escalate", f"the failed and the verified commit have the same version {previous}")
     return {"decision": "rollback", "reason": "confirmed smoke FAIL of main's head", "smoke_run": run_id, "sha": sha,
-            "parent": parent, "merge": len(parents) > 1, "failed_version": seen["version"],
+            "parent": parent, "merge": len(parents) > 1, "failed_version": failed,
             "previous_version": previous, "failed_at": seen["at"]}
 
 
-def live(deployments: list) -> str | None:
-    """The version serving 100% in the latest deployment, else None (a split, or none)."""
-    versions = (deployments[0].get("versions") or []) if deployments else []
+def live(deployments: list, index: int = 0) -> str | None:
+    """The version serving 100% in the deployment at `index` (0 is the latest), else None (a split, or none)."""
+    versions = (deployments[index].get("versions") or []) if len(deployments) > index else []
     return str(versions[0].get("version_id")) if len(versions) == 1 and versions[0].get("percentage") == 100 else None
+
+
+def read_deployments(cf) -> list:
+    return (cf("GET", "deployments") or {}).get("deployments") or []
 
 
 def when(text: str) -> datetime.datetime:
@@ -182,7 +214,10 @@ def restore(gh, cf, repo: str, v: dict, now: datetime.datetime, run_url: str) ->
     head = (gh("GET", f"repos/{repo}/commits/main") or {}).get("sha")
     if head != v["sha"]:
         raise Stop("refuse", f"stale at action time: main is now {head}")
-    deployments = (cf("GET", "deployments") or {}).get("deployments") or []
+    try:
+        deployments = read_deployments(cf)
+    except RuntimeError as e:
+        raise Stop("escalate", f"cannot read the deployment history ({e}); nothing was changed") from None
     for d in deployments:
         message = str((d.get("annotations") or {}).get("workers/message", ""))
         if message.startswith(f"auto-rollback of {v['sha'][:12]}"):
@@ -192,14 +227,31 @@ def restore(gh, cf, repo: str, v: dict, now: datetime.datetime, run_url: str) ->
     current = live(deployments)
     if current != v["failed_version"]:
         raise Stop("refuse", f"stale at action time: live is {current or 'a split deployment'}, not {v['failed_version']}")
+    # The restore target must be exactly what served before the failed deploy: anything in between (an out-of-band
+    # deploy, a gradual rollout) means the history is not what the build checks say, and a person decides.
+    before = live(deployments, 1)
+    if before != v["previous_version"]:
+        raise Stop("escalate", f"the deployment before {current} served {before or 'a split or nothing'}, not the "
+                               f"verified {v['previous_version']}; nothing was changed")
     # Never `force`: Cloudflare then refuses to roll back past a secret change, and a person decides.
-    cf("POST", "deployments", {"strategy": "percentage",
-                               "versions": [{"version_id": v["previous_version"], "percentage": 100}],
-                               "annotations": {"workers/message": f"auto-rollback of {v['sha'][:12]} to "
-                                                                  f"{v['parent'][:12]} ({run_url})"[:1000]}})
-    after = (cf("GET", "deployments") or {}).get("deployments") or []
+    try:
+        cf("POST", "deployments", {"strategy": "percentage",
+                                   "versions": [{"version_id": v["previous_version"], "percentage": 100}],
+                                   "annotations": {"workers/message": f"auto-rollback of {v['sha'][:12]} to "
+                                                                      f"{v['parent'][:12]} ({run_url})"[:1000]}})
+    except RuntimeError as e:
+        posted = f"the rollback deployment failed ({e})"
+    else:
+        posted = ""
+    try:
+        after = read_deployments(cf)
+    except RuntimeError as e:
+        raise Stop("escalate", f"{posted or 'the rollback deployment was accepted'}, and reading the result back failed "
+                               f"({e}): the live version is unknown") from None
     if live(after) != v["previous_version"]:
-        raise Stop("escalate", f"the rollback did not take: live is {live(after)}")
+        raise Stop("escalate", f"{posted or 'the rollback did not take'}: live is {live(after) or 'a split'}")
+    if posted:
+        raise Stop("escalate", f"{posted}, yet live is now the restored {live(after)}: check the deployment history")
     return {"deployment": str(after[0].get("id")), "restored_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
@@ -336,12 +388,32 @@ def issue_body(repo: str, e: dict, status: str, why: str, changes, vulns, entrie
     return "\n".join(lines)
 
 
+def record_transient(gh, repo: str, e: dict, why: str, out) -> int:
+    """A low-priority issue, once per commit: the site failed its check, then passed all re-probes untouched."""
+    v = e["verdict"]
+    sha = str(v.get("sha", ""))
+    issues = gh("GET", f"repos/{repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100") or []
+    if any(transient_marker(sha) in str(i.get("body")) for i in issues):
+        out(f"transient failure of {sha} already recorded")
+        return 0
+    issue = gh("POST", f"repos/{repo}/issues", {
+        "title": f"[low priority] {repo.split('/')[1]} {sha[:12]}: transient post-deploy smoke failure"[:250],
+        "body": "\n".join([transient_marker(sha), f"**Low priority, no action taken**: {why}.", "",
+                           f"- run: {e['run_url']}", f"- commit: `{sha}` (Workers version `{v.get('failed_version')}`)",
+                           "", "Nothing was rolled back. Repeated transient failures point at a flaky check or an "
+                           "unstable dependency: look if this recurs."])})
+    out(f"issue: {issue.get('html_url')}")
+    return 0
+
+
 def record(gh, raw, post, repo: str, e: dict, now: datetime.datetime, hq_key: str, producer: str, out=print) -> int:
     status, why = outcome(e)
     v = e["verdict"]
     out(f"{status}: {why}")
-    if status in ("refuse", "transient"):
+    if status == "refuse":
         return 0
+    if status == "transient":
+        return record_transient(gh, repo, e, why, out)
     changes, vulns, entries = [], [], []
     if v.get("sha") and v.get("parent"):
         before, after = raw(v["parent"]), raw(v["sha"])
@@ -413,7 +485,8 @@ def main(argv, env=os.environ, make_gh=github, make_cf=cloudflare, post=None, no
         run_id = need(env, "RUN_ID")
         if not re.fullmatch(r"[0-9]{1,20}", run_id):
             raise SystemExit("RUN_ID must be a run ID")
-        cfg = {"workflow": need(env, "SMOKE_WORKFLOW"), "job": need(env, "SMOKE_JOB"), "step": need(env, "SMOKE_STEP")}
+        cfg = {"workflow": need(env, "SMOKE_WORKFLOW"), "job": need(env, "SMOKE_JOB"), "step": need(env, "SMOKE_STEP"),
+               "check": need(env, "BUILD_CHECK")}
         v = assess(gh, repo, int(run_id), cfg)
         out(json.dumps(v, sort_keys=True))
         output({"decision": v["decision"], "verdict": v, "sha": v.get("sha", ""), "parent": v.get("parent", "")}, env)

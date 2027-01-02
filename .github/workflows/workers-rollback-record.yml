@@ -65,7 +65,15 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: rollback-tools
+          fetch-depth: 0
           persist-credentials: false
+      - name: the called commit is on glencoe-tech/.github main
+        env:
+          TOOLS: ${{ job.workflow_repository }}
+        run: |
+          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
+          git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"

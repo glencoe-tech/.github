@@ -21,7 +21,9 @@ REPO = "glencoe-tech/site"
 SHA, PARENT, OTHER = "a" * 40, "b" * 40, "c" * 40
 V_FAIL, V_PREV = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 NOW = datetime.datetime(2027, 1, 2, 12, 0, tzinfo=datetime.timezone.utc)
-CFG = {"workflow": ".github/workflows/post-deploy-smoke.yml", "job": "smoke site", "step": "Smoke check"}
+V_OOB = "33333333-3333-3333-3333-333333333333"
+CFG = {"workflow": ".github/workflows/post-deploy-smoke.yml", "job": "smoke site", "step": "Smoke check",
+       "check": "Workers Builds: site"}
 RUN_URL = "https://github.com/glencoe-tech/site/actions/runs/1"
 
 
@@ -66,6 +68,20 @@ def notes(sha, version, verdict):
             {"title": "post-deploy-smoke", "message": f"sha={sha} version={version} verdict={verdict}"}]
 
 
+def builds(*items):
+    """Check runs on a commit: (app slug, name, conclusion, summary, started_at)."""
+    return {"check_runs": [{"id": n, "app": {"slug": a}, "name": name, "conclusion": c, "started_at": t,
+                            "output": {"summary": summary}} for n, (a, name, c, summary, t) in enumerate(items)]}
+
+
+def build(version, conclusion="success", t="2027-01-02T10:00:00Z"):
+    return (rb.BUILD_APP, CFG["check"], conclusion, f"Deployed.\nVersion ID: {version}\nBuild ID: x", t)
+
+
+def checks_path(sha):
+    return f"repos/{REPO}/commits/{sha}/check-runs?check_name=Workers%20Builds%3A%20site&per_page=100"
+
+
 def gh(**over):
     routes = {
         f"repos/{REPO}/actions/runs/7": {"path": CFG["workflow"], "event": "push", "head_branch": "main",
@@ -81,6 +97,10 @@ def gh(**over):
         f"repos/{REPO}/check-runs/80/annotations?per_page=100": [],
         f"repos/{REPO}/actions/runs/9/jobs?per_page=100": jobs("success", 90),
         f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, V_PREV, "PASS"),
+        # Cloudflare's own check runs: another app's run and an earlier failed build are ignored.
+        checks_path(SHA): builds(build(V_FAIL, "failure", "2027-01-02T09:00:00Z"), build(V_FAIL),
+                                 ("other-app", CFG["check"], "success", f"Version ID: {V_OOB}", "2027-01-02T11:00:00Z")),
+        checks_path(PARENT): builds(build(V_PREV)),
     }
     routes.update({k.replace("__", "/"): v for k, v in over.items()})
     return Fake(routes)
@@ -109,16 +129,25 @@ class Assess(unittest.TestCase):
             ({f"{run}/jobs?per_page=100": {}}, "refuse", "did not fail (None"),
             ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": []}, "refuse", "verdict None"),
             ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(OTHER, V_FAIL, "FAIL")}, "escalate",
-             "not a version of"),
-            ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(SHA, "", "FAIL")}, "escalate",
-             "version None"),
+             "not the run's commit"),
             ({f"repos/{REPO}/commits/main": {"sha": OTHER}}, "refuse", "stale: main is now"),
             ({f"repos/{REPO}/commits/{SHA}": {}}, "escalate", "no first parent"),
             ({f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100":
               [{"number": 4, "body": rb.marker(SHA)}]}, "refuse", "already handled (issue #4)"),
             ({f"repos/{REPO}/actions/workflows/post-deploy-smoke.yml/runs?head_sha={PARENT}&event=push&per_page=20":
               {}}, "escalate", "no verified deploy"),
-            ({f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, V_FAIL, "PASS")}, "escalate",
+            # The versions are Cloudflare's, never the annotations': a disagreeing annotation stops everything.
+            ({f"repos/{REPO}/check-runs/70/annotations?per_page=100": notes(SHA, V_OOB, "FAIL")}, "escalate",
+             f"annotated version {V_OOB}; Cloudflare built {V_FAIL}"),
+            ({f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, V_OOB, "PASS")}, "escalate",
+             f"annotated version {V_OOB}; Cloudflare built {V_PREV}"),
+            ({checks_path(SHA): builds(build(V_FAIL), build(V_OOB, "failure", "2027-01-02T11:00:00Z"))}, "escalate",
+             f"no successful Workers Build version for {SHA}"),
+            ({checks_path(SHA): {}}, "escalate", f"no successful Workers Build version for {SHA}"),
+            ({checks_path(PARENT): builds((rb.BUILD_APP, CFG["check"], "success", "no version here", "t"))},
+             "escalate", f"no successful Workers Build version for {PARENT}"),
+            ({checks_path(PARENT): builds(build(V_FAIL)),
+              f"repos/{REPO}/check-runs/90/annotations?per_page=100": notes(PARENT, "none", "PASS")}, "escalate",
              "same version"),
         ]
         for over, decision, reason in cases:
@@ -128,6 +157,12 @@ class Assess(unittest.TestCase):
                 v = rb.assess(fake, REPO, 7, CFG)
                 self.assertEqual(v["decision"], decision)
                 self.assertIn(reason, v["reason"])
+
+    def test_annotations_without_a_version_still_use_cloudflares_versions(self):
+        fake = gh()
+        fake.routes[f"repos/{REPO}/check-runs/70/annotations?per_page=100"] = notes(SHA, "none", "FAIL")
+        v = rb.assess(fake, REPO, 7, CFG)
+        self.assertEqual((v["decision"], v["failed_version"], v["previous_version"]), ("rollback", V_FAIL, V_PREV))
 
     def test_a_single_parent_commit_is_not_a_merge(self):
         fake = gh()
@@ -143,10 +178,27 @@ def deployments(*items):
 V = {"sha": SHA, "parent": PARENT, "failed_version": V_FAIL, "previous_version": V_PREV}
 
 
-def cf_fake(before, after=None):
+LIVE = ("d1", V_FAIL, 100, None, "2027-01-02T11:00:00Z")
+PREV = ("d0", V_PREV, 100, None, "2026-12-20T00:00:00Z")
+RESTORED = deployments(("d2", V_PREV, 100, "auto", "2027-01-02T12:00:00Z"), LIVE, PREV)
+
+
+def seq(*items):
+    """Answers in order; an exception is raised."""
+    it = iter(items)
+
+    def answer():
+        item = next(it)
+        if isinstance(item, Exception):
+            raise item
+        return item
+    return answer
+
+
+def cf_fake(before, after=None, post=None):
     """Cloudflare's deployments: `before` on the first read, `after` (the restored version by default) on the second."""
-    answers = iter([before, after or deployments(("d2", V_PREV, 100, "auto", "2027-01-02T12:00:00Z"))])
-    return Fake({"deployments": lambda: next(answers), "POST deployments": {}})
+    return Fake({"deployments": seq(before, RESTORED if after is None else after),
+                 "POST deployments": post if post is not None else {}})
 
 
 class Restore(unittest.TestCase):
@@ -154,7 +206,8 @@ class Restore(unittest.TestCase):
 
     def test_restores_the_previous_version_without_force_after_checking_main_and_what_is_live(self):
         cf = self.cf(deployments(("d1", V_FAIL, 100, "Workers Builds", "2027-01-02T11:00:00Z"),
-                                 ("d0", V_PREV, 100, "auto-rollback of 0123456789ab to x", "2026-12-01T00:00:00Z")))
+                                 ("d0", V_PREV, 100, "auto-rollback of 0123456789ab to x", "2026-12-01T00:00:00Z"),
+                                 ("dz", V_OOB, 100, None, "2026-11-01T00:00:00Z")))
         self.assertEqual(rb.restore(gh(), cf, REPO, V, NOW, RUN_URL),
                          {"deployment": "d2", "restored_at": "2027-01-02T12:00:00Z"})
         (post,) = [c for c in cf.calls if c[0] == "POST"]
@@ -164,7 +217,9 @@ class Restore(unittest.TestCase):
         self.assertTrue(post[2]["annotations"]["workers/message"].startswith(f"auto-rollback of {SHA[:12]} to "))
 
     def test_refusals_and_escalations_at_action_time(self):
-        live = ("d1", V_FAIL, 100, None, "2027-01-02T11:00:00Z")
+        live = LIVE
+        down = RuntimeError("GET deployments: HTTP 503")
+        failed_post = RuntimeError("POST deployments: HTTP 500")
         cases = [
             (gh(**{key(f"repos/{REPO}/commits/main"): {"sha": OTHER}}), self.cf(deployments(live)), "refuse", "main is now"),
             (gh(), self.cf(deployments(live, ("d0", V_PREV, 100, f"auto-rollback of {SHA[:12]} to b", "2027-01-01T00:00:00Z"))),
@@ -174,7 +229,24 @@ class Restore(unittest.TestCase):
             (gh(), self.cf(deployments(("d1", V_PREV, 100, None, "2027-01-02T11:00:00Z"))), "refuse", f"live is {V_PREV}"),
             (gh(), self.cf(deployments(("d1", V_FAIL, 50, None, "2027-01-02T11:00:00Z"))), "refuse", "split deployment"),
             (gh(), self.cf({}), "refuse", "split deployment"),
-            (gh(), self.cf(deployments(live), deployments(live)), "escalate", "did not take"),
+            (gh(), self.cf(deployments(live, PREV), deployments(live, PREV)), "escalate", "did not take"),
+            # The target must be exactly the 100% deployment immediately before the failed one.
+            (gh(), self.cf(deployments(live, ("dx", V_OOB, 100, "wrangler", "2027-01-01T00:00:00Z"), PREV)),
+             "escalate", f"served {V_OOB}, not the verified {V_PREV}"),
+            (gh(), self.cf(deployments(live, ("dx", V_PREV, 90, None, "2027-01-01T00:00:00Z"))), "escalate",
+             "served a split or nothing"),
+            (gh(), self.cf(deployments(live)), "escalate", "served a split or nothing"),
+            # Cloudflare errors report the state actually found.
+            (gh(), self.cf(down), "escalate", "cannot read the deployment history (GET deployments: HTTP 503)"),
+            (gh(), self.cf(deployments(live, PREV), deployments(live, PREV), post=failed_post), "escalate",
+             f"the rollback deployment failed (POST deployments: HTTP 500): live is {V_FAIL}"),
+            (gh(), self.cf(deployments(live, PREV), RESTORED, post=failed_post), "escalate",
+             f"yet live is now the restored {V_PREV}"),
+            (gh(), self.cf(deployments(live, PREV), down), "escalate",
+             "the rollback deployment was accepted, and reading the result back failed (GET deployments: HTTP 503): "
+             "the live version is unknown"),
+            (gh(), self.cf(deployments(live, PREV), down, post=failed_post), "escalate",
+             "the rollback deployment failed (POST deployments: HTTP 500), and reading the result back failed"),
         ]
         for g, cf, decision, reason in cases:
             with self.subTest(reason=reason), self.assertRaises(rb.Stop) as caught:
@@ -447,10 +519,24 @@ class Record(unittest.TestCase):
         self.assertEqual(self.go({"verdict": {"decision": "escalate", "reason": "no parent"}}), 1)
         self.assertIn("**ESCALATE**: no parent", self.issue()["body"])
 
-    def test_refusals_and_transients_open_nothing(self):
+    def test_refusals_open_nothing(self):
         self.assertEqual(self.go({"verdict": {"decision": "refuse", "reason": "stale"}}), 0)
-        self.assertEqual(self.go({"verdict": verdict(), "passes": "3"}), 0)
         self.assertEqual(self.gh.calls, [])
+
+    def test_a_transient_failure_gets_one_low_priority_issue_that_does_not_use_up_the_rollback(self):
+        listed = f"repos/{REPO}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100"
+        self.gh.routes[listed] = [{"body": rb.marker(OTHER)}]
+        self.assertEqual(self.go({"verdict": verdict(), "passes": "3"}, key="k"), 0)
+        issue = self.issue()
+        self.assertTrue(issue["title"].startswith(f"[low priority] site {SHA[:12]}: transient"))
+        self.assertIn(rb.transient_marker(SHA), issue["body"])
+        self.assertNotIn(rb.marker(SHA), issue["body"])
+        self.assertEqual(self.posts, [])
+        self.gh.routes[listed] = [{"body": rb.transient_marker(SHA)}]
+        self.gh.calls.clear()
+        self.assertEqual(self.go({"verdict": verdict(), "passes": "3"}), 0)
+        self.assertEqual([c[0] for c in self.gh.calls], ["GET"])
+        self.assertIn(f"transient failure of {SHA} already recorded", self.lines)
 
 
 class Main(unittest.TestCase):
@@ -501,14 +587,15 @@ class Main(unittest.TestCase):
                 rb.main(["wait"], self.env(**env), make_gh=lambda t: Fake({}), out=self.lines.append)
 
     def test_assess_writes_the_decision_and_verdict(self):
-        env = self.env(RUN_ID="7", SMOKE_WORKFLOW=CFG["workflow"], SMOKE_JOB=CFG["job"], SMOKE_STEP=CFG["step"])
+        env = self.env(RUN_ID="7", SMOKE_WORKFLOW=CFG["workflow"], SMOKE_JOB=CFG["job"], SMOKE_STEP=CFG["step"],
+                       BUILD_CHECK=CFG["check"])
         self.assertEqual(rb.main(["assess"], env, make_gh=lambda t: gh(), out=self.lines.append), 0)
         out = self.outputs()
         self.assertEqual((out["decision"], out["sha"], out["parent"]), ("rollback", SHA, PARENT))
         self.assertEqual(json.loads(out["verdict"])["previous_version"], V_PREV)
 
     def test_restore_writes_restored_or_the_refusal(self):
-        cf = cf_fake(deployments(("d1", V_FAIL, 100, None, "2027-01-02T11:00:00Z")))
+        cf = cf_fake(deployments(LIVE, PREV))
         env = self.env(VERDICT=json.dumps(V), CF_TOKEN="c", CF_ACCOUNT="a", WORKER="w")
         self.assertEqual(rb.main(["restore"], env, make_gh=lambda t: gh(), make_cf=lambda *a: cf, now=NOW,
                                  out=self.lines.append), 0)
@@ -552,7 +639,7 @@ class Main(unittest.TestCase):
 
     def test_no_output_file_is_fine_and_defaults_are_the_real_clients(self):
         env = {"REPO": REPO, "GH_TOKEN": "t", "RUN_ID": "7", "SMOKE_WORKFLOW": CFG["workflow"], "SMOKE_JOB": CFG["job"],
-               "SMOKE_STEP": CFG["step"]}
+               "SMOKE_STEP": CFG["step"], "BUILD_CHECK": CFG["check"]}
         self.assertEqual(rb.main(["assess"], env, make_gh=lambda t: gh(), out=self.lines.append), 0)
         with mock.patch.object(rb, "osv_post", return_value="p") as made:
             api = Fake({f"repos/{REPO}/contents/package-lock.json?ref={PARENT}": {},

@@ -40,6 +40,10 @@ on:
         description: "Name of the step whose conclusion is the verdict"
         required: true
         type: string
+      build-check:
+        description: "Name of Cloudflare's Workers Builds check run, whose summary carries the version ID"
+        required: true
+        type: string
       build:
         description: "Shell command that builds the failed commit for the re-probes"
         required: true
@@ -105,7 +109,15 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: rollback-tools
+          fetch-depth: 0
           persist-credentials: false
+      - name: the called commit is on glencoe-tech/.github main
+        env:
+          TOOLS: ${{ job.workflow_repository }}
+        run: |
+          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
+          git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -129,7 +141,7 @@ jobs:
     permissions:
       contents: read # commits: main's head and the failed commit's parents
       actions: read # the smoke runs and their jobs
-      checks: read # the smoke job's annotation: commit, Workers version, verdict
+      checks: read # the smoke job's annotation, and the Workers Builds check runs that carry both versions
       issues: read # an issue for this commit means it was already handled
     outputs:
       decision: ${{ steps.assess.outputs.decision }}
@@ -143,7 +155,15 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: rollback-tools
+          fetch-depth: 0
           persist-credentials: false
+      - name: the called commit is on glencoe-tech/.github main
+        env:
+          TOOLS: ${{ job.workflow_repository }}
+        run: |
+          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
+          git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -156,6 +176,7 @@ jobs:
           SMOKE_WORKFLOW: ${{ inputs.smoke-workflow }}
           SMOKE_JOB: ${{ inputs.smoke-job }}
           SMOKE_STEP: ${{ inputs.smoke-step }}
+          BUILD_CHECK: ${{ inputs.build-check }}
         run: python3 -I rollback-tools/workers-rollback/rollback.py assess
 
   reprobe:
@@ -219,7 +240,15 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: rollback-tools
+          fetch-depth: 0
           persist-credentials: false
+      - name: the called commit is on glencoe-tech/.github main
+        env:
+          TOOLS: ${{ job.workflow_repository }}
+        run: |
+          [ "$TOOLS" = glencoe-tech/.github ] || { echo "::error::unexpected workflow repository $TOOLS"; exit 1; }
+          git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"

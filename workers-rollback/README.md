@@ -15,8 +15,9 @@ hands the owner one command that reconciles `main`. It does not merge, push or r
 
 The commit that failed is not trusted to decide or perform its own rollback. Both workflows check
 out **this repository at the commit the caller pinned** (`job.workflow_sha`) and run
-`rollback.py` from there. The only code from the site that runs is its build and smoke probe, and
-only in `reprobe`, a job with no credentials.
+`rollback.py` from there. Each job first checks that the pinned commit is on this repository's
+`main`, so a caller cannot pin an unreviewed branch. The only code from the site that runs is its
+build and smoke probe, and only in `reprobe` and `verify`, jobs with no credentials.
 
 ## Flow
 
@@ -32,22 +33,29 @@ only in `reprobe`, a job with no credentials.
    - the named smoke **step** failed, and its `post-deploy-smoke` annotation
      (`sha=… version=… verdict=FAIL`) names the run's commit;
    - that commit is still `main`'s head;
-   - no issue already exists for that commit, so a commit is never rolled back twice;
-   - the first parent has a verified run (step success, `verdict=PASS`, same commit). The version
-     in that run's annotation is what gets restored, not the latest build check.
+   - no rollback issue already exists for that commit, so a commit is never rolled back twice;
+   - the first parent has a verified run (step success, `verdict=PASS`, same commit).
+
+   Both Workers versions, failed and previous, come from Cloudflare's own Workers Builds check runs
+   on the two commits, never from the annotations, which code in the smoke job could write. An
+   annotation naming a different version escalates.
 3. **reprobe** (no credentials). Builds the failed commit once, then probes three times, at 1, 2
    and 4 minutes. 3 of 3 passing means a transient failure, so nothing happens. 1 or 2 passing
    means it is flapping: the rollback is escalated to the owner.
 4. **restore** (the site's main-only environment, Worker-scoped token, GitHub-hosted VM). It
-   re-checks `main`'s head and the live 100% version, then refuses in two cases:
-   - the deployment history already holds `auto-rollback of <commit>`;
-   - another auto-rollback ran in the last 6 hours (this one escalates instead).
+   re-checks `main`'s head and the live 100% version. It stops in four cases:
+   - the deployment history already holds `auto-rollback of <commit>` (refuse);
+   - another auto-rollback ran in the last 6 hours (escalate);
+   - the deployment immediately before the failed one is not the previous version at 100%, for
+     example after an out-of-band deploy or a gradual rollout (escalate);
+   - Cloudflare's history cannot be read (escalate, nothing changed).
 
    Then it deploys the previous version at 100% through the Create Deployment API. `force` is never
-   used, so a version whose secrets changed is not restored.
+   used, so a version whose secrets changed is not restored. A failed request, or a failed
+   read-back, is escalated with the state it actually found.
 5. **verify** (no credentials). Builds the restored commit and runs the caller's probe against the live site.
-6. **record**. Nothing is recorded for a refusal or a transient failure. Every other outcome opens
-   one issue holding:
+6. **record**. Nothing is recorded for a refusal. A transient failure gets one low-priority issue,
+   whose marker does not count as the commit's rollback. Every other outcome opens one issue holding:
    - the **urgent** reconcile command (`git revert` of the exact commit, pushed from the owner's
      clone, `gh pr create`), which merges through the normal queue;
    - the lockfile changes, with quarantine entries for `renovate/quarantine.json`;
@@ -73,12 +81,18 @@ its own post-deploy check verifies it.
 The site needs:
 
 - a post-deploy smoke workflow whose smoke step writes the annotation above;
+- Workers Builds connected to the repository: its check run (`build-check`) carries each version;
 - a Worker-scoped `CF_ROLLBACK_TOKEN` in a `main`-only environment (Terraform plus the owner-run
   script, in glencoe-infra);
 - a thin caller, **locked** in its policy contract, that runs on pushes to `main` and calls
   `workers-rollback.yml` and `workers-rollback-record.yml` pinned by SHA.
 
 glencoe-web's `.github/workflows/rollback.yml` is the reference caller.
+
+The org policy workflow skips its jobs in this repository (`policy.yml`), so
+`workers-rollback-selftest.yml` also runs zizmor (the policy's pinned build and flags, pedantic)
+and actionlint on these workflows. actionlint 1.7.12 ignores one message: it does not know the
+`job.workflow_repository` and `job.workflow_sha` context yet.
 
 ```sh
 python3 -I -m unittest discover -s workers-rollback/tests
