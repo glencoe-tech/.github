@@ -1,0 +1,94 @@
+name: Workers rollback record
+
+# The record of every stage of a Workers recovery (workers-rollback/): a signed deploy.rollback fact for HQ, then one
+# issue per failed commit, updated at each stage and closed at recovery, and the dependency-quarantine issue Renovate
+# reads. At recovery it proves the merged revert is still the recovery App's pure revert, measures the recovery time
+# and checks with OSV what the revert reintroduced. A run that broke before a verdict is recorded as unknown. Runs this repository's code at `tools-sha`; reads the site's lockfiles through the API,
+# never by running its code. Red whenever a person must act.
+
+on:
+  workflow_call:
+    inputs:
+      verdict:
+        description: "workers-rollback.yml's verdict output; empty when the run broke, which is recorded as unknown"
+        required: false
+        type: string
+        default: ""
+      sha:
+        description: "The pushed commit, for the record when the run broke before a verdict"
+        required: false
+        type: string
+        default: ""
+      passes:
+        description: "Re-probes that passed"
+        required: false
+        type: string
+        default: ""
+      revert-status:
+        description: "merged, refused or escalated"
+        required: false
+        type: string
+        default: ""
+      revert-reason:
+        description: "Why the revert was refused or escalated"
+        required: false
+        type: string
+        default: ""
+      revert-details:
+        description: "workers-rollback.yml's revert-details output"
+        required: false
+        type: string
+        default: ""
+      tools-sha:
+        description: "The glencoe-tech/.github commit this workflow is pinned at; it must be on that repository's main"
+        required: true
+        type: string
+      environment:
+        description: "The site's main-only environment: HQ_SIGNING_KEY, and the recovery App's ID"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  record:
+    name: record
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # both lockfiles and the revert's commits, through the API
+      issues: write # the issue for each stage, closed at recovery, and the labelled dependency-quarantine issue
+      pull-requests: read # the merged revert, proved again before recovery is reported
+    steps:
+      - name: this repository at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: glencoe-tech/.github
+          ref: ${{ inputs.tools-sha }}
+          path: rollback-tools
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the pinned commit is on glencoe-tech/.github main
+        run: |
+          git -C rollback-tools merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$(git -C rollback-tools rev-parse HEAD) is not on glencoe-tech/.github main"; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERDICT: ${{ inputs.verdict }}
+          SHA: ${{ inputs.sha }}
+          PASSES: ${{ inputs.passes }}
+          REVERT_STATUS: ${{ inputs.revert-status }}
+          REVERT_REASON: ${{ inputs.revert-reason }}
+          REVERT_DETAILS: ${{ inputs.revert-details }}
+          APP_ID: ${{ vars.RECOVERY_APP_ID }}
+          HQ_SIGNING_KEY: ${{ secrets.HQ_SIGNING_KEY }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          python3 -I rollback-tools/workers-rollback/rollback.py record | tee -a "$GITHUB_STEP_SUMMARY"

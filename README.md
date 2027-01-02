@@ -19,10 +19,11 @@ shared workflows other repositories call. It holds no product code.
 | [`policy/`](policy/README.md) and [`.github/workflows/policy.yml`](.github/workflows/policy.yml) | The security and quality policy run as a ruleset's required workflow: workflow rules, secret scan, zizmor and the repository's quality contract, with no setting the pull request can change. GECI-001 pilot | Organization rulesets, pinned by SHA |
 | [`quality-profiles/`](quality-profiles/README.md) | The technology quality profiles of GECQ-001: pinned linters, formatters and type checkers for TypeScript and JavaScript (with React, Next.js and Astro), Python, Go, OpenTofu, Postgres migrations, shell, workflows, Dockerfiles, stylesheets and JSON/YAML; each with a lock of what it enforces and failing fixtures for its material rules; a pinned toolchain image for release qualification; and the finding-level ratchet prototype. Qualified in the image; uncalibrated; nothing calls it yet | The required policy workflow, once it is integrated |
 | [`seo-standard/`](seo-standard/README.md) | The check behind the Website SEO Standard: audits a PR preview as the production site it will become, or the live site after a deploy, and fails only on critical findings (wrong or no indexing) | Public website repositories, pinned by SHA; glencoe-infra's Search Console monitor |
+| [`workers-rollback/`](workers-rollback/README.md) | Automated recovery of a Workers Builds site after a failed post-deploy smoke check on `main`'s head: a recovery App opens a pure-revert PR of the failed commit and arms auto-merge (only when `main` has a `pull_request` rule), the smoke PASS on the merge is the recovery, and every stage goes to one issue and a signed HQ fact. It runs from this repository at a pinned SHA, never from the site | A site's locked caller workflow, pinned by SHA |
 
-`hosting-standard/`, `api-contract/`, `docs-standard/`, `policy/` and `seo-standard/` each have a self-test workflow
-(`hosting-standard-selftest.yml`, `api-contract-selftest.yml`, `docs-standard-selftest.yml`, `policy-selftest.yml`,
-`seo-standard-selftest.yml`) that runs on pull requests and on
+`hosting-standard/`, `api-contract/`, `docs-standard/`, `policy/`, `seo-standard/` and `workers-rollback/` each have a
+self-test workflow (`hosting-standard-selftest.yml`, `api-contract-selftest.yml`, `docs-standard-selftest.yml`,
+`policy-selftest.yml`, `seo-standard-selftest.yml`, `workers-rollback-selftest.yml`) that runs on pull requests and on
 pushes to `main`. To run the tests locally:
 
 ```sh
@@ -30,6 +31,7 @@ python3 -m unittest discover -s hosting-standard/tests
 python3 -m unittest discover -s docs-standard/tests
 python3 -I -m unittest discover -s policy/tests
 python3 -m unittest discover -s seo-standard/tests
+python3 -I -m unittest discover -s workers-rollback/tests
 make -C api-contract test        # installs the pinned toolchain, then runs every self-test case
 ```
 

@@ -1,0 +1,650 @@
+{
+  "facts": {
+    "armed (early)": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "revert PR #5 is armed: it merges once every required check passes, and this run watches it",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "revert_opened",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "assess escalated": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": null,
+      "previous_version": null,
+      "quarantine": [],
+      "reason": "workflows",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": null,
+        "failed_deploy_at": null,
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "fallback": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [],
+      "event": "deploy.rollback",
+      "failed_version": null,
+      "previous_version": null,
+      "quarantine": [],
+      "reason": "the rollback run did not complete (the wait timed out, or a job crashed or did not start): the deploy's health is unknown",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": null,
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": null,
+        "failed_deploy_at": null,
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "flapping": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "flapping: 2 of 3 re-probes passed; no automatic revert",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "not a pure revert": {
+      "auto_merge": "not_armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "PR #5 is not a pure revert of aaaaaaaaaaaa: it was opened by App None, not the recovery App 42; auto-merge not armed",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "not armed (no rule, vulnerable, guard)": {
+      "auto_merge": "not_armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "not provisioned": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "revert identity not provisioned: RECOVERY_APP_ID, RECOVERY_APP_CLIENT_ID or RECOVERY_APP_KEY is missing from the environment",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "recovered": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "the revert deployed and passed",
+      "recovery_seconds": 2370,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "recovered",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": "2027-01-02T10:41:30Z",
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "recovered, OSV down": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "recovered in 39 min 30 s, but what the revert reintroduced is unknown (the vulnerability check could not run: OSV querybatch failed: down); not healthy",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": "2027-01-02T10:41:30Z",
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "recovered, not the App's": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "the site passes again, but the recovery App's ID is not provisioned: the merged revert's author cannot be checked",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": "2027-01-02T10:41:30Z",
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "recovered, reintroduced": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "the revert deployed and passed",
+      "recovery_seconds": 2370,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [
+        {
+          "ids": [
+            "GHSA-x"
+          ],
+          "name": "ws",
+          "version": "8.16.0"
+        }
+      ],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "recovered",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": "2027-01-02T10:41:30Z",
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "recovery failed": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "failed",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "recovery_failed",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "revert job did not run": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "the revert job did not run or did not finish: a crash, a timeout, or GitHub-hosted runners stopped (an exhausted Actions allowance stops them without a message)",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "revert merged": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "revert PR #5 merged once every required check passed; its deploy's smoke check verifies the recovery",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "revert_opened",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "superseded": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "44444444-4444-4444-4444-444444444444",
+      "quarantine": [
+        {
+          "added": "2027-01-02",
+          "addedBy": "github-actions[bot]",
+          "datasource": "npm",
+          "evidence": "https://github.com/glencoe-tech/site/actions/runs/1",
+          "expires": "2027-02-01",
+          "packageName": "react",
+          "reason": "the site failed its post-deploy smoke check after this upgrade and was reverted",
+          "versions": [
+            "18.3.2"
+          ]
+        }
+      ],
+      "reason": "recovery unverified",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": "2027-01-02T10:33:00Z",
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": "2027-01-02T10:30:00Z",
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    },
+    "transient": {
+      "auto_merge": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "all 3 re-probes passed",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": null,
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "transient",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": null
+      }
+    },
+    "watchdog": {
+      "auto_merge": "armed",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependency_changes": [
+        {
+          "direct": true,
+          "from": "18.3.1",
+          "name": "react",
+          "path": "node_modules/react",
+          "to": "18.3.2"
+        }
+      ],
+      "event": "deploy.rollback",
+      "failed_version": "11111111-1111-1111-1111-111111111111",
+      "previous_version": "22222222-2222-2222-2222-222222222222",
+      "quarantine": [],
+      "reason": "revert PR #5 has not merged within 30 minutes",
+      "recovery_seconds": null,
+      "repository": "glencoe-tech/site",
+      "restored_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "restored_vulnerabilities": [],
+      "revert_merge_commit": null,
+      "revert_pr": "https://github.com/glencoe-tech/site/pull/5",
+      "run_url": "https://github.com/glencoe-tech/site/actions/runs/1",
+      "stage": "escalated",
+      "timeline": {
+        "deployed_at": null,
+        "detected_at": "2027-01-02T10:07:00Z",
+        "failed_deploy_at": "2027-01-02T10:02:00Z",
+        "merged_at": null,
+        "recovered_at": null,
+        "revert_opened_at": "2027-01-02T10:16:00Z"
+      }
+    }
+  },
+  "repository": "glencoe-tech/site"
+}
