@@ -39,6 +39,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
@@ -87,8 +88,14 @@ def census(paths: Iterable[str], root: Path = ROOT, directory: Path | None = Non
 
 
 def claimed(profile: Mapping[str, Any], paths: Sequence[str], directory: Path | None) -> list[str]:
-    """The paths the profile's `applies` matches, less the ones it disowns in the tree at `directory`."""
+    """The paths the profile's `applies` matches, less the ones it disowns in the tree at `directory`. A
+    profile with `claims` takes only the files of those kinds, which only the tree can tell."""
     matched = [path for path in paths if any(fnmatch(path, pattern) for pattern in profile.get("applies") or ["*"])]
+    if profile.get("claims") and matched:
+        if directory is None:
+            raise QualityError(f"{profile['name']}: claims files by what the tree declares; the tree is needed")
+        own = _kind_files(profile, "claims", directory, paths)
+        matched = [path for path in matched if path in own]
     foreign = disowned(profile, directory, paths) if directory is not None and matched else {}
     return [path for path in matched if path not in foreign]
 
@@ -97,25 +104,37 @@ WRANGLER_CONFIGS = ("wrangler.toml", "wrangler.json", "wrangler.jsonc")
 
 
 def disowned(profile: Mapping[str, Any], directory: Path, paths: Sequence[str]) -> dict[str, str]:
-    """Files the profile's `applies` matches but whose language it does not check, with what they are.
-    `d1-migrations`: the SQLite migrations of a Cloudflare D1 binding, the `*.sql` files directly in its
-    `migrations_dir` (wrangler's default `migrations`) beside the wrangler configuration that declares it."""
+    """Files the profile's `applies` matches but whose language it does not check, with what they are."""
+    return _kind_files(profile, "disowns", directory, paths)
+
+
+def _kind_files(profile: Mapping[str, Any], field: str, directory: Path, paths: Sequence[str]) -> dict[str, str]:
+    """The files of each kind the profile's `field` names, with what they are. `d1-migrations`: the SQLite
+    migrations of a Cloudflare D1 binding, the `*.sql` files directly in its `migrations_dir` (wrangler's
+    default `migrations`) beside the wrangler configuration that declares it."""
     out: dict[str, str] = {}
-    for kind in profile.get("disowns") or []:
+    for kind in profile.get(field) or []:
         if kind != "d1-migrations":
-            raise QualityError(f"{profile['name']}: disowns an unknown kind of file: {kind}")
+            raise QualityError(f"{profile['name']}: {field} an unknown kind of file: {kind}")
         sql = [path for path in paths if path.endswith(".sql")]
         if not sql:
             continue  # no migration to tell apart, so no wrangler configuration is read
-        dirs = {d for config in paths if PurePosixPath(config).name in WRANGLER_CONFIGS
-                for d in _d1_migration_dirs(directory, config)}
+        dirs = {d for d, _table in _d1_bindings(directory, paths)}
         out.update({path: "sqlite (a Cloudflare D1 migration)" for path in sql if PurePosixPath(path).parent.as_posix() in dirs})
     return out
 
 
-def _d1_migration_dirs(directory: Path, config: str) -> list[str]:
-    """Each D1 binding's migrations directory, from the repository root. A configuration that cannot be
-    read stops the run: guessing would claim SQLite as PostgreSQL, or drop PostgreSQL from the check."""
+def _d1_bindings(directory: Path, paths: Sequence[str]) -> list[tuple[str, str]]:
+    """Each D1 binding of every listed wrangler configuration: (its migrations directory from the repository
+    root, the table wrangler records applied migrations in)."""
+    return [binding for config in paths if PurePosixPath(config).name in WRANGLER_CONFIGS
+            for binding in _d1_migration_dirs(directory, config)]
+
+
+def _d1_migration_dirs(directory: Path, config: str) -> list[tuple[str, str]]:
+    """Each D1 binding's migrations directory, from the repository root, and its migrations table. A
+    configuration that cannot be read stops the run: guessing would claim SQLite as PostgreSQL, or drop
+    PostgreSQL from the check."""
     try:
         text = (directory / config).read_text(encoding="utf-8-sig")
         data = tomllib.loads(text) if config.endswith(".toml") else _jsonc(text)
@@ -131,11 +150,18 @@ def _d1_migration_dirs(directory: Path, config: str) -> list[str]:
         if not isinstance(bindings, list) or not all(isinstance(b, dict) for b in bindings):
             raise QualityError(f"{config}: d1_databases is not a list of bindings")
         for binding in bindings:
+            if "migrations_pattern" in binding:
+                # wrangler then applies the files a glob matches, which qp does not read: refused, not guessed.
+                raise QualityError(f"{config}: a D1 binding sets migrations_pattern, which qp does not read, so the "
+                                   "migrations wrangler applies cannot be told apart")
             where = binding.get("migrations_dir", "migrations")
             if not isinstance(where, str) or not where.strip():
                 raise QualityError(f"{config}: a D1 binding's migrations_dir is not a path")
+            table = binding.get("migrations_table", "d1_migrations")
+            if not isinstance(table, str) or not table:
+                raise QualityError(f"{config}: a D1 binding's migrations_table is not a table name")
             joined = os.path.normpath(os.path.join(PurePosixPath(config).parent.as_posix(), where))
-            out.append(PurePosixPath(joined).as_posix())
+            out.append((PurePosixPath(joined).as_posix(), table))
     return out
 
 
@@ -540,6 +566,8 @@ def run_check(profile: Mapping[str, Any], check: Mapping[str, Any], directory: P
     if check["parser"] == "python-nesting":
         return _python_nesting(check, directory, selected)
     tool_version(profile, check["tool"])
+    if check["parser"] == "d1-apply":
+        return _d1_apply(profile, check, directory, selected)
     if check.get("per_module"):
         return _per_module(profile, check, directory, files, env, report_root)
     if profile.get("build_tags") and any("{build_tags}" in arg for arg in check.get("argv", [])):
@@ -1195,6 +1223,339 @@ def _python_nesting(check: Mapping[str, Any], directory: Path, files: Sequence[s
             raise QualityError(f"{check['id']}: cannot read {path} ({error.strerror})") from error
         # The parser's own line breaks (\r\n, \r, \n), so a node's lineno indexes the right line.
         visit(tree.body, 0, "<module>", path, re.split(r"\r\n|\r|\n", text))
+    return out
+
+
+# --------------------------------------------------------------------------- SQLite: Cloudflare D1 migrations
+# What JavaScript's parseInt skips before a number: its white space and line terminators.
+_JS_SPACE = "\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_D1_NUMBER = re.compile(f"[{_JS_SPACE}]*([+-]?[0-9]+)")
+_D1_TRANSACTION = ("D1 refuses transaction control (BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT, RELEASE): it runs each "
+                   "migration in a transaction of its own")
+_D1_MIGRATIONS_TABLE = ('CREATE TABLE IF NOT EXISTS {table}(\n\t\tid         INTEGER PRIMARY KEY AUTOINCREMENT,\n'
+                        '\t\tname       TEXT UNIQUE,\n\t\tapplied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n);')
+# The most one run spends applying migrations, so a directory of slow queries cannot hold the gate.
+_D1_RUN_SECONDS = 300.0
+_D1_HEAP_BYTES = 1 << 30
+# Syntax or a function newer than the local SQLite: refused here, though D1 may accept it.
+_NEWER_SQLITE = re.compile(r"syntax error|no such function|no such module|unrecognized token|incomplete input")
+
+
+def _utf16(name: str) -> bytes:
+    """A name as JavaScript compares strings: by UTF-16 code unit."""
+    return name.encode("utf-16-be", "surrogatepass")
+
+
+def _d1_order(name: str) -> tuple[int, float, bytes]:
+    """wrangler's `compareMigrationPaths` for a file directly in the directory: by the number `parseInt` reads
+    before the first `_`, numbered names first, then by name."""
+    match = _D1_NUMBER.match(name.split("_")[0])
+    try:
+        number = float(int(match.group(1))) if match else None
+    except OverflowError:
+        number = None  # Infinity to JavaScript, which is not finite: unnumbered
+    return (0, number, _utf16(name)) if number is not None else (1, 0.0, _utf16(name))
+
+
+def _ascii_lower(text: str) -> bytes:
+    return text.encode("utf-8", "surrogatepass").lower()  # bytes.lower changes ASCII letters only, as SQLite does
+
+
+def _d1_refusal(sqlite3: Any, policy: Mapping[str, Any], action: int, arg1: str | None, arg2: str | None,
+                database: str | None) -> tuple[str, str] | None:
+    """Why D1 refuses an action SQLite asks its authorizer about, as (rule, reason), or None. Mirrors workerd's
+    `SqliteDatabase::isAuthorized` under the `SqlStorageRegulator` (no transactions, no `_cf_` names)."""
+    prefix = _ascii_lower(policy["reserved_prefix"])
+
+    def named(value: str | None) -> bool:
+        raw = (value or "").encode("utf-8", "surrogatepass")
+        return len(raw) < len(prefix) or raw[:len(prefix)].lower() != prefix
+
+    reserved = ("d1-refused", f"a name starting with {policy['reserved_prefix']} is reserved for D1")
+    if action in (sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_DETACH):
+        arg1, arg2, database = arg2, database, arg1  # SQLite passes these two in another order; workerd swaps them
+    if database is not None and _ascii_lower(database) == b"temp":
+        if action in (sqlite3.SQLITE_READ, sqlite3.SQLITE_UPDATE):
+            return None if named(arg1) else reserved
+        return ("d1-refused", "D1 has no temporary tables, indexes, triggers or views")
+    if database is not None and _ascii_lower(database) != b"main":
+        return ("d1-refused", f"D1 has one database; {database!r} is another")
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE, sqlite3.SQLITE_ANALYZE):
+        return None
+    if action in (sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_INSERT,
+                  sqlite3.SQLITE_CREATE_VIEW, sqlite3.SQLITE_DROP_VIEW, sqlite3.SQLITE_REINDEX, sqlite3.SQLITE_READ,
+                  sqlite3.SQLITE_UPDATE):
+        return None if named(arg1) else reserved
+    if action == sqlite3.SQLITE_ALTER_TABLE:
+        return None if named(arg1) and (arg2 is None or named(arg2)) else reserved
+    if action in (sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_DROP_INDEX, sqlite3.SQLITE_CREATE_TRIGGER,
+                  sqlite3.SQLITE_DROP_TRIGGER):
+        return None if named(arg1) and named(arg2) else reserved
+    if action in (sqlite3.SQLITE_TRANSACTION, sqlite3.SQLITE_SAVEPOINT):
+        return ("d1-transaction", _D1_TRANSACTION)
+    if action == sqlite3.SQLITE_PRAGMA:
+        return _d1_pragma(policy, arg1 or "", arg2, named)
+    if action == sqlite3.SQLITE_FUNCTION:
+        allowed = _ascii_lower(arg2 or "").decode("utf-8", "surrogatepass") in policy["functions"]
+        return None if allowed else ("d1-refused", f"D1 does not allow the function {arg2}()")
+    if action in (sqlite3.SQLITE_CREATE_VTABLE, sqlite3.SQLITE_DROP_VTABLE):
+        if _ascii_lower(arg2 or "").decode("utf-8", "surrogatepass") not in policy["modules"]:
+            return ("d1-refused", f"D1 does not allow the virtual table module {arg2}")
+        return None if named(arg1) else reserved
+    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+        return ("d1-refused", "D1 does not attach databases")
+    return ("d1-refused", f"D1 refuses this kind of statement (SQLite authorizer action {action})")
+
+
+def _d1_pragma(policy: Mapping[str, Any], name: str, value: str | None,
+               named: Callable[[str | None], bool]) -> tuple[str, str] | None:
+    """A PRAGMA as workerd's allowlist reads it: by name, and its argument by the pragma's signature."""
+    signature = policy["pragmas"].get(_ascii_lower(name).decode("utf-8", "surrogatepass"))
+    refused = ("d1-refused", f"D1 does not allow PRAGMA {name}" + (f" = {value}" if value is not None else ""))
+    if signature is None:
+        return refused
+    if signature == "any" or value is None and signature != "object name":
+        return None
+    if signature == "no argument" or value is None:
+        return refused
+    if signature == "boolean":
+        text = value[1:-1] if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0] else value
+        return None if any(_ascii_lower(text).startswith(word.encode()) for word in policy["booleans"]) else refused
+    if signature in ("object name", "optional object name", "optional number or object name"):
+        return None if named(value) else refused  # a value that is not a number is read as a name
+    # "optional number": only a plain decimal in int32 range is certain to parse in workerd; anything else is refused.
+    return None if re.fullmatch(r"[+-]?[0-9]+", value) and -2**31 <= int(value) < 2**31 else refused
+
+
+def _sql_start(text: str, at: int) -> int:
+    """Where the statement from `at` starts: after white space and comments."""
+    while at < len(text):
+        if text[at] in " \t\n\v\f\r":
+            at += 1
+        elif text.startswith("--", at):
+            end = text.find("\n", at)
+            at = len(text) if end < 0 else end + 1
+        elif text.startswith("/*", at):
+            end = text.find("*/", at + 2)
+            at = len(text) if end < 0 else end + 2
+        else:
+            break
+    return at
+
+
+# sqlite3_complete's state machine (SQLite src/complete.c), which wrangler's splitter ports too. Tokens: 0 `;`,
+# 1 space or comment, 2 other, 3 EXPLAIN, 4 CREATE, 5 TEMP or TEMPORARY, 6 TRIGGER, 7 END. State 1 is "between
+# statements"; a trigger's body ends only at `; END ;`.
+_COMPLETE = ((1, 0, 2, 3, 4, 2, 2, 2), (1, 1, 2, 3, 4, 2, 2, 2), (1, 2, 2, 2, 2, 2, 2, 2), (1, 3, 3, 2, 4, 2, 2, 2),
+             (1, 4, 2, 2, 2, 4, 5, 2), (6, 5, 5, 5, 5, 5, 5, 5), (6, 6, 5, 5, 5, 5, 5, 7), (1, 7, 5, 5, 5, 5, 5, 5))
+_COMPLETE_WORDS = {"create": 4, "temp": 5, "temporary": 5, "trigger": 6, "end": 7, "explain": 3}
+_CLOSES = {"'": "'", '"': '"', "`": "`", "[": "]"}
+
+
+def _id_char(c: str) -> bool:
+    return c.isascii() and (c.isalnum() or c in "_$") or not c.isascii()
+
+
+def _statements(text: str) -> Iterator[tuple[int, int]]:
+    """(start, end) of each statement, ending where `sqlite3_complete` would, in one pass: how D1 and wrangler
+    split a migration. What follows the last complete statement, if anything but space, is one more."""
+    state, start, i, n = 0, 0, 0, len(text)
+    while i < n:
+        c, token, step = text[i], 2, 1
+        if c == ";":
+            token = 0
+        elif c in " \r\t\n\f":
+            token = 1
+        elif text.startswith("/*", i) or text.startswith("--", i):
+            end = text.find("*/", i + 2) if c == "/" else text.find("\n", i)
+            if end < 0:
+                break  # open to the end: nothing after it can complete a statement
+            token, step = 1, end - i + (2 if c == "/" else 1)
+        elif c in _CLOSES:
+            end = text.find(_CLOSES[c], i + 1)
+            if end < 0:
+                break
+            step = end - i + 1
+        elif _id_char(c):
+            j = i + 1
+            while j < n and _id_char(text[j]):
+                j += 1
+            token, step = _COMPLETE_WORDS.get(text[i:j].lower() if text[i:j].isascii() else "", 2), j - i
+        state = _COMPLETE[state][token]
+        i += step
+        if token == 0 and state == 1:
+            yield start, i
+            start = i
+    if text[start:].strip():
+        yield start, n
+
+
+def _d1_apply(profile: Mapping[str, Any], check: Mapping[str, Any], directory: Path, files: Sequence[str]) -> list[dict[str, Any]]:
+    """Apply each D1 migrations directory, as `wrangler d1 migrations apply` does, to an empty database that
+    refuses what D1 refuses. The first statement that fails is a finding, and the directory stops there."""
+    try:
+        import sqlite3  # noqa: PLC0415 - only this check needs it
+    except ImportError as error:
+        raise QualityError(f"{profile['name']}: Python's sqlite3 module is missing ({error})") from error
+    pinned = profile["tools"][check["tool"]]["version"]
+    if sqlite3.sqlite_version != pinned:
+        raise QualityError(f"{profile['name']}: this Python's SQLite is {sqlite3.sqlite_version}; the profile pins {pinned}")
+    if not hasattr(sqlite3.Connection, "setconfig"):
+        raise QualityError(f"{profile['name']}: Python {platform.python_version()} cannot set SQLite's defensive mode (3.12 or later can)")
+    try:
+        policy = json.loads((Path(profile["dir"]) / check["policy"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise QualityError(f"{profile['name']}: {check['policy']} cannot be read ({error})") from error
+    folders: dict[str, list[str]] = collections.defaultdict(list)
+    for path in files:
+        folders[PurePosixPath(path).parent.as_posix()].append(path)
+    tables: dict[str, set[str]] = collections.defaultdict(set)
+    for folder, table in _d1_bindings(directory, listing(directory)[0]):
+        tables[folder].add(table)
+    until = time.monotonic() + _D1_RUN_SECONDS
+    out: list[dict[str, Any]] = []
+    for folder in sorted(folders):
+        # Bindings that share a directory but record in different tables are different runs.
+        for table in sorted(tables.get(folder) or {"d1_migrations"}):
+            out.extend(item for item in _d1_folder(sqlite3, policy, directory, folders[folder], table, until) if item not in out)
+    return [{**item, "rule": f"{check['tool']}:{item['rule']}", "check": check["id"]} for item in out]
+
+
+def _d1_folder(sqlite3: Any, policy: Mapping[str, Any], directory: Path, paths: Sequence[str], table: str,
+               until: float) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    names: dict[str, str] = {}
+    for path in paths:
+        name = PurePosixPath(path).name
+        if name.startswith("."):
+            out.append(_finding("d1-not-applied", path, 1, None, "wrangler does not apply a file whose name starts with a dot "
+                                "(its `*.sql` pattern skips dot files), so this SQL never runs"))
+        elif (directory / path).is_symlink():
+            out.append(_finding("d1-not-applied", path, 1, None, "wrangler applies regular files only, not a symbolic "
+                                "link, so this SQL never runs"))
+        else:
+            names[name] = path
+    order = sorted(names, key=_d1_order)
+    lexical = sorted(names, key=_utf16)
+    if order != lexical:
+        first = next(index for index, (a, b) in enumerate(zip(order, lexical, strict=True)) if a != b)
+        out.append(_finding("d1-order", names[order[first]], 1, None,
+                            f"wrangler applies migrations by their leading number ({order[first]} before {lexical[first]}) and "
+                            "releases from 2026-03-31 to 2026-09-21 applied them by name, the other way; give every name "
+                            "a number of the same width"))
+    if not names:
+        return out
+    db = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        # Process-wide and only ever lowered; in qp only this check uses SQLite. Far above any migration's need.
+        db.execute(f"PRAGMA hard_heap_limit = {_D1_HEAP_BYTES}")
+        out.extend(_d1_run(sqlite3, db, policy, directory, [names[name] for name in order], table, until))
+    finally:
+        db.set_authorizer(None)
+        db.set_progress_handler(None, 0)
+        db.close()
+    return out
+
+
+def _d1_run(sqlite3: Any, db: Any, policy: Mapping[str, Any], directory: Path, paths: Sequence[str], table: str,
+            until: float) -> list[dict[str, Any]]:
+    """Each migration in order, in one transaction (as D1 runs one), followed by wrangler's own record of it."""
+    # workerd's setupSecurity: defensive mode, D1's limits, foreign keys on (its build's default), an authorizer.
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+    for name, value in policy["limits"].items():
+        db.setlimit(getattr(sqlite3, f"SQLITE_LIMIT_{name}"), value)
+    db.execute(f"PRAGMA foreign_keys = {'ON' if policy['foreign_keys'] else 'OFF'}")
+    state: dict[str, Any] = {"trusted": True, "refused": None, "deadline": 0.0}
+
+    def authorize(action: int, arg1: str | None, arg2: str | None, database: str | None, _trigger: str | None) -> int:
+        if state["trusted"]:
+            return sqlite3.SQLITE_OK
+        refusal = _d1_refusal(sqlite3, policy, action, arg1, arg2, database)
+        if refusal is None:
+            return sqlite3.SQLITE_OK
+        state["refused"] = state["refused"] or refusal
+        return sqlite3.SQLITE_DENY
+
+    db.set_authorizer(authorize)
+    db.set_progress_handler(lambda: int(time.monotonic() > state["deadline"]), 10000)
+    seconds = float(policy["statement_seconds"])
+    quoted = '"' + table.replace('"', '""') + '"'  # wrangler's escapeIdentifier
+    prefix = policy["reserved_prefix"].lower()
+    # wrangler creates its table through D1 too, so D1's rules apply to it.
+    state.update(trusted=False, refused=None, deadline=min(time.monotonic() + seconds, until))
+    try:
+        db.execute(_D1_MIGRATIONS_TABLE.format(table=quoted))
+    except sqlite3.Error as error:
+        rule, reason = state["refused"] or ("error", str(error))
+        return [_finding(rule, paths[0], 1, None, f"wrangler cannot create its migrations table {quoted}, so no "
+                         f"migration in this directory applies: {reason}")]
+    out: list[dict[str, Any]] = []
+    for number, path in enumerate(paths):
+        name = PurePosixPath(path).name
+        try:
+            source = (directory / path).read_bytes().decode("utf-8", errors="replace")  # as Node reads it: "utf8"
+        except OSError as error:
+            raise QualityError(f"{path}: cannot be read ({error.strerror})") from error
+        text = source + f"\nINSERT INTO {quoted} (name)\nvalues ('{name.replace(chr(39), chr(39) * 2)}');"
+        starts = [0, *(m.end() for m in _LINE_BREAK.finditer(source))]
+        later = "; the migrations after it in this directory were not applied" if number + 1 < len(paths) else ""
+
+        def line(at: int, starts: list[int] = starts, size: int = len(source)) -> int:
+            return bisect.bisect_right(starts, min(at, max(size - 1, 0)))
+
+        # wrangler's local apply (trimSqlQuery) drops one `BEGIN TRANSACTION;` and one `COMMIT;`, then refuses
+        # any text still saying BEGIN TRANSACTION, even in a comment.
+        if "BEGIN TRANSACTION" in text.replace("BEGIN TRANSACTION;", "", 1).replace("COMMIT;", "", 1):
+            kept = text.find("BEGIN TRANSACTION;")
+            at = next((m.start() for m in re.finditer("BEGIN TRANSACTION", text) if m.start() != kept), 0)
+            return [*out, _finding("d1-transaction", path, line(at), None, "wrangler's local apply refuses a migration that "
+                                   f"still says BEGIN TRANSACTION once one BEGIN TRANSACTION; is removed, even in a comment{later}")]
+        state["trusted"] = True
+        db.execute("BEGIN")
+        for start, end in _statements(text):
+            state.update(trusted=False, refused=None, deadline=min(time.monotonic() + seconds, until))
+            try:
+                for _ in db.execute(text[start:end]):
+                    pass
+                state["trusted"] = True
+                # workerd's SQLite also asks about the new name of ALTER TABLE ... RENAME TO; this one does not.
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE lower(substr(name, 1, ?)) = ? LIMIT 1",
+                              (len(prefix), prefix)).fetchone():
+                    state["refused"] = ("d1-refused", f"a name starting with {policy['reserved_prefix']} is reserved for D1")
+                    raise sqlite3.DatabaseError("reserved name")
+            except (sqlite3.Error, sqlite3.Warning, ValueError, OverflowError, MemoryError) as error:
+                first = _sql_start(text, start)
+                where = "" if first < len(source) else "wrangler's record of this migration after the file: "
+                if state["refused"]:
+                    rule, reason = state["refused"]
+                    message = f"{where}{reason}{later}"
+                elif isinstance(error, sqlite3.OperationalError) and str(error) == "interrupted" and time.monotonic() > until:
+                    rule, message = "error", f"{where}qp stopped here: applying migrations took longer than its " \
+                                             f"{_D1_RUN_SECONDS:g} seconds for one run{later}"
+                elif isinstance(error, sqlite3.OperationalError) and str(error) == "interrupted":
+                    rule, message = "error", f"{where}ran longer than D1's {seconds:g} seconds for one query{later}"
+                elif isinstance(error, MemoryError):
+                    rule, message = "error", f"{where}needed more than the {_D1_HEAP_BYTES >> 20} MiB qp allows SQLite{later}"
+                else:
+                    caveat = (f" (SQLite {sqlite3.sqlite_version} refused it; D1 runs SQLite {policy['d1_sqlite']}, which "
+                              "may accept syntax or a function added since)") if _NEWER_SQLITE.search(str(error)) else ""
+                    rule, message = "error", f"{where}SQLite refused this statement: {error}{caveat}{later}"
+                return [*out, _finding(rule, path, line(first), line(end - 1), message)]
+        state.update(trusted=True, deadline=min(time.monotonic() + seconds, until))
+        try:
+            db.execute("COMMIT")
+        except (sqlite3.Error, MemoryError) as error:
+            return [*out, _finding("error", path, line(len(source)), None, f"the migration's transaction cannot commit: "
+                                   f"{error} (D1 runs each migration as one transaction){later}")]
+        try:
+            recorded = db.execute(f"SELECT count(*) FROM {quoted} WHERE name = ?", (name,)).fetchone()[0]
+        except sqlite3.Error:
+            recorded = 0  # the migration dropped or changed wrangler's table
+        if not recorded:
+            # Applied, so the migrations after it still are: this finding hides nothing.
+            out.append(_finding("d1-unrecorded", path, line(len(source)), None,
+                                f"wrangler's record of this migration is not in {table} after it runs (the file ends "
+                                "inside a comment, or deletes the record), so wrangler would apply it again"))
     return out
 
 
@@ -1869,6 +2230,7 @@ def effective(profile: Mapping[str, Any]) -> dict[str, Any]:
         "applies": list(profile.get("applies", [])),
         # Only where declared, so a profile that disowns nothing keeps the lock it had.
         **({"disowns": sorted(profile["disowns"])} if profile.get("disowns") else {}),
+        **({"claims": sorted(profile["claims"])} if profile.get("claims") else {}),
         # Every file of the profile except its fixtures and this lock, by content hash. The rule list
         # above is sampled per file class; this is what makes any other change to the configuration
         # (an override for one directory, a formatter option) show up as a difference.
@@ -2010,6 +2372,8 @@ def classify(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
         add("review", "applies changed: which files the profile covers")
     if old.get("disowns", []) != new.get("disowns", []):
         add("review", "disowns changed: which files the profile leaves to no profile")
+    if old.get("claims", []) != new.get("claims", []):
+        add("review", "claims changed: which of the files it applies to the profile takes")
     if old.get("tool_commands", {}) != new.get("tool_commands", {}):
         add("review", "tool command changed: how a tool is found or started")
     before, after = old.get("configuration", {}), new.get("configuration", {})

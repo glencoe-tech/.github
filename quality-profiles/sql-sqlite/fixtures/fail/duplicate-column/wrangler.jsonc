@@ -1,0 +1,8 @@
+{
+  // A Worker with one D1 binding; its migrations are in migrations/ (wrangler's default).
+  "name": "fixture",
+  "main": "src/index.ts",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fixture", "database_id": "00000000-0000-0000-0000-000000000000" },
+  ],
+}
