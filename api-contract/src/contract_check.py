@@ -421,7 +421,10 @@ def remote_auth_env(token: str) -> dict[str, str]:
         return env
     key = f"http.{os.environ.get('GITHUB_SERVER_URL', 'https://github.com').rstrip('/')}/.extraheader"
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    count = int(env.get("GIT_CONFIG_COUNT") or 0)
+    raw = env.get("GIT_CONFIG_COUNT") or "0"
+    if not raw.isdigit():
+        raise Refusal("remote-unreadable", f"GIT_CONFIG_COUNT is {raw!r}, not a count; git's configuration cannot be extended")
+    count = int(raw)
     for i, value in enumerate(("", f"AUTHORIZATION: basic {basic}"), start=count):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
     env["GIT_CONFIG_COUNT"] = str(count + 2)
@@ -746,7 +749,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", required=True, choices=CHECKS)
     args = parser.parse_args(argv)
     outcome = Outcome(args.check)
-    # Removed before anything runs, so only ls-remote gets it: sdk and lockfile run the product's commands.
+    # Out of this process's environment before any check, so no child but ls-remote inherits it: sdk and
+    # lockfile run the product's commands. (The step's shell and /proc still hold the original block.)
     token = os.environ.pop("API_CONTRACT_TOKEN", "")
     first_release_raw = os.environ.get("API_CONTRACT_FIRST_RELEASE", "false").strip()
     tmp_root = os.environ.get("RUNNER_TEMP") or None

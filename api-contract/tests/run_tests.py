@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import http.server
+import io
 import datetime as dt
 import json
 import os
@@ -502,7 +504,7 @@ def remote_auth_tests(cc) -> list[str]:
             sh(["git", "remote", "add", "origin", f"{url}/o/r.git"], repo)
             os.chdir(repo)
             os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
-                              GITHUB_SERVER_URL=url + "/")
+                              GITHUB_SERVER_URL=url + "/", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
             expected = "basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
 
             def received(tok: str) -> list[str]:
@@ -532,11 +534,23 @@ def remote_auth_tests(cc) -> list[str]:
                 failures.append(f"token: sent to a server other than GITHUB_SERVER_URL, got {received(token)}")
     finally:
         os.chdir(cwd)
-        for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GITHUB_SERVER_URL"):
+        for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GITHUB_SERVER_URL", "NO_PROXY", "no_proxy"):
             os.environ.pop(k, None)
         os.environ.update(saved)
         server.shutdown()
         server.server_close()
+    # sdk and lockfile run the product's commands: the token leaves the environment before any check.
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        os.environ["API_CONTRACT_TOKEN"] = token
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                cc.main(["--check", "sdk"])
+            if "API_CONTRACT_TOKEN" in os.environ:
+                failures.append("token: still in the environment the sdk check's commands inherit")
+        finally:
+            os.environ.pop("API_CONTRACT_TOKEN", None)
+            os.chdir(cwd)
     # A local origin ignores the header; ls-remote with a token must still list the tags.
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(Path(tmp))

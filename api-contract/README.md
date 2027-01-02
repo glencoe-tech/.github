@@ -56,7 +56,8 @@ Check out with `persist-credentials: false` (zizmor `artipacked`, which the orga
 refuses). The `compatibility` check runs `git ls-remote origin` to confirm that the clone holds
 every release tag, and a private repository needs the job's read-only token for that: the action
 passes its `token` input (default `github.token`) to that one command as a header, and to no
-other check.
+other check. It replaces any header a persisted checkout left, so a job that checks out with another
+token, or whose `github.token` cannot read the repository, passes that token as `token`.
 
 ## Checks
 
