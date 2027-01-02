@@ -1220,6 +1220,15 @@ class D1Migrations(unittest.TestCase):
             repo = self.repo(directory, {"wrangler.toml": "d1_databases = [", "src/a.py": "X = 1\n"})
             self.assertEqual(qp.unchecked_code(repo), [], "no SQL, so the configuration is not read")
 
+    def test_pointing_a_binding_at_postgres_only_makes_it_unchecked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, {"wrangler.json": '\ufeff{"d1_databases": [{"binding": "DB", "migrations_dir": "db/migrations"}]}',
+                                         "db/migrations/0001.sql": self.POSTGRES, "src/a.py": "X = 1\n"})
+            self.assertNotIn("sql-postgres", qp.census(qp.listing(repo)[0], ROOT, repo))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(qp.main(["census", "--unchecked", str(repo)]), 1, "refused, never passed")
+            self.assertEqual([item["path"] for item in json.loads(out.getvalue())], ["db/migrations/0001.sql"])
+
     def test_a_url_in_a_jsonc_string_is_not_a_comment(self) -> None:
         self.assertEqual(qp._jsonc(self.JSONC)["routes"], ["https://example.com/*"])
 

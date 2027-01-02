@@ -117,7 +117,7 @@ def _d1_migration_dirs(directory: Path, config: str) -> list[str]:
     """Each D1 binding's migrations directory, from the repository root. A configuration that cannot be
     read stops the run: guessing would claim SQLite as PostgreSQL, or drop PostgreSQL from the check."""
     try:
-        text = (directory / config).read_text(encoding="utf-8")
+        text = (directory / config).read_text(encoding="utf-8-sig")
         data = tomllib.loads(text) if config.endswith(".toml") else _jsonc(text)
     except (OSError, UnicodeDecodeError, ValueError) as error:
         raise QualityError(f"{config}: cannot be read, so its D1 migrations cannot be told apart ({error})") from error
