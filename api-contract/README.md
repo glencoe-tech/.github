@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the release tags and their history; a shallow clone is refused
+          persist-credentials: false
       - uses: glencoe-tech/.github/api-contract@<full 40-character commit SHA of glencoe-tech/.github main>
         with:
           check: ${{ matrix.check }}
@@ -51,9 +52,12 @@ The first release of a contract is the only time `first-release` is set. Add
 `contract-v*` tag exists, the check fails with `first-release-with-releases` until the line is
 removed again.
 
-Keep `persist-credentials` at its default in `actions/checkout`. The `compatibility` check runs
-`git ls-remote origin` to confirm that the clone holds every release tag, and a private
-repository needs the job's read-only token for that.
+Check out with `persist-credentials: false` (zizmor `artipacked`, which the organization policy
+refuses). The `compatibility` check runs `git ls-remote origin` to confirm that the clone holds
+every release tag, and a private repository needs the job's read-only token for that: the action
+passes its `token` input (default `github.token`) to that one command as a header, and to no
+other check. It replaces any header a persisted checkout left, so a job that checks out with another
+token, or whose `github.token` cannot read the repository, passes that token as `token`.
 
 ## Checks
 

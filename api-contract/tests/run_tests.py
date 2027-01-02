@@ -17,6 +17,10 @@ $RUNNER_TEMP or a temporary directory.
 from __future__ import annotations
 
 import argparse
+import base64
+import contextlib
+import http.server
+import io
 import datetime as dt
 import json
 import os
@@ -25,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -468,6 +473,96 @@ def unit_tests(toolchain: Path) -> list[str]:
         rule, level = line.split()
         if rule not in known_ids or level not in ("err", "warn", "info", "none"):
             failures.append(f"severity-levels.txt line {line!r} is not a known oasdiff check/level")
+    failures += remote_auth_tests(cc)
+    return failures
+
+
+def remote_auth_tests(cc) -> list[str]:
+    """What an HTTP origin receives from `remote_tags`: the token as the only Authorization header."""
+    token = "t0ken-" + "x" * 8  # built here; not a credential
+    sent: list[list[str]] = []
+
+    class Origin(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the http.server interface
+            sent.append(self.headers.get_all("Authorization") or [])
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    failures = []
+    server = http.server.HTTPServer(("127.0.0.1", 0), Origin)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_CONFIG_") or k == "GITHUB_SERVER_URL"}
+    cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            sh(["git", "init", "-q", str(repo)], repo)
+            sh(["git", "remote", "add", "origin", f"{url}/o/r.git"], repo)
+            os.chdir(repo)
+            os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+                              GITHUB_SERVER_URL=url + "/", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+            expected = "basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+
+            def received(tok: str) -> list[str]:
+                sent.clear()
+                try:
+                    cc.remote_tags("contract-v", tok)
+                except cc.Refusal:
+                    pass  # the fake origin answers 404; only the request matters
+                return sent[0] if sent else ["<no request>"]
+
+            if received("") != []:
+                failures.append(f"no token: nothing may be sent, got {received('')}")
+            if received(token) != [expected]:
+                failures.append(f"token: exactly the token's header, got {received(token)}")
+            # What actions/checkout leaves when credentials persist: a header of its own.
+            sh(["git", "config", f"http.{url}/.extraheader", "AUTHORIZATION: basic persisted"], repo)
+            if received(token) != [expected]:
+                failures.append(f"token beside a persisted header: only the token's, got {received(token)}")
+            os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.askPass", GIT_CONFIG_VALUE_0="")
+            if cc.remote_auth_env(token).get("GIT_CONFIG_KEY_0") != "core.askPass" or received(token) != [expected]:
+                failures.append("token: an existing GIT_CONFIG_COUNT entry must be kept, not overwritten")
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                os.environ.pop(k)
+            sh(["git", "config", "--unset", f"http.{url}/.extraheader"], repo)
+            os.environ["GITHUB_SERVER_URL"] = "https://ghe.example.com"
+            if received(token) != []:
+                failures.append(f"token: sent to a server other than GITHUB_SERVER_URL, got {received(token)}")
+    finally:
+        os.chdir(cwd)
+        for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GITHUB_SERVER_URL", "NO_PROXY", "no_proxy"):
+            os.environ.pop(k, None)
+        os.environ.update(saved)
+        server.shutdown()
+        server.server_close()
+    # sdk and lockfile run the product's commands: the token leaves the environment before any check.
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        os.environ["API_CONTRACT_TOKEN"] = token
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                cc.main(["--check", "sdk"])
+            if "API_CONTRACT_TOKEN" in os.environ:
+                failures.append("token: still in the environment the sdk check's commands inherit")
+        finally:
+            os.environ.pop("API_CONTRACT_TOKEN", None)
+            os.chdir(cwd)
+    # A local origin ignores the header; ls-remote with a token must still list the tags.
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(Path(tmp))
+        repo.commit({"a.txt": "a"}, "first")
+        repo.tag("contract-v1.0.0")
+        repo.push()
+        os.chdir(repo.work)
+        try:
+            if list(cc.remote_tags("contract-v", token)) != ["contract-v1.0.0"]:
+                failures.append("token: ls-remote origin must still list the release tags")
+        finally:
+            os.chdir(cwd)
     return failures
 
 

@@ -9,6 +9,7 @@ Runs in the root of the repository under test (a full clone, tags fetched). Read
   API_CONTRACT_BASE_SHA   the revision the POLICY is read from: the pull request's base
   API_CONTRACT_POLICY     repository path of the policy file (default .github/api-contract.yml)
   API_CONTRACT_FIRST_RELEASE  "true" only for the reviewed first release of a contract
+  API_CONTRACT_TOKEN      compatibility only: the job token for `git ls-remote origin` (removed at start)
   GITHUB_OUTPUT, GITHUB_STEP_SUMMARY  when set (in Actions), results are written there too
 
 Every refusal carries a stable reason code (README "Reason codes"). Exit 0 = pass, 1 = fail.
@@ -21,6 +22,7 @@ is judged by; the contract, the SDK and the lockfile are read from the revision 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -407,8 +409,30 @@ def local_tags(prefix: str) -> dict[str, str]:
     return {name: oid for name, oid in pairs if name.startswith(prefix)}
 
 
-def remote_tags(prefix: str) -> dict[str, str]:
-    proc = git_ok("ls-remote", "--tags", "--refs", "origin")
+def remote_auth_env(token: str) -> dict[str, str]:
+    """The environment for `git ls-remote origin`: the job token as a header for the GitHub server only.
+
+    The caller checks out with persist-credentials: false, so nothing else holds it. It goes through
+    GIT_CONFIG_* (never argv) and to this one command. The empty value first drops any header a
+    persisted checkout left, so the server never gets two.
+    """
+    env = dict(os.environ)
+    if not token:
+        return env
+    key = f"http.{os.environ.get('GITHUB_SERVER_URL', 'https://github.com').rstrip('/')}/.extraheader"
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    raw = env.get("GIT_CONFIG_COUNT") or "0"
+    if not raw.isdigit():
+        raise Refusal("remote-unreadable", f"GIT_CONFIG_COUNT is {raw!r}, not a count; git's configuration cannot be extended")
+    count = int(raw)
+    for i, value in enumerate(("", f"AUTHORIZATION: basic {basic}"), start=count):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    env["GIT_CONFIG_COUNT"] = str(count + 2)
+    return env
+
+
+def remote_tags(prefix: str, token: str = "") -> dict[str, str]:
+    proc = run(["git", "ls-remote", "--tags", "--refs", "origin"], env=remote_auth_env(token))
     if proc.returncode != 0:
         raise Refusal("remote-unreadable",
                       f"git ls-remote origin failed, so the release tags cannot be confirmed complete: {proc.stderr.strip()}")
@@ -514,14 +538,14 @@ def required_step_of(level: object) -> str:
     return {3: "major", 2: "minor", 1: "minor"}.get(level, "major")
 
 
-def check_compatibility(policy: Policy, outcome: Outcome, workdir: Path, first_release: bool) -> None:
+def check_compatibility(policy: Policy, outcome: Outcome, workdir: Path, first_release: bool, token: str = "") -> None:
     prefix = policy.tag_prefix
     if git("rev-parse", "--is-shallow-repository").strip() != "false":
         raise Refusal("shallow-clone",
                       "this is a shallow clone: release tags and history may be missing, and a missing "
                       "newest release reads exactly like an older one. Check out with fetch-depth: 0.")
     local = local_tags(prefix)
-    remote = remote_tags(prefix)
+    remote = remote_tags(prefix, token)
     missing = sorted(set(remote) - set(local))
     extra = sorted(set(local) - set(remote))
     moved = sorted(t for t in set(local) & set(remote) if local[t] != remote[t])
@@ -725,6 +749,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", required=True, choices=CHECKS)
     args = parser.parse_args(argv)
     outcome = Outcome(args.check)
+    # Out of this process's environment before any check, so no child but ls-remote inherits it: sdk and
+    # lockfile run the product's commands. (The step's shell and /proc still hold the original block.)
+    token = os.environ.pop("API_CONTRACT_TOKEN", "")
     first_release_raw = os.environ.get("API_CONTRACT_FIRST_RELEASE", "false").strip()
     tmp_root = os.environ.get("RUNNER_TEMP") or None
     with tempfile.TemporaryDirectory(prefix="api-contract-", dir=tmp_root) as tmp:
@@ -739,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.check == "lint":
                 check_lint(policy, outcome, workdir)
             elif args.check == "compatibility":
-                check_compatibility(policy, outcome, workdir, first_release_raw == "true")
+                check_compatibility(policy, outcome, workdir, first_release_raw == "true", token)
             elif args.check == "sdk":
                 check_sdk(policy, outcome)
             else:

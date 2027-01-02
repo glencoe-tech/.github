@@ -36,6 +36,12 @@ inputs:
     description: Root of the full clone to check (actions/checkout with fetch-depth 0).
     required: false
     default: "."
+  token:
+    description: >-
+      Read-only token for `git ls-remote origin` in `compatibility`, so the caller can check out with
+      persist-credentials: false. Given to that one command only.
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   result:
@@ -89,6 +95,8 @@ runs:
         API_CONTRACT_BASE_SHA: ${{ inputs.base-sha }}
         API_CONTRACT_POLICY: ${{ inputs.policy }}
         API_CONTRACT_FIRST_RELEASE: ${{ inputs.first-release }}
+        # Only compatibility reads origin; the other checks run the product's own commands.
+        API_CONTRACT_TOKEN: ${{ inputs.check == 'compatibility' && inputs.token || '' }}
       run: |
         set -euo pipefail
         # setup-python runs with update-environment: false, so it exports nothing. On a self-hosted
