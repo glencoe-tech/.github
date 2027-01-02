@@ -206,6 +206,7 @@ def recovery_gh(verdict="PASS", step="success", **over):
             revert_pr()],
         checks_path(MERGED): builds(build(V_NEW, t="2027-01-02T10:31:00Z", done="2027-01-02T10:33:00Z")),
         runs_path(SHA): {"workflow_runs": [{"id": 7, "head_branch": "main"}]},
+        f"repos/{REPO}/pulls/5": revert_pr(merged_by={"login": "glencoe-web-recovery[bot]", "type": "Bot"}),
     })
     routes.update(over)
     return Fake(routes)
@@ -215,6 +216,7 @@ class AssessRecovery(unittest.TestCase):
     def test_the_smoke_pass_of_a_merged_automatic_revert_is_the_recovery(self):
         v = rb.assess(recovery_gh(), REPO, 17, CFG)
         self.assertEqual(v["decision"], "recovered")
+        self.assertEqual(v["auto_merge"], "armed")
         self.assertEqual({k: v[k] for k in ("sha", "parent", "failed_version", "previous_version", "revert_pr",
                                             "revert_head", "revert_merge_commit", "failed_deploy_at", "detected_at",
                                             "revert_opened_at", "merged_at", "deployed_at", "recovered_at")}, {
@@ -233,10 +235,10 @@ class AssessRecovery(unittest.TestCase):
         v = rb.assess(recovery_gh(step="skipped"), REPO, 17, CFG)
         self.assertEqual(v["decision"], "refuse")
         bare = recovery_gh(**{f"repos/{REPO}/commits/{SHA}": {}, checks_path(SHA): {}, checks_path(MERGED): {},
-                              runs_path(SHA): {}})
+                              runs_path(SHA): {}, f"repos/{REPO}/pulls/5": revert_pr(merged_by={"type": "User"})})
         v = rb.assess(bare, REPO, 17, CFG)
-        self.assertEqual((v["decision"], v["parent"], v["failed_deploy_at"], v["detected_at"], v["deployed_at"]),
-                         ("recovered", None, None, None, None))
+        self.assertEqual((v["decision"], v["parent"], v["failed_deploy_at"], v["detected_at"], v["deployed_at"],
+                          v["auto_merge"]), ("recovered", None, None, None, None, "not_armed"))
 
 
 def revert_gh(**over):
@@ -532,7 +534,7 @@ def recovered(**over):
                    revert_url="https://github.com/glencoe-tech/site/pull/5", revert_head=REVERT_HEAD,
                    revert_opened_at="2027-01-02T10:16:00Z", merged_at="2027-01-02T10:30:00Z",
                    revert_merge_commit=MERGED, deployed_at="2027-01-02T10:33:00Z",
-                   recovered_at="2027-01-02T10:41:30Z", previous_version=V_NEW, **over)
+                   recovered_at="2027-01-02T10:41:30Z", previous_version=V_NEW, auto_merge="armed", **over)
 
 
 class Outcome(unittest.TestCase):

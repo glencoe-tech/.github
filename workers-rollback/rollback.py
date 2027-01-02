@@ -247,11 +247,14 @@ def _assess_recovery(gh, repo, run_id, cfg, sha, seen, revert):
                                    for r in reversed(smoke_runs(gh, repo, cfg["workflow"], failed)))
                      if ok["step"] == "failure" and ok["verdict"] == "FAIL"), {})
     deployed = build_run(gh, repo, sha, cfg["check"])
+    # Auto-merge merges as the App that armed it; a person's merge means it was not armed (reporting only).
+    merger = ((gh("GET", f"repos/{repo}/pulls/{revert['pr']}") or {}).get("merged_by") or {}).get("type")
     context = {"sha": failed, "parent": parents[0] if parents else None,
                "failed_version": build_version(failed_run), "previous_version": build_version(deployed),
                "failed_deploy_at": (failed_run or {}).get("completed_at"), "detected_at": detected.get("at"),
                "revert_pr": revert["pr"], "revert_url": revert["url"], "revert_head": revert["head"],
                "revert_opened_at": revert["opened_at"], "merged_at": revert["merged_at"],
+               "auto_merge": "armed" if merger == "Bot" else "not_armed",
                "revert_merge_commit": sha, "deployed_at": (deployed or {}).get("completed_at"), "smoke_run": run_id}
     if seen["step"] == "success" and seen["verdict"] == "PASS" and seen["sha"] == sha:
         return {"decision": "recovered", "reason": f"the revert of {failed[:12]} deployed and passed its smoke check",
